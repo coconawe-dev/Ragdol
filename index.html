@@ -1,20 +1,112 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="ko">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<title>💥 RAGDOL — 준비 중</title>
-<style>
-  html,body{margin:0;height:100%;background:#101522;color:#e8eefc;font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Noto Sans KR",sans-serif;display:flex;align-items:center;justify-content:center;text-align:center;-webkit-user-select:none;user-select:none;touch-action:manipulation}
-  h1{font-size:clamp(26px,6vw,54px);margin:0 0 12px}
-  p{opacity:.72;font-size:clamp(14px,2.6vw,18px);margin:0}
-</style>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<title>💥 RAGDOL — 더미 파괴 3D 래그돌 샌드박스</title>
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="format-detection" content="telephone=no" />
+<meta name="theme-color" content="#101522" />
+<meta name="description" content="진짜 물리로 움직이는 3D 관절 래그돌 더미를 14종 무기로 날려버리는 샌드박스 게임." />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%92%A5%3C/text%3E%3C/svg%3E" />
+<link rel="stylesheet" href="./styles.css?v=1" />
 </head>
 <body>
-<div>
-  <h1>💥 RAGDOL</h1>
-  <p>더미 파괴 3D 래그돌 샌드박스 게임을 준비하고 있습니다…</p>
+<div id="app">
+  <canvas id="scene" aria-label="RAGDOL 3D 무대"></canvas>
+  <div id="flash"></div>
+  <div id="vignette"></div>
+  <div id="popups"></div>
+
+  <!-- 상단 HUD -->
+  <header id="hud">
+    <div class="hud-left">
+      <div class="pill coin-pill"><span>🪙</span><b id="coin-val">150</b></div>
+      <div class="pill kill-pill"><span>💀</span><b id="kill-val">0</b></div>
+    </div>
+    <div class="hud-center">
+      <button id="stage-btn" class="chip stage-chip" aria-label="방 전환"><span id="stage-emoji">🧪</span><span id="stage-name">테스트 실험실</span><i>▾</i></button>
+      <div id="hp-wrap">
+        <div id="hp-bar">
+          <div id="hp-fill"></div>
+          <div id="hp-freeze"></div>
+          <div id="hp-burn"></div>
+          <div id="hp-shine"></div>
+        </div>
+        <div id="hp-label"><span id="dummy-name">크래시 더미</span><span id="hp-text">100 / 100</span></div>
+      </div>
+    </div>
+    <div class="hud-right">
+      <button id="btn-shop" class="icon-btn" aria-label="상점" title="상점">🛒</button>
+      <button id="btn-reset" class="icon-btn" aria-label="더미 리셋" title="새 더미">🔄</button>
+      <button id="btn-mute" class="icon-btn" aria-label="소리" title="소리">🔊</button>
+    </div>
+  </header>
+
+  <!-- 콤보 배지 -->
+  <div id="combo-badge" class="combo-badge hidden">
+    <b id="combo-num">3 콤보</b>
+    <span id="combo-mult">데미지 · 코인 ×1.00</span>
+    <i class="combo-timer"></i>
+  </div>
+
+  <!-- KO 배너 -->
+  <div id="ko-banner" class="hidden">
+    <div class="ko-title">💥 K.O.!</div>
+    <div id="ko-sub"></div>
+  </div>
+
+  <!-- 힌트 -->
+  <div id="hint" class="hidden"></div>
+
+  <!-- 카메라 패드 -->
+  <div id="cam-pad" aria-label="카메라">
+    <button data-cam="left" aria-label="왼쪽 회전">↺</button>
+    <button data-cam="right" aria-label="오른쪽 회전">↻</button>
+    <button data-cam="in" aria-label="확대">＋</button>
+    <button data-cam="out" aria-label="축소">−</button>
+  </div>
+
+  <!-- 하단 도구 바 -->
+  <footer id="toolbar-wrap"><div id="toolbar"></div></footer>
+
+  <!-- 상점/방/더미 시트 -->
+  <div id="sheet-back" class="hidden"></div>
+  <section id="sheet" class="hidden" aria-label="상점">
+    <header>
+      <div class="tabs">
+        <button data-tab="weapons" class="active">🛠️ 무기</button>
+        <button data-tab="skins">🧍 더미</button>
+        <button data-tab="stages">🏠 방</button>
+      </div>
+      <button id="sheet-close" aria-label="닫기">✕</button>
+    </header>
+    <div id="sheet-body"></div>
+    <footer id="sheet-stats"></footer>
+  </section>
+
+  <!-- 구매 확인 모달 -->
+  <div id="modal-back" class="hidden">
+    <div id="modal">
+      <div id="modal-icon">💣</div>
+      <div id="modal-title"></div>
+      <div id="modal-desc"></div>
+      <div id="modal-price"></div>
+      <div class="modal-btns">
+        <button id="modal-cancel">취소</button>
+        <button id="modal-ok">해금하기</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 로딩 -->
+  <div id="loading">
+    <div class="load-logo">💥 RAGDOL</div>
+    <div class="load-sub">무대 준비 중…</div>
+  </div>
 </div>
+<script type="module" src="./src/main.js?v=1"></script>
 </body>
 </html>

@@ -1,0 +1,11 @@
+{
+  "name": "ragdol",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "RAGDOL — 더미 파괴 3D 래그돌 샌드박스 (Three.js)",
+  "scripts": {
+    "start": "python3 -m http.server 8080",
+    "test": "node tests/smoke.mjs"
+  }
+}
