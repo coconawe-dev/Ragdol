@@ -113,6 +113,7 @@ const hitOnce = async (id, opts = {}) => {
   await waitFor(() => __ragdol.sandbox.ragdoll.state === 'stand', 40000);
   await sleep(250);
   await selectTool(id);
+  await sleep(650); // 카메라 타깃 안정화 대기 (클릭 좌표 정확도)
   const before = await evalG(() => ({ hp: __ragdol.sandbox.dummy.hp, coins: __ragdol.save.coins, kills: __ragdol.save.kills }));
   const c = await nodePos(opts.part || 'chest');
   if (opts.hold) {
