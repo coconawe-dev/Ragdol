@@ -23,7 +23,7 @@ const waitGame = async (sec, timeout = 60000) => {
   await p.waitForFunction(([t0, sec]) => window.__ragdol.time - t0 >= sec, [t0, sec], { timeout, polling: 100 });
 };
 const waitFor = async (fnStr, timeout = 60000, arg) => { await p.waitForFunction(fnStr, arg, { timeout, polling: 100 }); };
-const selectTool = async (id) => { await p.click(`.tool[data-id="${id}"]`, { force: true }); await sleep(80); await waitFrames(3); };
+const selectTool = async (id) => { await evalG((id) => { const g = __ragdol; if (!g.save.unlocked.includes(id)) g.save.unlocked.push(id); g.selectTool(id); g.ui.refreshAll(); }, id); await sleep(80); await waitFrames(3); };
 const clickAt = async (x, y, hold = 40) => { await p.mouse.move(x, y); await p.mouse.down(); await sleep(hold); await p.mouse.up(); };
 const CX = 590, CY = 410;
 
@@ -68,14 +68,14 @@ await shot('01-boot');
   const st = await evalG(() => ({
     stage: __ragdol.sandbox.stage.id, n: __ragdol.sandbox.dummies.length, alive: __ragdol.sandbox.aliveCount(),
     views: __ragdol.dummyViews.size, coins: __ragdol.save.coins, tool: __ragdol.tool, view: __ragdol.viewMode,
-    tools: document.querySelectorAll('.tool').length, hudCoin: document.getElementById('coin-val').textContent,
+    tools: document.querySelectorAll('.tool').length, equipped: __ragdol.save.equipped.join(','), hudCoin: document.getElementById('coin-val').textContent,
     hudAlive: document.getElementById('alive-val').textContent, stageName: document.getElementById('stage-name').textContent,
     cross: !!document.getElementById('crosshair'),
   }));
   check(st.stage === 'park' && st.stageName === '공원', `기본 진입 맵 = 공원 (${st.stageName})`);
   check(st.n === 10 && st.alive === 10 && st.views === 10 && st.hudAlive === '10/10', `더미 10마리 + 뷰 10개 (${st.hudAlive})`);
   check(st.coins === 150 && st.hudCoin === '150', `시작 코인 150 (${st.hudCoin})`);
-  check(st.tools === 17, `툴바 도구 ${st.tools}종`);
+  check(st.tools === 4 && st.equipped === 'grab,punch,hammer,bat', `4칸 인벤토리 핫바 (${st.tools}칸 · [${st.equipped}])`);
   check(st.view === 'third' && st.cross, '기본 3인칭 시점 + 조준선');
 }
 

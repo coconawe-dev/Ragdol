@@ -1,6 +1,6 @@
-// RAGDOL 라이브 배포 확인 — 실제 GitHub Pages URL(?v=3) 부팅 · 상태 · 콘솔 오류 0 · 간단한 타격 동작
+// RAGDOL 라이브 배포 확인 — 실제 GitHub Pages URL(?v=4) 부팅 · 상태 · 콘솔 오류 0 · 간단한 타격 동작
 import { chromium } from '/workspace/.headless/node_modules/playwright/index.mjs';
-const URL = process.env.URL || 'https://coconawe-dev.github.io/Ragdol/?v=3';
+const URL = process.env.URL || 'https://coconawe-dev.github.io/Ragdol/?v=4';
 const b = await chromium.launch({ args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-dev-shm-usage'] });
 const ctx = await b.newContext({ viewport: { width: 1180, height: 820 } });
 const p = await ctx.newPage();
@@ -16,7 +16,7 @@ await p.waitForFunction(() => window.__ragdol && window.__ragdol._frames > 3, nu
 await p.waitForTimeout(800);
 const st = await p.evaluate(() => ({
   stage: __ragdol.sandbox.stage.id, n: __ragdol.sandbox.dummies.length, alive: __ragdol.sandbox.aliveCount(), views: __ragdol.dummyViews.size,
-  tool: __ragdol.tool, view: __ragdol.viewMode, coins: __ragdol.save.coins, tools: document.querySelectorAll('.tool').length,
+  tool: __ragdol.tool, view: __ragdol.viewMode, coins: __ragdol.save.coins, tools: document.querySelectorAll('.tool').length, equipped: __ragdol.save.equipped.join(','), hasSettings: !!document.getElementById('btn-settings'), hasAim: !!document.getElementById('btn-aim'), koBanner: !!document.getElementById('ko-banner'),
   loading: document.getElementById('loading').className, lost: __ragdol.renderer.getContext().isContextLost(),
   shadows: __ragdol.renderer.shadowMap.enabled, calls: __ragdol.renderer.info.render.calls, frames: __ragdol._frames,
   hasUi: !!window.__ui, url: location.href,
@@ -24,7 +24,8 @@ const st = await p.evaluate(() => ({
 console.log('STATE', JSON.stringify(st));
 check(st.stage === 'park', '라이브 기본 맵 = 공원');
 check(st.n === 10 && st.alive === 10 && st.views === 10, `더미 10마리 · 뷰 10개 (${st.alive}/${st.n})`);
-check(st.tools === 17 && st.view === 'third' && st.tool === 'grab', `도구 17종 · 3인칭 · 기본 도구 잡기`);
+check(st.tools === 4 && st.equipped === 'grab,punch,hammer,bat' && st.view === 'third' && st.tool === 'grab', `4칸 핫바 [${st.equipped}] · 3인칭 · 기본 도구 잡기`);
+check(st.hasSettings && st.hasAim && !st.koBanner, '⚙️ 설정·🎯 조준 버튼 존재 · KO 배너 제거됨');
 check(/done/.test(st.loading) && st.hasUi, '로딩 완료 · UI 준비됨');
 check(st.shadows === true, '일반 실행: 그림자 렌더링 활성');
 // 간단한 타격 동작 (펀치)

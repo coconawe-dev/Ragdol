@@ -810,19 +810,49 @@ export class Sandbox {
     return out;
   }
 
-  // 샷건/권총: 첫 타격 더미
-  hitscanShot(origin, dir, w) {
+  // 원뿔형 탄 퍼짐: dir 주위 반각 halfAngle 안의 임의 방향 (균등 디스크 샘플링)
+  _spreadDir(dir, halfAngle) {
+    const a = this.rng() * Math.PI * 2, rad = Math.sqrt(this.rng()) * halfAngle;
+    let ux, uy, uz;
+    if (Math.abs(dir.y) < 0.95) { ux = -dir.z; uy = 0; uz = dir.x; const l = Math.hypot(ux, uz) || 1; ux /= l; uz /= l; }
+    else { ux = 1; uy = 0; uz = 0; }
+    const vx = dir.y * uz - dir.z * uy, vy = dir.z * ux - dir.x * uz, vz = dir.x * uy - dir.y * ux;
+    const ox = ux * Math.cos(a) + vx * Math.sin(a), oy = uy * Math.cos(a) + vy * Math.sin(a), oz = uz * Math.cos(a) + vz * Math.sin(a);
+    const dx = dir.x + ox * rad, dy = dir.y + oy * rad, dz = dir.z + oz * rad;
+    const l = Math.hypot(dx, dy, dz) || 1;
+    return { x: dx / l, y: dy / l, z: dz / l };
+  }
+
+  // 총기 레이캐스트 — pellets(산탄 수)가 있으면 펠릿마다 개별 레이·데미지·넉백, 각 펠릿의 끝점(tracers)을 돌려줌
+  hitscanShot(origin, dir, w, opts = {}) {
     const range = w.range ?? 42;
-    const hits = this.raycastDummies(origin, dir, range, 1.28);
-    const endDefault = { x: origin.x + dir.x * Math.min(range, 30), y: origin.y + dir.y * Math.min(range, 30), z: origin.z + dir.z * Math.min(range, 30) };
-    if (!hits.length) return { hits: [], end: endDefault, res: null };
-    const h = hits[0];
-    const res = this.applyHit(h.dm, {
-      point: h.point, dir: { x: dir.x, y: dir.y + 0.03, z: dir.z },
-      damage: w.damage, impulse: w.impulse, up: w.up || 0, radius: w.radius, source: w.id,
-      fromX: origin.x, fromZ: origin.z,
-    });
-    return { hits: [{ ...h, res }], end: h.point, res };
+    const pellets = Math.max(1, Math.floor(w.pellets || 1));
+    const spread = Math.max(0, opts.spread ?? w.spread ?? 0);
+    const expand = w.pelletExpand ?? 1.28;
+    const hits = [], tracers = [];
+    let firstRes = null, mainEnd = null;
+    const missDist = Math.min(range, pellets > 1 ? 20 : 30);
+    for (let i = 0; i < pellets; i++) {
+      const d = spread > 0 ? this._spreadDir(dir, spread) : dir;
+      const list = this.raycastDummies(origin, d, range, expand);
+      let end = { x: origin.x + d.x * missDist, y: origin.y + d.y * missDist, z: origin.z + d.z * missDist };
+      if (list.length) {
+        const h = list[0];
+        let dmg = w.damage;
+        if (w.falloff) dmg = Math.max(w.damage * 0.2, w.damage * (1 - w.falloff * (h.t / range)));
+        const res = this.applyHit(h.dm, {
+          point: h.point, dir: { x: d.x, y: d.y + 0.03, z: d.z },
+          damage: dmg, impulse: w.impulse, up: w.up || 0, radius: w.radius, source: w.id,
+          fromX: origin.x, fromZ: origin.z,
+        });
+        hits.push({ ...h, res, pellet: i });
+        if (!firstRes) firstRes = res;
+        end = h.point;
+      }
+      tracers.push(end);
+      if (!mainEnd) mainEnd = end;
+    }
+    return { hits, end: mainEnd, tracers, res: firstRes, pellets };
   }
 
   // 레일건: 직선 관통
@@ -999,8 +1029,8 @@ export class Sandbox {
         const pick = alive[(this.rng() * alive.length) | 0];
         cx = pick.ai.x; cz = pick.ai.z;
       }
-      cx = clamp(cx, -this.stage.halfX * 0.45, this.stage.halfX * 0.45);
-      cz = clamp(cz, -this.stage.halfZ * 0.45, this.stage.halfZ * 0.45);
+      cx = clamp(cx, -this.stage.halfX * 0.9, this.stage.halfX * 0.9);
+      cz = clamp(cz, -this.stage.halfZ * 0.9, this.stage.halfZ * 0.9);
       this.fields.push({ type: 'tornado', x: cx, z: cz, radius: d.radius, pull: d.pull, spin: d.spin, lift: d.lift, age: 0, dur: d.duration, seed: this.rng() * 6 });
       this.events.push({ type: 'tornadoStart', x: cx, z: cz, radius: d.radius, duration: d.duration });
       for (const dm of this.dummies) {
@@ -1027,7 +1057,16 @@ export class Sandbox {
       for (const dm of alive) { if (this.rng() < 0.6) this._say(dm, 'meteor', undefined, true); }
       this.disasterCd.meteor = d.cooldown; this.disasterLock = DISASTER_LOCK;
     } else if (type === 'blackhole') {
-      this.blackholeStart({ x: 0, y: 1.9, z: 0 }, {
+      // 넓어진 공원에서도 모든 더미를 빨아들이도록 살아있는 더미들의 무게중심에 특이점을 연다
+      const alive = this.dummies.filter((dm) => dm.alive);
+      let cx = 0, cz = 0;
+      if (alive.length) {
+        const c = alive.reduce((t, d) => { const c0 = d.rd.center(); return { x: t.x + c0.x, z: t.z + c0.z }; }, { x: 0, z: 0 });
+        cx = c.x / alive.length; cz = c.z / alive.length;
+      }
+      cx = clamp(cx, -this.stage.halfX * 0.35, this.stage.halfX * 0.35);
+      cz = clamp(cz, -this.stage.halfZ * 0.35, this.stage.halfZ * 0.35);
+      this.blackholeStart({ x: cx, y: 1.9, z: cz }, {
         duration: d.duration, strength: d.strength, radius: d.radius, spin: d.spin, pullAccel: d.pullAccel ?? 26,
         damage: d.damage, impulse: d.impulse, expRadius: d.expRadius, source: 'disasterBlackhole', big: true,
       });
@@ -1122,7 +1161,7 @@ export class Sandbox {
       case 'grab':
         return { dealt: 0 };
       case 'instant': {
-        if (w.id === 'gun') { const r = this.hitscanShot(origin, dir3, w); return { dealt: h0 - hpBefore(), hits: r.hits.length, res: r.res }; }
+        if (w.id === 'gun' || w.id === 'ar') { const r = this.hitscanShot(origin, dir3, w); return { dealt: h0 - hpBefore(), hits: r.hits.length, res: r.res, pellets: r.pellets }; }
         if (w.id === 'railgun') { const r = this.railgunShot(origin, dir3, w); return { dealt: h0 - hpBefore(), hits: r.hits.length }; }
         const hits = this.meleeStrike(origin, dirH, w);
         return { dealt: h0 - hpBefore(), hits: hits.length, results: hits };

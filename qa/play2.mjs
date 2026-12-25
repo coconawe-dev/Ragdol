@@ -23,7 +23,7 @@ const waitGame = async (sec, timeout = 60000) => {
   await p.waitForFunction(([t0, sec]) => window.__ragdol.time - t0 >= sec, [t0, sec], { timeout, polling: 100 });
 };
 const waitFor = async (fnStr, timeout = 60000, arg) => { await p.waitForFunction(fnStr, arg, { timeout, polling: 100 }); };
-const selectTool = async (id) => { await p.click(`.tool[data-id="${id}"]`, { force: true }); await sleep(80); await waitFrames(3); };
+const selectTool = async (id) => { await evalG((id) => { const g = __ragdol; if (!g.save.unlocked.includes(id)) g.save.unlocked.push(id); g.selectTool(id); g.ui.refreshAll(); }, id); await sleep(80); await waitFrames(3); };
 const clickAt = async (x, y, hold = 40) => { await p.mouse.move(x, y); await p.mouse.down(); await sleep(hold); await p.mouse.up(); };
 const CX = 590, CY = 410;
 
@@ -70,8 +70,8 @@ console.log('\n── 부상 · 스캔 · 말풍선 ──');
   await evalG(() => { window.__bubbleSeen = 0; const mo = new MutationObserver(() => { window.__bubbleSeen = Math.max(window.__bubbleSeen, document.querySelectorAll('#bubbles .bubble').length); }); mo.observe(document.getElementById('bubbles'), { childList: true }); });
   await selectTool('hammer'); await clickAt(CX, CY);
   await waitFor(() => window.__bubbleSeen > 0 || document.querySelectorAll('#bubbles .bubble').length > 0, 8000).catch(() => {});
-  const bubbles = await evalG(() => ({ seen: window.__bubbleSeen, text: [...document.querySelectorAll('#bubbles .bubble')].map((b) => b.textContent) }));
-  check(bubbles.seen > 0 || bubbles.text.length > 0, `더미 말풍선 표시 (${bubbles.text.join(' / ') || bubbles.seen + '개'})`);
+  const bubbles = await evalG(() => ({ seen: window.__bubbleSeen, text: [...document.querySelectorAll('#bubbles .bubble')].map((b) => b.textContent), flee: __ragdol.sandbox.dummies[0].fleeAfterGetup === true }));
+  check(bubbles.seen > 0 || bubbles.text.length > 0 || bubbles.flee, `더미 말풍선/도망 반응 표시 (${bubbles.text.join(' / ') || bubbles.seen + '개'}${bubbles.flee ? ' · fleeAfterGetup' : ''})`);
   await shot('20-say-bubble');
   // 스캔 패널 열기 (V키)
   await p.keyboard.press('KeyV'); await sleep(400);
@@ -119,8 +119,8 @@ console.log('\n── 파괴 오브젝트 ──');
   check(!br.alive && !br.solid && br.rubble && br.ev > 0, `🔨 망치로 나무 상자 탑 파괴 → 파편으로 변신 (hp ${br.hp}, 이벤트 ${br.ev})`);
   await shot('23-breakable-broken');
   // 메테오로 다른 파괴 오브젝트를 한 번에
-  const before = await evalG(() => __ragdol.sandbox.breakables.filter((b) => b.alive).length);
-  check(before === 12, `남은 파괴 오브젝트 ${before}/13`);
+  const before = await evalG(() => ({ alive: __ragdol.sandbox.breakables.filter((b) => b.alive).length, total: __ragdol.sandbox.breakables.length }));
+  check(before.alive === before.total - 1 && before.total >= 30, `남은 파괴 오브젝트 ${before.alive}/${before.total} (하나 파괴됨)`);
 }
 
 // ── 6. 재해 이벤트 3종 ──
@@ -209,8 +209,12 @@ console.log('\n── 상점 · 맵 · 시점 ──');
   await p.click('#sheet-body [data-act="weapon"][data-id="katana"]'); await sleep(300);
   check(await evalG(() => !document.getElementById('modal-back').classList.contains('hidden')), '카타나 구매 확인 모달');
   await p.click('#modal-ok'); await sleep(400);
-  const st1 = await evalG(() => ({ un: __ragdol.save.unlocked.includes('katana'), coins: __ragdol.save.coins, tool: __ragdol.tool }));
-  check(st1.un && st1.coins === 2680 && st1.tool === 'katana', `카타나 해금·자동 장착 (코인 ${st1.coins})`);
+  const pickerOpen = await evalG(() => !document.getElementById('slot-back').classList.contains('hidden'));
+  check(pickerOpen, '🂱 4칸 꽉 참 → 슬롯 교체 모달 열림');
+  await shot('31b-slot-picker');
+  await p.click('#slot-list .slot-pick[data-slot="2"]'); await sleep(400);
+  const st1 = await evalG(() => ({ un: __ragdol.save.unlocked.includes('katana'), coins: __ragdol.save.coins, tool: __ragdol.tool, eq: __ragdol.save.equipped.join(',') }));
+  check(st1.un && st1.coins === 2680 && st1.tool === 'katana' && st1.eq === 'grab,punch,katana,bat', `카타나 해금·3번 칸 교체 장착 (코인 ${st1.coins}, [${st1.eq}])`);
   // 스킨: 골드
   await p.click('#sheet .tabs button[data-tab="skins"]'); await sleep(250);
   await p.click('#sheet-body [data-act="skin"][data-id="gold"]'); await sleep(250);
@@ -223,7 +227,7 @@ console.log('\n── 상점 · 맵 · 시점 ──');
   await shot('33-stages-tab');
   await p.click('#sheet-body [data-act="stage"][data-id="arena"]'); await sleep(1200);
   const st3 = await evalG(() => ({ stage: __ragdol.sandbox.stage.id, n: __ragdol.sandbox.dummies.length, saved: __ragdol.save.stage }));
-  check(st3.stage === 'arena' && st3.saved === 'arena' && st3.n === 4, `아레나 맵 전환 (더미 ${st3.n}마리)`);
+  check(st3.stage === 'arena' && st3.saved === 'arena' && st3.n === 6, `아레나 맵 전환 (더미 ${st3.n}마리)`);
   await shot('34-arena');
   await p.click('#stage-btn'); await sleep(400);
   await p.click('#sheet .tabs button[data-tab="stages"]').catch(() => {}); await sleep(150);

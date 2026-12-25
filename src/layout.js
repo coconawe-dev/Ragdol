@@ -38,12 +38,12 @@ function distToObstacles(x, z, obstacles) {
   return best;
 }
 
-// ── 🌳 공원 (기본 맵, 72m × 72m) ─────────────────────────────
-export const PARK_HALF = 36;
-const PATH_HALF = 1.9;    // 십자 산책로 반폭
+// ── 🌳 공원 (기본 맵, 140m × 140m — 기존 72m 의 약 2배) ──────
+export const PARK_HALF = 70;
+const PATH_HALF = 2.4;    // 십자 산책로 반폭
 const PLAZA_R = 9.6;      // 중앙 분수 광장 반지름
-const RING_R = 18.0;      // 둘레 산책로 반지름
-const RING_HALF = 1.5;
+const RING_R = 34.0;      // 둘레 산책로 반지름
+const RING_HALF = 1.8;
 
 function buildPark() {
   const H = PARK_HALF;
@@ -56,11 +56,17 @@ function buildPark() {
   // 중앙 분수대
   addObs({ x: 0, z: 0, r: 3.15, h: 1.38, kind: 'fountain' });
 
-  // 가로등 (십자 산책로 가장자리)
-  const lampPos = [
-    [-14, 2.75], [14, 2.75], [-26, 2.75], [26, 2.75], [-14, -2.75], [14, -2.75], [-26, -2.75], [26, -2.75],
-    [2.75, 14], [-2.75, 14], [2.75, 26], [-2.75, 26], [2.75, -14], [-2.75, -14], [2.75, -26], [-2.75, -26],
-  ];
+  // 가로등 (십자 산책로 가장자리 + 둘레 산책로 바깥쪽)
+  const lampPos = [];
+  const lampEdge = PATH_HALF + 0.85;
+  for (const d of [14, 26, 42, 56]) {
+    lampPos.push([-d, lampEdge], [d, lampEdge], [-d, -lampEdge], [d, -lampEdge]);
+    lampPos.push([lampEdge, d], [-lampEdge, d], [lampEdge, -d], [-lampEdge, -d]);
+  }
+  for (let k = 0; k < 12; k++) {
+    const a = (k * 30 + 15) * Math.PI / 180;
+    lampPos.push([Math.cos(a) * (RING_R + RING_HALF + 1.0), Math.sin(a) * (RING_R + RING_HALF + 1.0)]);
+  }
   for (const [x, z] of lampPos) { lamps.push({ x, z }); addObs({ x, z, r: 0.26, h: 3.3, kind: 'lamp' }); }
 
   // 광장 둘레 벤치 8개 (광장 바깥 r=12, 중심을 바라봄)
@@ -71,22 +77,30 @@ function buildPark() {
     benches.push({ x, z, yaw });
     addObs({ x, z, r: 0.95, h: 0.85, kind: 'bench' });
   }
+  // 둘레 산책로 바깥쪽 벤치 12개 (중심을 바라봄)
+  for (let k = 0; k < 12; k++) {
+    const a = (30 + k * 30) * Math.PI / 180;
+    const x = Math.cos(a) * (RING_R + RING_HALF + 2.4), z = Math.sin(a) * (RING_R + RING_HALF + 2.4);
+    const yaw = Math.atan2(-x, -z);
+    benches.push({ x, z, yaw });
+    addObs({ x, z, r: 0.95, h: 0.85, kind: 'bench' });
+  }
 
   // 쓰레기통
-  for (const [x, z] of [[6.9, 6.9], [-6.9, 6.9], [6.9, -6.9], [-6.9, -6.9], [19.4, 3.6], [-19.4, -3.6]]) {
+  for (const [x, z] of [[6.9, 6.9], [-6.9, 6.9], [6.9, -6.9], [-6.9, -6.9], [19.4, 3.6], [-19.4, -3.6], [38, 3.6], [-38, -3.6], [3.6, 46], [-3.6, -46]]) {
     bins.push({ x, z }); addObs({ x, z, r: 0.34, h: 0.95, kind: 'bin' });
   }
 
   // 정자(가제보) 기둥
-  const gazebo = { x: 22, z: -22 };
+  const gazebo = { x: 32, z: -32 };
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
     addObs({ x: gazebo.x + sx * 1.9, z: gazebo.z + sz * 1.9, r: 0.3, h: 3.0, kind: 'gazebo' });
   }
-  // 입구 아치 기둥
-  const arch = { x: 0, z: -33.3 };
+  // 입구 아치 기둥 (남쪽 경계)
+  const arch = { x: 0, z: -(H - 3.4) };
   for (const sx of [-1, 1]) addObs({ x: arch.x + sx * 2.7, z: arch.z, r: 0.32, h: 4.2, kind: 'arch' });
 
-  // 파괴 가능 오브젝트
+  // 파괴 가능 오브젝트 — 넓어진 공원 전역에 고르게 배치
   const addBreakable = (type, x, z, yaw, opt = {}) => {
     const def = {
       crateTower: { hp: 55, radius: 1.05, height: 3.0, pieces: 14 },
@@ -102,45 +116,63 @@ function buildPark() {
   addBreakable('crateTower', 10.6, 9.6, 0.35);
   addBreakable('crateTower', -11.6, -9.6, -0.4);
   addBreakable('crateTower', 12.6, -10.6, 0.9);
+  addBreakable('crateTower', 30.5, 15.5, 0.2);
+  addBreakable('crateTower', -31.5, 14.5, -0.5);
+  addBreakable('crateTower', 25.0, -32.0, 0.7);
+  addBreakable('crateTower', -38.0, -24.0, 0.1);
+  addBreakable('crateTower', 52.0, 24.0, -0.3);
+  addBreakable('crateTower', -54.0, -44.0, 0.5);
   addBreakable('scarecrow', -17.6, 9.2, 0.5);
   addBreakable('scarecrow', 17.6, 12.2, -0.6);
+  addBreakable('scarecrow', -22.0, -27.0, 0.3);
+  addBreakable('scarecrow', 42.0, -16.0, -0.4);
+  addBreakable('scarecrow', -50.0, 42.0, 0.6);
+  addBreakable('scarecrow', 28.0, 48.0, -0.2);
+  addBreakable('scarecrow', 56.0, -36.0, 0.25);
   addBreakable('sign', 5.8, -13.8, 0.25);
   addBreakable('sign', -5.8, 15.4, -0.25);
+  addBreakable('sign', 7.5, 40.0, 0.15);
+  addBreakable('sign', -7.5, -40.0, -0.15);
+  addBreakable('sign', 46.0, 6.0, 0.4);
   addBreakable('bench', 14.4, 5.4, Math.PI);
   addBreakable('bench', -14.4, -5.4, 0);
+  addBreakable('bench', 24.0, 24.0, 0.6);
+  addBreakable('bench', -30.0, -8.0, 2.2);
+  addBreakable('bench', -16.0, 44.0, -1.0);
+  addBreakable('bench', 40.0, 34.0, 1.4);
 
-  // 나무 18그루 (잔디밭에만)
+  // 나무 46그루 (잔디밭에만)
   let guard = 0;
-  while (trees.length < 18 && guard++ < 1500) {
-    const x = (rng() * 2 - 1) * 31, z = (rng() * 2 - 1) * 31;
+  while (trees.length < 46 && guard++ < 9000) {
+    const x = (rng() * 2 - 1) * (H - 6), z = (rng() * 2 - 1) * (H - 6);
     const r = Math.hypot(x, z);
-    if (r < 12.6) continue;
-    if (Math.abs(x) < 4.8 || Math.abs(z) < 4.8) continue;
-    if (Math.abs(r - RING_R) < 3.0) continue;
-    if (Math.hypot(x - gazebo.x, z - gazebo.z) < 6.2) continue;
-    if (Math.hypot(x - arch.x, z - arch.z) < 5.5) continue;
-    if (distToObstacles(x, z, obstacles) < 2.1) continue;
+    if (r < 14.5) continue;
+    if (Math.abs(x) < 5.6 || Math.abs(z) < 5.6) continue;
+    if (Math.abs(r - RING_R) < 4.2) continue;
+    if (Math.hypot(x - gazebo.x, z - gazebo.z) < 7.4) continue;
+    if (Math.hypot(x - arch.x, z - arch.z) < 6.0) continue;
+    if (distToObstacles(x, z, obstacles) < 2.2) continue;
     if (breakables.some((b) => Math.hypot(b.x - x, b.z - z) < b.radius + 2.3)) continue;
-    if (trees.some((t) => Math.hypot(t.x - x, t.z - z) < 6.0)) continue;
-    if (Math.abs(x - 0) < 5.5 && Math.abs(z - 12.5) < 3.5) continue; // 플레이어 시작 지점
-    const scale = 0.86 + rng() * 0.42;
+    if (trees.some((t) => Math.hypot(t.x - x, t.z - z) < 8.0)) continue;
+    if (Math.abs(x - 0) < 6.0 && Math.abs(z - 12.5) < 4.0) continue; // 플레이어 시작 지점
+    const scale = 0.88 + rng() * 0.5;
     trees.push({ x, z, scale, seed: rng() });
     addObs({ x, z, r: 0.62 * scale, h: 2.7 * scale, kind: 'tree' });
   }
 
-  // 꽃밭 6곳
+  // 꽃밭 12곳
   guard = 0;
-  while (flowerBeds.length < 6 && guard++ < 800) {
-    const x = (rng() * 2 - 1) * 29, z = (rng() * 2 - 1) * 29;
+  while (flowerBeds.length < 12 && guard++ < 6000) {
+    const x = (rng() * 2 - 1) * (H - 5), z = (rng() * 2 - 1) * (H - 5);
     const r = Math.hypot(x, z);
-    if (r < 13.5) continue;
-    if (Math.abs(x) < 4.2 || Math.abs(z) < 4.2) continue;
-    if (Math.abs(r - RING_R) < 4.4) continue;
-    if (distToObstacles(x, z, obstacles) < 2.4) continue;
+    if (r < 15.0) continue;
+    if (Math.abs(x) < 4.8 || Math.abs(z) < 4.8) continue;
+    if (Math.abs(r - RING_R) < 5.0) continue;
+    if (distToObstacles(x, z, obstacles) < 2.6) continue;
     if (breakables.some((b) => Math.hypot(b.x - x, b.z - z) < b.radius + 2.8)) continue;
-    if (trees.some((t) => Math.hypot(t.x - x, t.z - z) < 3.4)) continue;
-    if (flowerBeds.some((f) => Math.hypot(f.x - x, f.z - z) < 6.5)) continue;
-    flowerBeds.push({ x, z, r: 1.75, seed: rng() });
+    if (trees.some((t) => Math.hypot(t.x - x, t.z - z) < 3.8)) continue;
+    if (flowerBeds.some((f) => Math.hypot(f.x - x, f.z - z) < 9.0)) continue;
+    flowerBeds.push({ x, z, r: 1.9, seed: rng() });
   }
   // 첫 꽃밭은 울타리(파괴 가능)로 둘러싼다
   if (flowerBeds[0]) {
@@ -151,15 +183,19 @@ function buildPark() {
     addBreakable('fence', fb.x + d, fb.z, Math.PI / 2);
   }
 
-  // ── 웨이포인트 ──
+  // ── 웨이포인트 (더미 AI 활동 반경을 넓어진 공원 전체로) ──
   const tryWay = (x, z) => {
     const res = resolveCircle(x, z, 0.7, obstacles, H - 2.5, H - 2.5);
     if (Math.hypot(res.x - x, res.z - z) < 1.2) waypoints.push({ x: res.x, z: res.z });
   };
   for (let k = 0; k < 8; k++) { const a = (22.5 + k * 45) * Math.PI / 180; tryWay(Math.cos(a) * 6.4, Math.sin(a) * 6.4); }
-  for (let k = 0; k < 16; k++) { const a = (k * 22.5 + 11.25) * Math.PI / 180; tryWay(Math.cos(a) * RING_R, Math.sin(a) * RING_R); }
-  for (let k = 0; k < 12; k++) { const a = (k * 30 + 15) * Math.PI / 180; tryWay(Math.cos(a) * 26.8, Math.sin(a) * 26.8); }
-  for (const [x, z] of [[-10.2, 0], [10.2, 0], [-30, 0], [30, 0], [0, -10.2], [0, 10.2], [0, -30], [0, 30], [-6.9, 0], [6.9, 0], [0, 6.9], [0, -6.9]]) tryWay(x, z);
+  for (let k = 0; k < 24; k++) { const a = (k * 15 + 7.5) * Math.PI / 180; tryWay(Math.cos(a) * RING_R, Math.sin(a) * RING_R); }
+  for (let k = 0; k < 16; k++) { const a = (k * 22.5 + 11.25) * Math.PI / 180; tryWay(Math.cos(a) * 52, Math.sin(a) * 52); }
+  for (let k = 0; k < 12; k++) { const a = (k * 30 + 15) * Math.PI / 180; tryWay(Math.cos(a) * 44, Math.sin(a) * 44); }
+  for (const d of [10.2, 22, 38, 54, 64]) {
+    for (const [x, z] of [[-d, 0], [d, 0], [0, -d], [0, d]]) tryWay(x, z);
+  }
+  for (const [x, z] of [[-6.9, 0], [6.9, 0], [0, 6.9], [0, -6.9], [44, 44], [-44, 44], [44, -44], [-44, -44], [gazebo.x, gazebo.z], [arch.x, arch.z + 3]]) tryWay(x, z);
 
   // ── 스폰 지점 ──
   const trySpawn = (x, z) => {
@@ -167,7 +203,10 @@ function buildPark() {
     if (Math.hypot(res.x - x, res.z - z) < 1.0) spawns.push({ x: res.x, z: res.z });
   };
   for (let k = 0; k < 8; k++) { const a = (k * 45) * Math.PI / 180; trySpawn(Math.cos(a) * 14.2, Math.sin(a) * 14.2); }
-  for (let k = 0; k < 8; k++) { const a = (22.5 + k * 45) * Math.PI / 180; trySpawn(Math.cos(a) * 24.5, Math.sin(a) * 24.5); }
+  for (let k = 0; k < 8; k++) { const a = (22.5 + k * 45) * Math.PI / 180; trySpawn(Math.cos(a) * 25.5, Math.sin(a) * 25.5); }
+  for (let k = 0; k < 12; k++) { const a = (k * 30 + 15) * Math.PI / 180; trySpawn(Math.cos(a) * RING_R, Math.sin(a) * RING_R); }
+  for (let k = 0; k < 12; k++) { const a = (k * 30) * Math.PI / 180; trySpawn(Math.cos(a) * 55, Math.sin(a) * 55); }
+  for (const d of [42, 60]) for (const [x, z] of [[-d, 0], [d, 0], [0, -d], [0, d]]) trySpawn(x, z);
 
   return {
     id: 'park', half: H, plazaR: PLAZA_R, pathHalf: PATH_HALF, ringR: RING_R, ringHalf: RING_HALF,

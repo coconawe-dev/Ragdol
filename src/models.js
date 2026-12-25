@@ -59,77 +59,100 @@ function dummyTemplate(skinId) {
   };
   const ref = (obj, name) => { obj.userData.ref = name; return obj; };
   const R = id === 'robot' ? 1.07 : 1.0;
+  const HR = 0.232 * R; // 머리 구체 반지름 (로봇은 박스 머리)
 
-  // ── 몸통 (골반→가슴) ──
-  const torso = mk(new THREE.CapsuleGeometry(0.205 * R, 0.2, 6, 16), 'body', 'torso');
+  // ── 몸통: 매끈한 Lathe 프로파일 (허리 → 가슴 → 어깨 라운딩) ──
+  // y: 골반(0.965)→가슴(1.355) 중점 기준 −0.25(골반 안쪽) ~ +0.343(목 밑)
+  const torsoProfile = [
+    [0.0, -0.25], [0.085, -0.245], [0.15, -0.215], [0.183, -0.155], [0.194, -0.07],
+    [0.208, 0.02], [0.232, 0.105], [0.25, 0.19], [0.248, 0.25], [0.228, 0.292],
+    [0.17, 0.322], [0.095, 0.338], [0.0, 0.343],
+  ];
+  const torso = mk(new THREE.LatheGeometry(torsoProfile.map(([r, y]) => new THREE.Vector2(r * R, y * R)), 28), 'body', 'torso');
+  torso.scale.set(1, 1, 0.74);
   root.add(torso);
+  // 장식은 몸통의 z 압축(0.74)을 상쇄하는 그룹에 붙여 등방 좌표로 배치
   const deco = new THREE.Group();
+  deco.scale.set(1, 1, 1 / 0.74);
   torso.add(deco);
+  // 몸통 앞면 깊이(z) — 프로파일 반지름 × 0.74 × R
+  const torsoZ = (y) => {
+    const pts = torsoProfile;
+    let r = 0;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [r0, y0] = pts[i], [r1, y1] = pts[i + 1];
+      if (y >= y0 && y <= y1) { r = r0 + (r1 - r0) * ((y - y0) / (y1 - y0)); break; }
+    }
+    return r * 0.74 * R;
+  };
   if (id === 'crash') {
-    const ring = mk(new THREE.CylinderGeometry(0.095, 0.095, 0.02, 24), 'white'); ring.castShadow = false;
-    ring.rotation.x = Math.PI / 2; ring.position.set(0, 0.04, 0.2); deco.add(ring);
-    const dot = mk(new THREE.CylinderGeometry(0.045, 0.045, 0.024, 20), 'red'); dot.castShadow = false;
-    dot.rotation.x = Math.PI / 2; dot.position.set(0, 0.04, 0.205); deco.add(dot);
-    const strap = mk(new THREE.TorusGeometry(0.21 * R, 0.024, 6, 20), 'joint'); strap.castShadow = false;
-    strap.rotation.x = Math.PI / 2; strap.scale.set(1, 0.94, 1); strap.position.y = -0.02; deco.add(strap);
+    // 깔끔한 크래시 테스트 타깃 마크 (가슴 중앙)
+    const ring = mk(new THREE.CylinderGeometry(0.086 * R, 0.086 * R, 0.016, 24), 'white'); ring.castShadow = false;
+    ring.rotation.x = Math.PI / 2; ring.position.set(0, 0.08, torsoZ(0.08) + 0.002); deco.add(ring);
+    const dot = mk(new THREE.CylinderGeometry(0.042 * R, 0.042 * R, 0.02, 20), 'red'); dot.castShadow = false;
+    dot.rotation.x = Math.PI / 2; dot.position.set(0, 0.08, torsoZ(0.08) + 0.006); deco.add(dot);
   } else if (id === 'hero') {
-    // 파란 후드티 스트랩 + 이름표
-    const strap = mk(new THREE.TorusGeometry(0.21, 0.022, 6, 20), 'pad'); strap.castShadow = false;
-    strap.rotation.x = Math.PI / 2; strap.scale.set(1, 0.94, 1); strap.position.y = -0.02; deco.add(strap);
-    const zip = mk(new THREE.BoxGeometry(0.03, 0.3, 0.02), 'accent'); zip.castShadow = false;
-    zip.position.set(0, 0.0, 0.208); deco.add(zip);
+    // 파란 후드티: 목 둘레 후드 + 가슴 배지
+    const collar = mk(new THREE.TorusGeometry(0.108 * R, 0.026 * R, 8, 22), 'pad'); collar.castShadow = false;
+    collar.rotation.x = Math.PI / 2; collar.position.y = 0.335; deco.add(collar);
+    const badge = mk(new THREE.CylinderGeometry(0.062 * R, 0.062 * R, 0.014, 22), 'white'); badge.castShadow = false;
+    badge.rotation.x = Math.PI / 2; badge.position.set(0, 0.08, torsoZ(0.08) + 0.001); deco.add(badge);
+    const badgeIn = mk(new THREE.CylinderGeometry(0.034 * R, 0.034 * R, 0.018, 18), 'pad'); badgeIn.castShadow = false;
+    badgeIn.rotation.x = Math.PI / 2; badgeIn.position.set(0, 0.08, torsoZ(0.08) + 0.004); deco.add(badgeIn);
   } else if (id === 'wood') {
-    const rope = mk(new THREE.TorusGeometry(0.212 * R, 0.028, 6, 20), 'joint'); rope.castShadow = false;
-    rope.rotation.x = Math.PI / 2; rope.position.y = 0.02; deco.add(rope);
-    const rope2 = rope.clone(); rope2.position.y = -0.1; deco.add(rope2);
-    const knot = mk(new THREE.SphereGeometry(0.05, 8, 8), 'pad'); knot.castShadow = false;
-    knot.position.set(0, 0.02, 0.23); knot.scale.set(1, 1, 0.6); deco.add(knot);
+    // 밧줄 두 줄 + 매듭
+    const rope = mk(new THREE.TorusGeometry(0.19 * R, 0.024 * R, 6, 24), 'joint'); rope.castShadow = false;
+    rope.rotation.x = Math.PI / 2; rope.scale.set(1, 0.74, 1); rope.position.y = -0.12; deco.add(rope);
+    const rope2 = mk(new THREE.TorusGeometry(0.216 * R, 0.02 * R, 6, 24), 'joint'); rope2.castShadow = false;
+    rope2.rotation.x = Math.PI / 2; rope2.scale.set(1, 0.74, 1); rope2.position.y = 0.06; deco.add(rope2);
+    const knot = mk(new THREE.SphereGeometry(0.048 * R, 12, 10), 'pad'); knot.castShadow = false;
+    knot.position.set(0, -0.12, torsoZ(-0.12) + 0.012); knot.scale.set(1.1, 0.9, 0.62); deco.add(knot);
   } else if (id === 'gold') {
-    const gem = mk(new THREE.OctahedronGeometry(0.075, 0), 'accent'); gem.castShadow = false;
-    gem.position.set(0, 0.04, 0.215); gem.scale.set(1, 1.25, 0.45); deco.add(gem);
+    const gem = mk(new THREE.OctahedronGeometry(0.075 * R, 0), 'accent'); gem.castShadow = false;
+    gem.position.set(0, 0.08, torsoZ(0.08) + 0.016); gem.scale.set(1, 1.2, 0.42); deco.add(gem);
   } else if (id === 'robot') {
-    const coreRing = mk(new THREE.TorusGeometry(0.085, 0.022, 8, 24), 'accent'); coreRing.castShadow = false;
-    coreRing.position.set(0, 0.03, 0.215); deco.add(coreRing);
-    const core = mk(new THREE.SphereGeometry(0.055, 12, 12), 'cyanBasic', 'coreMesh'); core.castShadow = false;
-    core.position.set(0, 0.03, 0.22); core.scale.set(1, 1, 0.5); deco.add(core);
+    const coreRing = mk(new THREE.TorusGeometry(0.085 * R, 0.02 * R, 8, 24), 'accent'); coreRing.castShadow = false;
+    coreRing.position.set(0, 0.05, torsoZ(0.05) + 0.006); deco.add(coreRing);
+    const core = mk(new THREE.SphereGeometry(0.055 * R, 14, 12), 'cyanBasic', 'coreMesh'); core.castShadow = false;
+    core.position.set(0, 0.05, torsoZ(0.05) + 0.01); core.scale.set(1, 1, 0.5); deco.add(core);
   }
 
-  // 골반
-  const pelvis = mk(new THREE.SphereGeometry(0.215 * R, 16, 12), 'pad', 'pelvis');
-  pelvis.scale.set(1, 0.72, 0.86);
+  // 골반(반바지 톤) · 목
+  const pelvis = mk(new THREE.SphereGeometry(0.172 * R, 22, 14), 'pad', 'pelvis');
+  pelvis.scale.set(1.08, 0.74, 0.86);
   root.add(pelvis);
-  // 목
-  const neck = mk(new THREE.CapsuleGeometry(0.072 * R, 0.08, 4, 12), 'joint', 'neck');
+  const neck = mk(new THREE.CapsuleGeometry(0.064 * R, 0.1 * R, 5, 14), 'joint', 'neck');
   root.add(neck);
 
   // ── 머리 ──
   const head = ref(new THREE.Group(), 'headGroup');
   root.add(head);
-  const headGeo = id === 'robot' ? new THREE.BoxGeometry(0.36, 0.34, 0.34) : new THREE.SphereGeometry(0.235 * R, 24, 18);
+  const headGeo = id === 'robot' ? new THREE.BoxGeometry(0.36, 0.34, 0.34) : new THREE.SphereGeometry(HR, 28, 20);
   const headMesh = mk(headGeo, 'body', 'headMesh');
   head.add(headMesh);
   if (id === 'crash') {
-    const band = mk(new THREE.TorusGeometry(0.222, 0.022, 8, 26), 'joint'); band.castShadow = false;
-    band.rotation.x = Math.PI / 2 - 0.25; band.position.y = 0.07; head.add(band);
-    const band2 = mk(new THREE.TorusGeometry(0.19, 0.018, 8, 24), 'joint'); band2.castShadow = false;
-    band2.rotation.y = Math.PI / 2; band2.scale.set(1, 1.0, 0.2); head.add(band2);
+    // 머리 표면에 딱 맞는 깔끔한 헤드밴드 (눈 위 이마 쪽)
+    const bandR = Math.sqrt(Math.max(0.01, HR * HR - 0.155 * 0.155));
+    const band = mk(new THREE.TorusGeometry(bandR, 0.016, 8, 32), 'joint'); band.castShadow = false;
+    band.rotation.x = Math.PI / 2; band.position.y = 0.155; head.add(band);
   } else if (id === 'hero') {
     // 야구 모자
-    const cap = mk(new THREE.CylinderGeometry(0.215, 0.245, 0.13, 20), 'pad'); cap.castShadow = false;
-    cap.position.y = 0.135; head.add(cap);
-    const brim = mk(new THREE.BoxGeometry(0.3, 0.028, 0.2), 'pad'); brim.castShadow = false;
-    brim.position.set(0, 0.085, 0.24); brim.rotation.x = 0.12; head.add(brim);
-    const logo = mk(new THREE.SphereGeometry(0.045, 10, 8), 'white'); logo.castShadow = false;
-    logo.scale.set(1, 1, 0.35); logo.position.set(0, 0.14, 0.215); head.add(logo);
+    const cap = mk(new THREE.CylinderGeometry(0.2 * R, 0.242 * R, 0.13, 22), 'pad'); cap.castShadow = false;
+    cap.position.y = 0.132; head.add(cap);
+    const brim = mk(new THREE.BoxGeometry(0.31, 0.026, 0.2), 'pad'); brim.castShadow = false;
+    brim.position.set(0, 0.08, 0.2); brim.rotation.x = 0.12; head.add(brim);
+    const logo = mk(new THREE.SphereGeometry(0.04, 12, 10), 'white'); logo.castShadow = false;
+    logo.scale.set(1, 1, 0.32); logo.position.set(0, 0.135, 0.192); head.add(logo);
   } else if (id === 'wood') {
-    const cap = mk(new THREE.CylinderGeometry(0.12, 0.165, 0.09, 14), 'joint'); cap.castShadow = false; cap.position.y = 0.2; head.add(cap);
+    const cap = mk(new THREE.CylinderGeometry(0.105, 0.15, 0.085, 16), 'joint'); cap.castShadow = false;
+    cap.position.y = 0.19; head.add(cap);
   } else if (id === 'gold') {
-    const crown = mk(new THREE.CylinderGeometry(0.13, 0.105, 0.1, 16, 1, true), 'crown'); crown.castShadow = false;
-    crown.position.y = 0.215; head.add(crown);
+    const crown = mk(new THREE.CylinderGeometry(0.165, 0.14, 0.11, 20, 1, true), 'crown'); crown.castShadow = false;
+    crown.position.y = 0.21; head.add(crown);
     for (let i = 0; i < 5; i++) {
-      const spike = mk(new THREE.ConeGeometry(0.028, 0.075, 6), 'accent'); spike.castShadow = false;
+      const spike = mk(new THREE.ConeGeometry(0.026, 0.075, 6), 'accent'); spike.castShadow = false;
       const a = (i / 5) * Math.PI * 2;
-      spike.position.set(Math.cos(a) * 0.115, 0.285, Math.sin(a) * 0.115); head.add(spike);
+      spike.position.set(Math.cos(a) * 0.152, 0.292, Math.sin(a) * 0.152); head.add(spike);
     }
   } else if (id === 'robot') {
     const ant = mk(new THREE.CylinderGeometry(0.012, 0.012, 0.2, 6), 'joint'); ant.castShadow = false;
@@ -148,8 +171,8 @@ function dummyTemplate(skinId) {
     }
   }
 
-  // 표정 (머리 로컬 좌표, +Z 정면) — 그림자 없음
-  const fz = id === 'robot' ? 0.176 : 0.222;
+  // 표정 (머리 로컬 좌표, +Z 정면) — 얼굴 표면에 납작하게 붙도록 z 를 구면에서 계산
+  const fmtZ = (dx, dy) => (id === 'robot' ? 0.176 : Math.sqrt(Math.max(0.0001, HR * HR - dx * dx - dy * dy)));
   const faces = {
     normal: ref(new THREE.Group(), 'face_normal'),
     dizzy: ref(new THREE.Group(), 'face_dizzy'),
@@ -158,71 +181,78 @@ function dummyTemplate(skinId) {
   for (const k of Object.keys(faces)) head.add(faces[k]);
   const fm = (geo, matKey) => { const m = mk(geo, matKey); m.castShadow = false; m.receiveShadow = false; return m; };
   for (const sx of [-1, 1]) {
-    const w = fm(new THREE.SphereGeometry(0.058, 12, 10), 'white');
-    w.scale.set(0.9, 1.12, 0.32); w.position.set(sx * 0.083, 0.055, fz - 0.02); faces.normal.add(w);
-    const p = fm(new THREE.SphereGeometry(0.03, 10, 8), 'dark');
-    p.scale.set(1, 1.15, 0.5); p.position.set(sx * 0.083, 0.05, fz + 0.012); faces.normal.add(p);
+    const ex = sx * 0.084, ey = 0.058;
+    const zs = fmtZ(ex, ey);
+    const w = fm(new THREE.SphereGeometry(0.056, 14, 12), 'white');
+    w.scale.set(0.92, 1.12, 0.24); w.position.set(ex, ey, zs - 0.011); faces.normal.add(w);
+    const p = fm(new THREE.SphereGeometry(0.03, 12, 10), 'dark');
+    p.scale.set(1, 1.15, 0.3); p.position.set(ex, ey - 0.006, fmtZ(ex, ey - 0.006) + 0.0015); faces.normal.add(p);
   }
-  const smile = fm(new THREE.TorusGeometry(0.058, 0.014, 6, 14, Math.PI), 'dark');
-  smile.rotation.z = Math.PI; smile.position.set(0, -0.045, fz - 0.005); faces.normal.add(smile);
+  const smile = fm(new THREE.TorusGeometry(0.055, 0.013, 6, 16, Math.PI), 'dark');
+  smile.rotation.z = Math.PI; smile.position.set(0, -0.048, fmtZ(0, -0.048) - 0.012); faces.normal.add(smile);
   for (const sx of [-1, 1]) {
+    const ex = sx * 0.084, ey = 0.058;
     for (const s of [-1, 1]) {
-      const bar = fm(new THREE.BoxGeometry(0.075, 0.02, 0.02), 'dark');
-      bar.position.set(sx * 0.085 + (sx > 0 ? s * -0.024 : s * 0.024), 0.055 + s * 0.032, fz);
-      bar.rotation.z = sx > 0 ? s * 0.72 : -s * 0.72;
+      const bar = fm(new THREE.BoxGeometry(0.072, 0.02, 0.018), 'dark');
+      bar.position.set(ex + s * 0.02, ey + s * 0.032, fmtZ(ex, ey) + 0.006);
+      bar.rotation.z = s * 0.72;
       faces.dizzy.add(bar);
     }
   }
-  const oMouth = fm(new THREE.SphereGeometry(0.04, 10, 8), 'dark');
-  oMouth.scale.set(1, 1.25, 0.3); oMouth.position.set(0, -0.075, fz - 0.008); faces.dizzy.add(oMouth);
+  const oMouth = fm(new THREE.SphereGeometry(0.038, 12, 10), 'dark');
+  oMouth.scale.set(1, 1.25, 0.28); oMouth.position.set(0, -0.078, fmtZ(0, -0.078) - 0.012); faces.dizzy.add(oMouth);
   for (const sx of [-1, 1]) {
     for (const r of [0.785, -0.785]) {
-      const bar = fm(new THREE.BoxGeometry(0.105, 0.022, 0.022), 'dark');
-      bar.position.set(sx * 0.085, 0.055, fz);
+      const bar = fm(new THREE.BoxGeometry(0.1, 0.021, 0.02), 'dark');
+      bar.position.set(sx * 0.084, 0.058, fmtZ(sx * 0.084, 0.058) + 0.007);
       bar.rotation.z = r;
       faces.ko.add(bar);
     }
   }
-  const bigMouth = fm(new THREE.SphereGeometry(0.062, 12, 10), 'dark');
-  bigMouth.scale.set(1.05, 1.3, 0.32); bigMouth.position.set(0, -0.085, fz - 0.01); faces.ko.add(bigMouth);
+  const bigMouth = fm(new THREE.SphereGeometry(0.058, 14, 10), 'dark');
+  bigMouth.scale.set(1.05, 1.3, 0.3); bigMouth.position.set(0, -0.086, fmtZ(0, -0.086) - 0.016); faces.ko.add(bigMouth);
   if (id === 'robot') { faces.normal.visible = false; faces.dizzy.visible = false; faces.ko.visible = false; }
 
-  // ── 팔다리 ──
+  // ── 팔다리: 라운드 캡슐이 노드(관절) 중심에 정확히 맞도록 길이 보정 ──
+  // [key, 상단 캡슐 반지름, 중간 원통 길이] — 노드 간 거리: 팔꿈치 0.33/손 0.30 · 무릎 0.41/발 0.435
   const limbDefs = [
-    ['armL_u', 'shoulderL', 'elbowL', 0.078, 0.205], ['armL_f', 'elbowL', 'handL', 0.07, 0.16],
-    ['armR_u', 'shoulderR', 'elbowR', 0.078, 0.205], ['armR_f', 'elbowR', 'handR', 0.07, 0.16],
-    ['legL_u', 'hipL', 'kneeL', 0.098, 0.19], ['legL_f', 'kneeL', 'footL', 0.084, 0.185],
-    ['legR_u', 'hipR', 'kneeR', 0.098, 0.19], ['legR_f', 'kneeR', 'footR', 0.084, 0.185],
+    ['armL_u', 0.076, 0.19], ['armL_f', 0.068, 0.164],
+    ['armR_u', 0.076, 0.19], ['armR_f', 0.068, 0.164],
+    ['legL_u', 0.096, 0.22], ['legL_f', 0.082, 0.272],
+    ['legR_u', 0.096, 0.22], ['legR_f', 0.082, 0.272],
   ];
-  for (const [key, , , rad, mid] of limbDefs) {
-    const mesh = mk(new THREE.CapsuleGeometry(rad * R, mid, 5, 12), 'body', 'limb_' + key);
+  for (const [key, rad, mid] of limbDefs) {
+    const mesh = mk(new THREE.CapsuleGeometry(rad * R, mid * R, 6, 16), 'body', 'limb_' + key);
     root.add(mesh);
   }
+  // 심플한 조인트 포인트 — 부위 끝과 같은 굵기로 깔끔하게 이어지는 볼 조인트
   const jointDefs = [
-    ['shoulderL', 0.108, 'pad'], ['shoulderR', 0.108, 'pad'],
-    ['elbowL', 0.084, 'joint'], ['elbowR', 0.084, 'joint'],
-    ['hipL', 0.115, 'joint'], ['hipR', 0.115, 'joint'],
-    ['kneeL', 0.098, 'pad'], ['kneeR', 0.098, 'pad'],
+    ['shoulderL', 0.09, 'pad'], ['shoulderR', 0.09, 'pad'],
+    ['elbowL', 0.078, 'joint'], ['elbowR', 0.078, 'joint'],
+    ['hipL', 0.098, 'pad'], ['hipR', 0.098, 'pad'],
+    ['kneeL', 0.1, 'pad'], ['kneeR', 0.1, 'pad'],
   ];
   for (const [name, r, mkKey] of jointDefs) {
-    const m = mk(new THREE.SphereGeometry(r * R, 12, 10), mkKey, 'joint_' + name);
+    const m = mk(new THREE.SphereGeometry(r * R, 16, 12), mkKey, 'joint_' + name);
     m.castShadow = false;
     root.add(m);
   }
   for (const name of ['handL', 'handR']) {
-    const m = mk(new THREE.SphereGeometry(0.1 * R, 14, 12), 'pad', 'hand_' + name);
-    m.scale.set(0.92, 1.0, 1.05);
+    const m = mk(new THREE.SphereGeometry(0.088 * R, 16, 12), 'pad', 'hand_' + name);
+    m.scale.set(0.94, 1.02, 1.0);
     root.add(m);
   }
+  // 신발: 발 노드에 부드러운 라운드 슈 (지오메트리를 발 앞쪽으로 오프셋)
+  const footGeo = new THREE.SphereGeometry(0.09 * R, 18, 12);
+  footGeo.scale(1.05, 0.68, 1.62); footGeo.translate(0, -0.02, 0.06);
   for (const name of ['footL', 'footR']) {
-    const m = mk(new THREE.CapsuleGeometry(0.088 * R, 0.12, 4, 10), 'pad', 'foot_' + name);
-    m.quaternion.setFromUnitVectors(Y_AXIS, new THREE.Vector3(0, 0.15, 1).normalize());
+    const m = mk(footGeo, 'pad', 'foot_' + name);
     root.add(m);
   }
   if (id === 'robot') {
     for (const sx of [-1, 1]) {
-      const pad = mk(new THREE.BoxGeometry(0.16, 0.09, 0.18), 'pad'); pad.castShadow = false;
-      pad.position.set(sx * 0.035, 0.05, 0);
+      const pad = mk(new THREE.BoxGeometry(0.15, 0.085, 0.17), 'pad'); pad.castShadow = false;
+      pad.position.set(sx * 0.03, 0.048, 0);
       root.children.find((c) => c.userData.ref === (sx < 0 ? 'joint_shoulderL' : 'joint_shoulderR')).add(pad);
     }
   }
@@ -453,6 +483,24 @@ export function buildToolModels() {
     const grip = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.13, 0.07), M.wood); grip.position.set(0, -0.1, 0.1); grip.rotation.x = -0.3; g.add(grip);
     add('gun', g);
   }
+  // 🪖 돌격소총
+  {
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.105, 0.42), M.black); body.position.set(0, 0, 0.02); g.add(body);
+    const upper = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.05, 0.3), M.dark); upper.position.set(0, 0.075, -0.02); g.add(upper);
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.018, 0.34), M.steel); rail.position.set(0, 0.105, -0.06); g.add(rail);
+    const sight = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.06, 0.07), M.dark); sight.position.set(0, 0.15, 0.02); g.add(sight);
+    const sightLens = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.03, 0.012), new THREE.MeshBasicMaterial({ color: 0xff8c42 })); sightLens.position.set(0, 0.16, -0.017); g.add(sightLens);
+    const handguard = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.07, 0.26), M.dark); handguard.position.set(0, 0.005, -0.34); g.add(handguard);
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.34, 10), M.steel); barrel.rotation.x = Math.PI / 2; barrel.position.set(0, 0.02, -0.55); g.add(barrel);
+    const muzzle = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.022, 0.07, 10), M.black); muzzle.rotation.x = Math.PI / 2; muzzle.position.set(0, 0.02, -0.72); g.add(muzzle);
+    const mag = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.19, 0.085), M.dark); mag.position.set(0, -0.14, -0.05); mag.rotation.x = 0.18; g.add(mag);
+    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.13, 0.06), M.black); grip.position.set(0, -0.1, 0.14); grip.rotation.x = -0.3; g.add(grip);
+    const stock = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.095, 0.3), M.dark); stock.position.set(0, -0.01, 0.36); g.add(stock);
+    const stockPad = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.115, 0.03), M.black); stockPad.position.set(0, -0.015, 0.515); g.add(stockPad);
+    const foregrip = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.08, 0.05), M.black); foregrip.position.set(0, -0.06, -0.3); g.add(foregrip);
+    add('ar', g);
+  }
   // 🎯 레일건 (스나이퍼)
   {
     const g = new THREE.Group();
@@ -613,7 +661,7 @@ export class ViewModel {
   static baseRots() {
     return {
       grab: [0.15, 0.25, 0.1], punch: [0.1, 0.2, -0.1], hammer: [0.55, 0.15, -0.35], bat: [0.5, 0.2, -0.5],
-      katana: [0.35, 0.2, -0.55], shuriken: [0.05, 0.35, 0.15], gun: [0.02, 0.08, 0], railgun: [0.02, 0.08, 0],
+      katana: [0.35, 0.2, -0.55], shuriken: [0.05, 0.35, 0.15], gun: [0.02, 0.08, 0], ar: [0.02, 0.08, 0], railgun: [0.02, 0.08, 0],
       rocket: [0.03, 0.08, 0.05], taser: [0.02, 0.12, 0.02], freeze: [0.02, 0.1, 0.02], flame: [0.02, 0.1, 0.02],
       bomb: [0.08, 0.2, 0.05], dynamite: [0.1, 0.2, 0.05], blackhole: [0.05, 0.2, 0.02], meteor: [0.1, 0.25, 0.05],
       medkit: [0.1, 0.2, 0.05],
@@ -664,15 +712,18 @@ export class ViewModel {
     return m.localToWorld(out);
   }
 
-  update(dt, { firing = false, dragging = false } = {}) {
+  update(dt, { firing = false, dragging = false, ads = 0 } = {}) {
     this.time += dt;
     const m = this.models[this.tool];
     if (!m) return;
     const base = this.basePos;
-    const bobX = Math.sin(this.time * 1.7) * 0.008;
-    const bobY = Math.sin(this.time * 2.3) * 0.01;
+    const ad = Math.max(0, Math.min(1, ads || 0));
+    const bobX = Math.sin(this.time * 1.7) * 0.008 * (1 - ad * 0.6);
+    const bobY = Math.sin(this.time * 2.3) * 0.01 * (1 - ad * 0.6);
     const breathe = firing ? 0.004 : 0;
-    this.root.position.set(base.x + bobX + (Math.random() - 0.5) * breathe * 3, base.y + bobY + (Math.random() - 0.5) * breathe * 3, base.z);
+    // 조준(ADS) 시 총을 화면 중앙으로 끌어당겨 정밀 조준 자세로
+    const ax = base.x + (0.01 - base.x) * ad, ay = base.y + (-0.19 - base.y) * ad, az = base.z + (-0.78 - base.z) * ad;
+    this.root.position.set(ax + bobX + (Math.random() - 0.5) * breathe * 3, ay + bobY + (Math.random() - 0.5) * breathe * 3, az);
     if (this.hideT > 0) { this.hideT -= dt; m.visible = this.hideT <= 0; }
 
     const rot = [...this._baseRot];
@@ -685,25 +736,29 @@ export class ViewModel {
       const k = Math.min(1, A.t / A.dur);
       if (A.t >= A.dur) this.anim = null;
       if (A.type === 'swing') {
-        pos[2] -= Math.sin(Math.min(1, k / 0.5) * Math.PI) * 0.34;
-        pos[1] += Math.sin(Math.min(1, k / 0.5) * Math.PI) * 0.04;
-        rot[0] -= Math.sin(Math.min(1, k / 0.5) * Math.PI) * 0.5;
-        rot[1] -= Math.sin(Math.min(1, k / 0.5) * Math.PI) * 0.25;
+        const s = Math.sin(Math.min(1, k / 0.5) * Math.PI);
+        pos[2] -= s * 0.46;
+        pos[1] += s * 0.06;
+        rot[0] -= s * 0.72;
+        rot[1] -= s * 0.36;
+        rot[2] += s * 0.18;
       } else if (A.type === 'chop') {
-        if (k < 0.36) { const w = k / 0.36; rot[0] = baseRot[0] - w * 1.0; pos[1] += w * 0.16; pos[2] += w * 0.08; }
-        else { const s = (k - 0.36) / 0.64; const d = Math.sin(Math.pow(1 - s, 1.6) * Math.PI * 0.5); rot[0] = baseRot[0] - 1.0 + d * 2.05; pos[1] += 0.16 * (1 - Math.min(1, s * 3)); pos[2] -= Math.min(1, s * 3) * 0.18; }
+        if (k < 0.36) { const w = k / 0.36; rot[0] = baseRot[0] - w * 1.15; pos[1] += w * 0.2; pos[2] += w * 0.1; }
+        else { const s = (k - 0.36) / 0.64; const d = Math.sin(Math.pow(1 - s, 1.6) * Math.PI * 0.5); rot[0] = baseRot[0] - 1.15 + d * 2.35; pos[1] += 0.2 * (1 - Math.min(1, s * 3)); pos[2] -= Math.min(1, s * 3) * 0.24; }
       } else if (A.type === 'sweep' || A.type === 'slash') {
         const sw = k < 0.34 ? -k / 0.34 : 1 - (k - 0.34) / 0.66;
-        rot[2] = baseRot[2] - sw * 1.35;
-        rot[1] = baseRot[1] - sw * 0.9;
-        pos[0] -= Math.sin(Math.min(1, k / 0.5) * Math.PI) * 0.22;
-        pos[2] -= Math.sin(Math.min(1, k / 0.5) * Math.PI) * 0.14;
+        rot[2] = baseRot[2] - sw * 1.7;
+        rot[1] = baseRot[1] - sw * 1.15;
+        rot[0] = baseRot[0] - Math.abs(sw) * 0.22;
+        pos[0] -= Math.sin(Math.min(1, k / 0.5) * Math.PI) * 0.28;
+        pos[2] -= Math.sin(Math.min(1, k / 0.5) * Math.PI) * 0.18;
       } else if (A.type === 'recoil') {
-        const r = Math.pow(1 - k, 2.2);
-        pos[2] += r * 0.14; pos[1] += r * 0.045; rot[0] -= r * 0.26; rot[2] += r * 0.08;
-      } else if (A.type === 'launch') {
+        // 총구가 위로 "확" 튀고 뒤로 킥백 → 부드럽게 복귀
         const r = Math.pow(1 - k, 2.0);
-        pos[2] += r * 0.26; pos[1] += r * 0.08; rot[0] -= r * 0.35; rot[2] += r * 0.12;
+        pos[2] += r * 0.24; pos[1] += r * 0.085; rot[0] -= r * 0.62; rot[2] += r * 0.12;
+      } else if (A.type === 'launch') {
+        const r = Math.pow(1 - k, 1.8);
+        pos[2] += r * 0.36; pos[1] += r * 0.11; rot[0] -= r * 0.55; rot[2] += r * 0.16;
       } else if (A.type === 'throw') {
         const s = Math.sin(Math.min(1, k / 0.52) * Math.PI);
         pos[2] -= s * 0.3; pos[1] += s * 0.2; rot[0] -= s * 0.7; rot[2] += s * 0.3;
@@ -723,8 +778,9 @@ export class ViewModel {
     }
     if (this.tool === 'shuriken' && m.children[0]) m.rotation.z += dt * 0.8;
     m.rotation.set(rot[0], rot[1], rot[2]);
-    if (!['gun', 'railgun', 'rocket', 'taser', 'freeze', 'flame'].includes(this.tool)) m.position.set(pos[0], pos[1], pos[2]);
-    else m.position.set((this.tool === 'gun' ? 0 : 0.02) + pos[0], 0.08 + pos[1], (this.tool === 'gun' ? 0.05 : 0.02) + pos[2]);
+    const gunLike = ['gun', 'ar', 'railgun', 'rocket', 'taser', 'freeze', 'flame'].includes(this.tool);
+    if (!gunLike) m.position.set(pos[0], pos[1], pos[2]);
+    else m.position.set(((this.tool === 'gun' || this.tool === 'ar') ? 0 : 0.02) + pos[0], 0.08 + pos[1], ((this.tool === 'gun' || this.tool === 'ar') ? 0.05 : 0.02) + pos[2]);
     m.scale.setScalar(scale);
     if (dragging) { m.rotation.x += Math.sin(this.time * 20) * 0.03; }
 
@@ -772,7 +828,7 @@ export class HandTool {
     const dur = { swing: 0.24, chop: 0.32, sweep: 0.28, recoil: 0.26, launch: 0.34, throw: 0.3, place: 0.22, cast: 0.32, slash: 0.22, heal: 0.3, push: 0.26, reach: 0.22 }[type] || 0.25;
     this.anim = { type, t: 0, dur };
   }
-  update(dt) {
+  update(dt, opts = {}) {
     this.time += dt;
     const m = this.models[this.tool];
     if (!m) return;
@@ -787,21 +843,22 @@ export class HandTool {
       if (A.t >= A.dur) this.anim = null;
       if (A.type === 'swing' || A.type === 'push' || A.type === 'reach') {
         const s = Math.sin(Math.min(1, k / 0.5) * Math.PI);
-        pos[2] -= s * 0.32; pos[1] += s * 0.05; rot[0] -= s * 0.35;
+        pos[2] -= s * 0.42; pos[1] += s * 0.06; rot[0] -= s * 0.5; rot[1] -= s * 0.22; rot[2] += s * 0.14;
       } else if (A.type === 'chop') {
-        if (k < 0.36) { const w = k / 0.36; rot[0] = baseRot[0] - w * 0.9; pos[1] += w * 0.12; }
-        else { const s = (k - 0.36) / 0.64; const d = Math.sin(Math.pow(1 - s, 1.6) * Math.PI * 0.5); rot[0] = baseRot[0] - 0.9 + d * 1.7; pos[1] += 0.12 * (1 - Math.min(1, s * 3)); pos[2] -= Math.min(1, s * 3) * 0.16; }
+        if (k < 0.36) { const w = k / 0.36; rot[0] = baseRot[0] - w * 1.1; pos[1] += w * 0.18; }
+        else { const s = (k - 0.36) / 0.64; const d = Math.sin(Math.pow(1 - s, 1.6) * Math.PI * 0.5); rot[0] = baseRot[0] - 1.1 + d * 2.1; pos[1] += 0.18 * (1 - Math.min(1, s * 3)); pos[2] -= Math.min(1, s * 3) * 0.22; }
       } else if (A.type === 'sweep' || A.type === 'slash') {
         const sw = k < 0.34 ? -k / 0.34 : 1 - (k - 0.34) / 0.66;
-        rot[2] = baseRot[2] - sw * 1.2; rot[1] = baseRot[1] - sw * 0.8;
-        pos[0] -= Math.sin(Math.min(1, k / 0.5) * Math.PI) * 0.18;
-        pos[2] -= Math.sin(Math.min(1, k / 0.5) * Math.PI) * 0.14;
+        rot[2] = baseRot[2] - sw * 1.55; rot[1] = baseRot[1] - sw * 1.05; rot[0] = baseRot[0] - Math.abs(sw) * 0.2;
+        pos[0] -= Math.sin(Math.min(1, k / 0.5) * Math.PI) * 0.24;
+        pos[2] -= Math.sin(Math.min(1, k / 0.5) * Math.PI) * 0.18;
       } else if (A.type === 'recoil') {
-        const r = Math.pow(1 - k, 2.2); pos[2] += r * 0.14; pos[1] += r * 0.05; rot[0] -= r * 0.25;
+        const r = Math.pow(1 - k, 1.9);
+        pos[2] += r * 0.24; pos[1] += r * 0.1; rot[0] -= r * 0.85; rot[2] += r * 0.14;
       } else if (A.type === 'launch') {
-        const r = Math.pow(1 - k, 2.0); pos[2] += r * 0.2; rot[0] -= r * 0.3;
+        const r = Math.pow(1 - k, 1.8); pos[2] += r * 0.28; pos[1] += r * 0.08; rot[0] -= r * 0.62; rot[2] += r * 0.14;
       } else if (A.type === 'throw') {
-        const s = Math.sin(Math.min(1, k / 0.52) * Math.PI); pos[2] -= s * 0.26; pos[1] += s * 0.18; rot[0] -= s * 0.6;
+        const s = Math.sin(Math.min(1, k / 0.52) * Math.PI); pos[2] -= s * 0.32; pos[1] += s * 0.2; rot[0] -= s * 0.7;
       } else if (A.type === 'place') {
         const s = Math.sin(Math.min(1, k / 0.5) * Math.PI); pos[1] -= s * 0.12; rot[0] += s * 0.3;
       } else if (A.type === 'cast' || A.type === 'heal') {

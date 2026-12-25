@@ -11,7 +11,7 @@
 <meta name="theme-color" content="#7cc0f2" />
 <meta name="description" content="공원에서 움직이는 더미들을 17종 무기와 재해로 날려버리는 3인칭 3D 래그돌 샌드박스 게임." />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E💥%3C/text%3E%3C/svg%3E" />
-<link rel="stylesheet" href="./styles.css?v=3" />
+<link rel="stylesheet" href="./styles.css?v=4" />
 </head>
 <body>
 <div id="app">
@@ -37,6 +37,7 @@
         <button id="btn-shop" class="icon-btn" aria-label="상점" title="상점">🛒</button>
         <button id="btn-revive" class="icon-btn" aria-label="전체 부활" title="전체 부활">🩺</button>
         <button id="btn-reset" class="icon-btn" aria-label="리셋" title="공원 리셋">🔄</button>
+        <button id="btn-settings" class="icon-btn" aria-label="설정" title="설정">⚙️</button>
         <button id="btn-mute" class="icon-btn" aria-label="소리" title="소리">🔊</button>
       </div>
     </div>
@@ -94,15 +95,9 @@
     <i class="combo-timer"></i>
   </div>
 
-  <!-- KO 배너 -->
-  <div id="ko-banner" class="hidden">
-    <div class="ko-title">💥 K.O.!</div>
-    <div id="ko-sub"></div>
-  </div>
-
   <!-- 힌트 -->
   <div id="hint" class="hidden"></div>
-  <div id="desk-hint">WASD 이동 · Space 점프 · 드래그 시점 · 클릭 공격 · V 스캔</div>
+  <div id="desk-hint">WASD 이동 · Space 점프 · 드래그 시점 · 클릭 공격 · 우클릭/Shift 조준 · 1~4 도구 · V 스캔</div>
 
   <!-- 카메라 패드 -->
   <div id="cam-pad" aria-label="카메라">
@@ -116,6 +111,7 @@
   <div id="touch-controls">
     <div id="joystick" aria-label="이동 조이스틱"><div id="joy-ring"></div><div id="joy-knob"></div></div>
     <div id="action-btns">
+      <button id="btn-aim" aria-label="조준" title="조준 (우클릭/Shift)"><b>🎯</b><span>조준</span></button>
       <button id="btn-jump" aria-label="점프"><b>⤒</b><span id="jump-label">점프</span></button>
       <button id="btn-attack" aria-label="공격"><b id="attack-emoji">✋</b><span id="attack-label">잡기</span></button>
     </div>
@@ -153,12 +149,33 @@
     </div>
   </div>
 
+  <!-- 도구 슬롯 선택 모달 (4칸 꽉 찼을 때 교체) -->
+  <div id="slot-back" class="hidden">
+    <div id="slot-modal">
+      <div id="slot-title">어느 칸에 장착할까요?</div>
+      <div id="slot-list"></div>
+      <button id="slot-cancel">취소</button>
+    </div>
+  </div>
+
+  <!-- 설정 패널 -->
+  <div id="settings-back" class="hidden"></div>
+  <section id="settings" class="hidden" role="dialog" aria-label="설정">
+    <header><b>⚙️ 설정</b><button id="settings-close" aria-label="닫기">✕</button></header>
+    <div class="set-list">
+      <div class="set-row">
+        <div class="set-main"><b>🔢 숫자 표시</b><small>데미지·코인처럼 화면에 뜨는 숫자 팝업을 보여 줍니다</small></div>
+        <button id="set-numbers" class="switch" role="switch" aria-checked="true" aria-label="숫자 표시"><i></i></button>
+      </div>
+    </div>
+  </section>
+
   <!-- 로딩 -->
   <div id="loading">
     <div class="load-logo">💥 RAGDOL</div>
     <div class="load-sub">공원 준비 중…</div>
   </div>
 </div>
-<script type="module" src="./src/main.js?v=3"></script>
+<script type="module" src="./src/main.js?v=4"></script>
 </body>
 </html>

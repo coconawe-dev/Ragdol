@@ -40,7 +40,7 @@ const lane = async (opts = {}) => {
 await lane({ zoom: 1.5, pitch: 0.12 });
 await shot('v02-player-and-dummy');
 // 3. 망치 휘두르기 → 래그돌 날아가기
-await p.click('.tool[data-id="hammer"]', { force: true }); await waitFrames(3);
+await evalG(() => { const g = __ragdol; if (!g.save.unlocked.includes('hammer')) g.save.unlocked.push('hammer'); g.selectTool('hammer'); g.ui.refreshAll(); }); await waitFrames(3);
 await p.mouse.move(640, 360); await p.mouse.down(); await sleep(60);
 await shot('v03-hammer-swing');
 await p.mouse.up(); await sleep(260);
@@ -48,17 +48,17 @@ await shot('v04-hammer-hit');
 await sleep(450);
 await shot('v05-ragdoll-flying');
 // 4. 화염
-await lane(); await p.click('.tool[data-id="flame"]', { force: true }); await waitFrames(3);
+await lane(); await evalG(() => { const g = __ragdol; g.selectTool('flame'); g.ui.refreshAll(); }); await waitFrames(3);
 await p.mouse.move(640, 360); await p.mouse.down(); await sleep(900);
 await shot('v06-flame');
 await p.mouse.up(); await sleep(250);
 // 5. 냉동 → 얼음
-await lane(); await p.click('.tool[data-id="freeze"]', { force: true }); await waitFrames(3);
+await lane(); await evalG(() => { const g = __ragdol; g.selectTool('freeze'); g.ui.refreshAll(); }); await waitFrames(3);
 await p.mouse.move(640, 360); await p.mouse.down();
 for (let i = 0; i < 40; i++) { await sleep(250); if (await evalG(() => __ragdol.sandbox.dummies[0].frozen)) break; }
 await shot('v07-frozen');
 await p.mouse.up(); await sleep(150);
-await p.click('.tool[data-id="bat"]', { force: true }); await waitFrames(3);
+await evalG(() => { const g = __ragdol; g.selectTool('bat'); g.ui.refreshAll(); }); await waitFrames(3);
 await p.mouse.move(640, 360); await p.mouse.down(); await sleep(50); await p.mouse.up(); await sleep(280);
 await shot('v08-shatter');
 await sleep(400);

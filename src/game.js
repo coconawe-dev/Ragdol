@@ -3,10 +3,11 @@ import * as THREE from '../vendor/three.module.js';
 import {
   WEAPON_BY_ID, WEAPON_IDS, SKINS, STAGES, SAVE_KEY, sanitizeSave, saveToString,
   buyWeapon, buySkin, selectSkin, selectStage, comboMult, PART_LABEL, PLAYER, DISASTERS,
+  equipWeapon, unequipWeapon, isRangedWeapon, SLOT_COUNT,
 } from './config.js';
 import { Sandbox } from './combat.js';
 import { Ragdoll, clamp, lerp } from './physics.js';
-import { AudioEngine } from './audio.js?v=3';
+import { AudioEngine } from './audio.js?v=4';
 import { Vfx, makeLightningPoints } from './effects.js';
 import { DummyView, ViewModel, HandTool } from './models.js';
 import { buildStage } from './stages.js';
@@ -52,7 +53,7 @@ export class Game {
 
     // ── 씬/카메라 ──
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(62, 1, 0.08, 360);
+    this.camera = new THREE.PerspectiveCamera(62, 1, 0.08, 430);
     this.scene.add(this.camera);
     this.baseFov = 62;
     this._pv = new THREE.Vector3();
@@ -91,7 +92,9 @@ export class Game {
     this.viewMode = 'third';
 
     this.stage = null; this.stageInfo = null;
-    this.tool = 'grab';
+    this.tool = null;
+    this.slot = 0;
+    this.ads = false; this.adsT = 0; this._adsMousePid = null;
     this.cooldowns = Object.fromEntries(WEAPON_IDS.map((id) => [id, 0]));
     this.pendingStrikes = [];
     this.projectiles = [];
@@ -124,7 +127,9 @@ export class Game {
 
     this.applyStage(this.sandbox.stage.id);
     this.faceAnimT = 0;
-    this.selectTool('grab', true);
+    // 4칸 인벤토리: 저장된 슬롯(없으면 첫 번째 장착 칸)의 도구로 시작
+    const startSlot = (this.save.equipped[this.save.slot ?? 0]) ? (this.save.slot ?? 0) : Math.max(0, this.save.equipped.findIndex((x) => !!x));
+    this._applySlot(startSlot);
     this.persist = this.persist.bind(this);
     this.resize = this.resize.bind(this);
     window.addEventListener('resize', this.resize);
@@ -332,7 +337,7 @@ export class Game {
     c.target.x += (pl.x - c.target.x) * Math.min(1, realDt * 16);
     c.target.y += (pl.y + 1.42 - c.target.y) * Math.min(1, realDt * 12);
     c.target.z += (pl.z - c.target.z) * Math.min(1, realDt * 16);
-    c.dist = clamp(this.baseDist * c.zoomMul, 2.4, 11);
+    c.dist = clamp(this.baseDist * c.zoomMul, 2.4, 11) * (1 - 0.12 * this.adsT);
     const cp = Math.cos(c.pitch), sp = Math.sin(c.pitch);
     const fx = -Math.sin(c.yaw) * cp, fy = -sp, fz = -Math.cos(c.yaw) * cp;
     this.camFwd.x = fx; this.camFwd.y = fy; this.camFwd.z = fz;
@@ -360,7 +365,9 @@ export class Game {
       this.camera.rotateZ(roll);
       this.aimMinT = Math.max(0.3, Math.hypot(cx - pl.x, cy - (pl.y + 1.42), cz - pl.z) - 1.1);
     }
-    const fov = this.baseFov + this.fovKick;
+    const wCur = WEAPON_BY_ID[this.tool];
+    const adsFov = (wCur && wCur.ads && wCur.ads.fov) ? wCur.ads.fov : this.baseFov * 0.8;
+    const fov = this.baseFov + (adsFov - this.baseFov) * this.adsT + this.fovKick * (1 - 0.45 * this.adsT);
     if (Math.abs(this.camera.fov - fov) > 0.005) { this.camera.fov = fov; this.camera.updateProjectionMatrix(); }
   }
 
@@ -496,13 +503,19 @@ export class Game {
         this.onAttackDown();
       } else if (e.code === 'KeyQ') {
         this.toggleView();
+      } else if (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3' || e.code === 'Digit4') {
+        const i = Number(e.code.slice(5)) - 1;
+        if (!this.selectSlot(i)) { if (this.ui) { this.ui.openShop('weapons'); this.ui.toast(`${i + 1}번 칸이 비었어! 상점에서 도구를 장착해 줘`); } }
+      } else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+        if (this.canAds) this.setAds(true);
       }
     });
     window.addEventListener('keyup', (e) => {
       this.keys.delete(e.code);
       if (e.code === 'KeyE') this.onAttackUp();
+      if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') this.setAds(false);
     });
-    window.addEventListener('blur', () => { this.keys.clear(); this.onAttackUp(); });
+    window.addEventListener('blur', () => { this.keys.clear(); this.onAttackUp(); this.setAds(false); this._adsMousePid = null; });
   }
 
   // ── 입력: 캔버스(드래그 시점 · 클릭/탭 공격 · 핀치) ──────────
@@ -519,6 +532,7 @@ export class Game {
       if (e.button !== 2) return;
       e.preventDefault();
       if (this.grab) { this.audio.ensure(); this.strongThrow(); }
+      else if (this.canAds) { this.audio.ensure(); this.setAds(true); this._adsMousePid = 'mouse'; }
     });
     cv.addEventListener('gesturestart', stop);
     cv.addEventListener('gesturechange', stop);
@@ -538,11 +552,13 @@ export class Game {
       try { cv.setPointerCapture(e.pointerId); } catch { /* ignore */ }
       const isMouse = e.pointerType === 'mouse';
       if (isMouse && e.button === 2) {
-        // 우클릭: 잡고 있으면 강하게 던지기, 아니면 무시
-        if (this.grab) this.strongThrow();
+        // 우클릭: 잡고 있으면 강하게 던지기, 원거리 총기면 누르는 동안 조준(ADS)
+        if (this.grab) { this.strongThrow(); }
+        else if (this.canAds) { this.setAds(true); this._adsMousePid = e.pointerId; try { cv.setPointerCapture(e.pointerId); } catch { /* ignore */ } }
         return;
       }
       if (isMouse && e.button !== 0) return;
+      if (this._adsMousePid === e.pointerId) return;
       if (this.pointers.size >= 2) return;
       const p = { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, mode: 'pending', t0: performance.now(), moved: 0, mouse: isMouse, down: false };
       this.pointers.set(e.pointerId, p);
@@ -583,6 +599,7 @@ export class Game {
     });
 
     const upFn = (e) => {
+      if (this._adsMousePid === e.pointerId || (e.pointerType === 'mouse' && e.button === 2)) { this._adsMousePid = null; this.setAds(false); return; }
       const pt = this.pointers.get(e.pointerId);
       this.pointers.delete(e.pointerId);
       if (this.pointers.size < 2) this.pinch = null;
@@ -611,6 +628,7 @@ export class Game {
     };
     cv.addEventListener('pointerup', upFn);
     cv.addEventListener('pointercancel', (e) => {
+      if (this._adsMousePid === e.pointerId || (e.pointerType === 'mouse' && e.button === 2)) { this._adsMousePid = null; this.setAds(false); }
       const pt = this.pointers.get(e.pointerId);
       this.pointers.delete(e.pointerId);
       this.pinch = null;
@@ -621,6 +639,8 @@ export class Game {
       e.preventDefault();
       this.zoomBy(Math.sign(e.deltaY) * 0.6);
     }, { passive: false });
+    // 우클릭 조준 해제 보강 (캔버스 밖에서 버튼을 떼는 경우)
+    window.addEventListener('mouseup', (e) => { if (e.button === 2 && this._adsMousePid) { this._adsMousePid = null; this.setAds(false); } });
   }
 
   // ── 입력: 터치 컨트롤(조이스틱 · 공격 · 점프) ─────────────────
@@ -682,7 +702,31 @@ export class Game {
     }
   }
 
-  // ── 도구 선택 ──────────────────────────────────────────────
+  // ── 4칸 인벤토리 · 도구 선택 ───────────────────────────────
+  _applySlot(i, silent = false) {
+    const id = this.save.equipped[i] || null;
+    if (this.beam) this.stopBeam();
+    if (this.grab) this.endGrab(false);
+    this.slot = i;
+    this.save.slot = i;
+    this.tool = id;
+    this.handTool.setTool(id);
+    this.viewModel.setTool(id);
+    if (!isRangedWeapon(id)) this.setAds(false); // 근접/도구로 전환하면 조준 자동 해제
+    this.dirty = true;
+    if (!silent) this.audio.equip();
+    if (this.ui) { this.ui.refreshToolbar(); this.ui.refreshAimButton?.(); }
+    return id;
+  }
+
+  selectSlot(i, silent = false) {
+    if (i < 0 || i >= SLOT_COUNT) return false;
+    if (!this.save.equipped[i]) return false;
+    this._applySlot(i, silent);
+    return true;
+  }
+
+  // 호환용: 보유 중이면 장착(없으면 현재 칸에 장착·교체) 후 해당 슬롯 선택
   selectTool(id, silent = false) {
     const w = WEAPON_BY_ID[id];
     if (!w) return;
@@ -690,13 +734,66 @@ export class Game {
       if (this.ui) this.ui.openBuyModal('weapon', id);
       return;
     }
-    if (this.beam) this.stopBeam();
-    if (this.grab) this.endGrab(false);
-    this.tool = id;
-    this.handTool.setTool(id);
-    this.viewModel.setTool(id);
-    if (!silent) this.audio.equip();
-    if (this.ui) this.ui.refreshToolbar();
+    let idx = this.save.equipped.indexOf(id);
+    if (idx < 0) {
+      const res = equipWeapon(this.save, id, this.save.equipped[this.slot] ? this.slot : null);
+      if (!res.ok) return;
+      idx = res.slot;
+    }
+    this._applySlot(idx, silent);
+  }
+
+  // 상점/인벤토리에서 장착: slotIndex 가 null 이면 빈 슬롯 자동, 꽉 차면 실패(reason:'full')
+  equipTool(id, slotIndex = null) {
+    const res = equipWeapon(this.save, id, slotIndex);
+    if (!res.ok) {
+      if (res.reason === 'locked') { if (this.ui) this.ui.openBuyModal('weapon', id); }
+      return res;
+    }
+    if (res.replaced && res.swappedFrom !== undefined) {
+      // 다른 슬롯에 있던 도구와 자리를 바꿔 장착한 경우
+    }
+    this._applySlot(res.slot);
+    this.persist();
+    if (this.ui) { this.ui.refreshAll(); }
+    return res;
+  }
+
+  unequipSlot(i) {
+    const res = unequipWeapon(this.save, i);
+    if (!res.ok) return res;
+    if (this.slot === i) {
+      // 활성 슬롯이 비었으면 남은 칸 중 첫 번째로 이동
+      const next = this.save.equipped.findIndex((x) => !!x);
+      if (next >= 0) this._applySlot(next);
+      else { if (this.beam) this.stopBeam(); if (this.grab) this.endGrab(false); this.tool = null; this.handTool.setTool(null); this.viewModel.setTool(null); this.setAds(false); this.slot = 0; this.save.slot = 0; }
+    }
+    this.dirty = true;
+    this.persist();
+    if (this.ui) this.ui.refreshAll();
+    return res;
+  }
+
+  // ── 조준(ADS) ──────────────────────────────────────────────
+  get canAds() { return isRangedWeapon(this.tool); }
+  setAds(on) {
+    const next = !!on && this.canAds;
+    if (this.ads === next) return;
+    this.ads = next;
+    if (this.ui) this.ui.refreshAimButton?.();
+  }
+  toggleAds() { if (!this.canAds) return false; this.setAds(!this.ads); return this.ads; }
+  updateAds(realDt) {
+    if (!this.canAds && this.ads) this.ads = false;
+    const target = this.ads ? 1 : 0;
+    this.adsT += (target - this.adsT) * Math.min(1, realDt * 12);
+    if (this.crosshair) this.crosshair.classList.toggle('ads', this.ads || this.adsT > 0.5);
+  }
+  adsSpreadFor(w) {
+    if (!w) return 0;
+    const full = w.spread || 0;
+    const narrowed = w.adsSpread ?? full;
+    return this.ads ? narrowed : full;
   }
 
   // ── 공격 입력 ───────────────────────────────────────────────
@@ -1030,18 +1127,45 @@ export class Game {
         break;
       }
       case 'gun': {
-        anim('recoil', 0.26); vm.trigger('recoil'); vmf.trigger('recoil');
+        // 샷건: 산탄 8발이 원뿔로 퍼져 펠릿마다 개별 레이·트레이서·데미지
+        anim('recoil', 0.34); vm.trigger('recoil'); vmf.trigger('recoil');
         au.gun();
         const muzzle = this.muzzleWorld(new THREE.Vector3());
         const dir = this.aimDirFrom(muzzle, aim);
-        const res = this.sandbox.hitscanShot(muzzle, dir, w);
-        vfx.tracer(muzzle, res.end, 0xffe9a8, 0.07);
-        vfx.burst(muzzle, { count: 4, speed: 2.4, c0: [0.85, 0.85, 0.88], c1: [0.6, 0.6, 0.65], life: 0.5, size: 0.18, sizeEnd: 0.6, gravity: -0.6, drag: 2.4, alpha: 0.35, pool: 'smoke', jitter: 0.05 });
-        vfx.sparks.spawn({ x: muzzle.x, y: muzzle.y, z: muzzle.z, vx: 0, vy: 0, vz: 0, life: 0.06, s0: 0.6, s1: 0.2, c0: [1, 0.86, 0.5], c1: [1, 0.5, 0.15], gravity: 0, drag: 0, pool: 'soft', alpha: 0.9 });
-        vfx.debrisBurst(muzzle, { count: 1, speed: 3.2, colors: [0xd9a441], size: 0.06, life: 1.6, up: 2.2, spread: 0.4, gravity: 18, bounce: 0.45 });
-        vmf.muzzleFlash(1.25);
+        const spread = this.adsSpreadFor(w);
+        const res = this.sandbox.hitscanShot(muzzle, dir, w, { spread });
+        for (let i = 0; i < res.tracers.length; i++) {
+          const end = res.tracers[i];
+          vfx.tracer(muzzle, end, i % 3 === 0 ? 0xfff2c2 : 0xffd98a, 0.06 + (i % 4) * 0.012, 1.2);
+        }
+        // 총구 화염 + 연기 + 산탄 불똥
+        vfx.flash(muzzle, { star: true, color: 0xffe2a0, from: 0.5, to: 2.2, dur: 0.13 });
+        vfx.flash(muzzle, { color: 0xfff6dc, from: 0.3, to: 1.1, dur: 0.08 });
+        vfx.burst(muzzle, { count: 7, speed: 3.0, spread: 0.8, dir, c0: [0.88, 0.88, 0.9], c1: [0.6, 0.6, 0.64], life: 0.6, size: 0.2, sizeEnd: 0.75, gravity: -0.6, drag: 2.4, alpha: 0.35, pool: 'smoke', jitter: 0.06 });
+        vfx.burst(muzzle, { count: 8, speed: 7.5, spread: 0.9, dir, c0: [1, 0.86, 0.48], c1: [1, 0.45, 0.12], life: 0.26, size: 0.06, sizeEnd: 0.01, gravity: 4, drag: 2.2, pool: 'sparks', jitter: 0.04 });
+        vfx.sparks.spawn({ x: muzzle.x, y: muzzle.y, z: muzzle.z, vx: 0, vy: 0, vz: 0, life: 0.07, s0: 0.9, s1: 0.25, c0: [1, 0.9, 0.55], c1: [1, 0.5, 0.15], gravity: 0, drag: 0, pool: 'soft', alpha: 0.95 });
+        vfx.debrisBurst(muzzle, { count: 1, speed: 3.4, colors: [0xd9a441], size: 0.06, life: 1.6, up: 2.2, spread: 0.4, gravity: 18, bounce: 0.45 });
+        vmf.muzzleFlash(1.7);
         this.addShake(w.shake); this.hitstop = Math.max(this.hitstop, w.hitstop); this.fovKick = Math.max(this.fovKick, w.fov);
         if (res.hits.length === 0) this.impactAtAim(aim, 0.55, [1, 0.85, 0.5], true);
+        break;
+      }
+      case 'ar': {
+        // 돌격소총: 누르고 있으면 연사 · 조준 시 집탄률 상승
+        anim('recoil', 0.15); vm.trigger('recoil'); vmf.trigger('recoil');
+        au.rifle();
+        const muzzle = this.muzzleWorld(new THREE.Vector3());
+        const dir = this.aimDirFrom(muzzle, aim);
+        const spread = this.adsSpreadFor(w);
+        const res = this.sandbox.hitscanShot(muzzle, dir, w, { spread });
+        for (const end of res.tracers) vfx.tracer(muzzle, end, 0xffefb8, 0.055, 1);
+        vfx.flash(muzzle, { star: true, color: 0xffe6ac, from: 0.28, to: 1.15, dur: 0.07 });
+        vfx.burst(muzzle, { count: 3, speed: 2.2, c0: [0.86, 0.86, 0.88], c1: [0.62, 0.62, 0.66], life: 0.4, size: 0.14, sizeEnd: 0.5, gravity: -0.5, drag: 2.6, alpha: 0.3, pool: 'smoke', jitter: 0.05 });
+        vfx.sparks.spawn({ x: muzzle.x, y: muzzle.y, z: muzzle.z, vx: 0, vy: 0, vz: 0, life: 0.05, s0: 0.5, s1: 0.18, c0: [1, 0.86, 0.5], c1: [1, 0.5, 0.15], gravity: 0, drag: 0, pool: 'soft', alpha: 0.9 });
+        vfx.debrisBurst(muzzle, { count: 1, speed: 3.0, colors: [0xd9a441], size: 0.05, life: 1.3, up: 2.0, spread: 0.45, gravity: 18, bounce: 0.45 });
+        vmf.muzzleFlash(1.05);
+        this.addShake(w.shake); this.hitstop = Math.max(this.hitstop, w.hitstop); this.fovKick = Math.max(this.fovKick, w.fov);
+        if (res.hits.length === 0) this.impactAtAim(aim, 0.4, [1, 0.85, 0.5], false);
         break;
       }
       case 'railgun': {
@@ -1479,7 +1603,7 @@ export class Game {
         case 'hit': {
           const fx = SKIN_FX[ev.skinId] || SKIN_FX.crash;
           const src = ev.source;
-          const power = src === 'hammer' ? 1.45 : src === 'bat' ? 1.25 : src === 'gun' ? 1.1 : src === 'railgun' ? 1.7 : src === 'shuriken' ? 0.8 : src === 'katana' ? 1.15 : src === 'collision' ? 0.65 : src === 'shatter' ? 1.5 : src === 'shove' ? 0.45 : 0.95;
+          const power = src === 'hammer' ? 1.45 : src === 'bat' ? 1.25 : src === 'gun' ? 1.1 : src === 'ar' ? 0.85 : src === 'railgun' ? 1.7 : src === 'shuriken' ? 0.8 : src === 'katana' ? 1.15 : src === 'collision' ? 0.65 : src === 'shatter' ? 1.5 : src === 'shove' ? 0.45 : 0.95;
           if (!['burn', 'dot', 'taser', 'flame', 'freeze', 'shove'].includes(src)) {
             vfx.impact({ x: ev.x, y: ev.y, z: ev.z }, { x: ev.dx, y: ev.dy + 0.25, z: ev.dz }, { power, palette: fx.palette, debrisColors: fx.debrisColors });
           }
@@ -1525,7 +1649,7 @@ export class Game {
           vfx.debrisBurst(pos, { count: 14, speed: 8.5, colors: fx.debrisColors, size: 0.17, life: 3.4, up: 6, spread: 1.1 });
           vfx.flash(pos, { star: true, color: 0xffffff, from: 1, to: 8, dur: 0.3 });
           au.ko();
-          ui.koBanner({ reward: ev.reward, combo: ev.combo, comboMult: ev.comboMult });
+          // KO 글자 배너 없음 (지우 님 요청) — 폭발·코인·천천히 연출만 유지
           ui.flashOverlay('255,235,200', 0.5);
           this.addShake(1.0);
           this.fovKick = Math.max(this.fovKick, 5);
@@ -1545,7 +1669,7 @@ export class Game {
               vfx.debrisBurst(p, { count: 4, speed: 3, colors: [0x4f9a3a, 0x6cbf4e, 0x3f8a34], size: 0.1, life: 1.6, up: 2.5, spread: 1.2, gravity: 6, bounce: 0.2 });
             }
           }
-          if (ev.frozen) au.coin(3);
+          if (ev.frozen) { /* 냉동 충격 — 띵 소리 없음 */ }
           break;
         }
         case 'frozen': {
@@ -1584,7 +1708,7 @@ export class Game {
           break;
         }
         case 'coins': {
-          if (ev.amount > 0) au.coin(Math.floor(Math.random() * 6));
+          // 코인 획득 사운드 없음 (지우 님 요청으로 "띵" 소리 제거) — 팝업만 표시
           if (ev.x !== null && ev.x !== undefined && ev.amount >= 4) ui.coinPopup(ev.x, ev.y + 0.3, ev.z, ev.amount);
           this.dirty = true;
           break;
@@ -1737,16 +1861,79 @@ export class Game {
   attackPose(type, k) {
     const ease = (x) => (x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2);
     const hit = (a = 0.12, b = 0.5) => (k < a ? 0 : k < b ? ease((k - a) / (b - a)) : 1 - ease((k - b) / (1 - b)));
-    switch (type) {
-      case 'punch': { const e = hit(0.08, 0.42); return { armR: { swing: lerp(0.2, 1.5, e), spread: lerp(0.35, 0.08, e), bend: lerp(1.4, 0.04, e) }, lean: 0.14 * e }; }
-      case 'hammer': {
-        let s; if (k < 0.42) s = lerp(0.3, -2.3, ease(k / 0.42)); else s = lerp(-2.3, 1.0, ease(Math.min(1, (k - 0.42) / 0.5)));
-        const b = k < 0.42 ? 0.9 : 0.25;
-        return { armL: { swing: s, spread: 0.22, bend: b }, armR: { swing: s, spread: 0.22, bend: b }, lean: k < 0.42 ? -0.06 : 0.28 };
+    // 키프레임 트랙: [[t0, v0], [t1, v1], ...] — 구간마다 부드럽게 보건·되돌림
+    const track = (keys) => {
+      if (k <= keys[0][0]) return keys[0][1];
+      for (let i = 0; i < keys.length - 1; i++) {
+        const [t0, v0] = keys[i], [t1, v1] = keys[i + 1];
+        if (k <= t1) return v0 + (v1 - v0) * ease(clamp((k - t0) / Math.max(1e-4, t1 - t0), 0, 1));
       }
-      case 'bat': { const sw = k < 0.35 ? ease(k / 0.35) : 1 - ease((k - 0.35) / 0.65); return { armR: { swing: 1.25, spread: lerp(1.35, -0.75, sw), bend: 0.18 }, armL: { swing: 0.4, spread: 0.7, bend: 0.5 }, lean: 0.06 }; }
-      case 'katana': { const sw = k < 0.3 ? ease(k / 0.3) : 1 - ease((k - 0.3) / 0.7); const d = this.slashDir || 1; return { armR: { swing: 1.15, spread: lerp(1.45 * d, -0.85 * d, sw), bend: 0.16 }, armL: { swing: 0.3, spread: 0.55, bend: 0.5 }, lean: 0.08 }; }
-      case 'recoil': { const r = Math.pow(1 - k, 2.2); return { armL: { swing: 1.35 - r * 0.25, spread: 0.2, bend: 0.5 }, armR: { swing: 1.3 - r * 0.25, spread: 0.1, bend: 0.42 }, lean: -0.1 * r }; }
+      return keys[keys.length - 1][1];
+    };
+    switch (type) {
+      case 'punch': {
+        // 백스윙 → 빠른 잽 → 회수 (타격 타이밍 k≈0.21)
+        return {
+          armR: { swing: track([[0, 0.18], [0.09, -0.38], [0.22, 1.54], [0.5, 1.46], [1, 0.18]]), spread: track([[0, 0.34], [0.09, 0.42], [0.22, 0.08], [1, 0.34]]), bend: track([[0, 1.35], [0.09, 1.62], [0.22, 0.04], [0.5, 0.12], [1, 1.35]]) },
+          armL: { swing: track([[0, 0.15], [0.22, -0.25], [1, 0.15]]), spread: 0.32, bend: track([[0, 0.8], [0.22, 1.05], [1, 0.8]]) },
+          lean: track([[0, 0], [0.09, -0.07], [0.22, 0.17], [0.55, 0.08], [1, 0]]),
+        };
+      }
+      case 'hammer': {
+        // 두 손으로 크게 위로 치켜올렸다가(백스윙 k≈0.22) → 힘차게 내려치기(타격 k≈0.33) → 팔로우 → 복귀
+        const swR = track([[0, 0.3], [0.22, -2.25], [0.33, 1.36], [0.5, 1.5], [1, 0.3]]);
+        const swL = track([[0, 0.26], [0.22, -2.1], [0.33, 1.26], [0.5, 1.4], [1, 0.26]]);
+        const bdR = track([[0, 0.5], [0.22, 0.22], [0.33, 0.1], [0.5, 0.2], [1, 0.5]]);
+        const bdL = track([[0, 0.5], [0.22, 0.26], [0.33, 0.16], [0.5, 0.24], [1, 0.5]]);
+        const spR = track([[0, 0.3], [0.22, 0.12], [0.33, 0.16], [1, 0.3]]);
+        const spL = track([[0, 0.34], [0.22, 0.2], [0.33, 0.24], [1, 0.34]]);
+        return {
+          armR: { swing: swR, spread: spR, bend: bdR },
+          armL: { swing: swL, spread: spL, bend: bdL },
+          lean: track([[0, 0], [0.22, -0.08], [0.33, 0.3], [0.5, 0.36], [1, 0]]),
+        };
+      }
+      case 'bat': {
+        // 오른쪽 뒤로 뺐다가(백스윙 k≈0.14) → 빠른 가로 풀스윙(타격 k≈0.30) → 팔로우 스루 → 복귀
+        return {
+          armR: {
+            swing: track([[0, 0.25], [0.13, 0.5], [0.29, 0.86], [0.5, 0.8], [1, 0.25]]),
+            spread: track([[0, 0.5], [0.13, 1.45], [0.29, -0.62], [0.5, -1.35], [1, 0.5]]),
+            bend: track([[0, 0.5], [0.13, 0.25], [0.29, 0.1], [0.5, 0.22], [1, 0.5]]),
+          },
+          armL: { swing: track([[0, 0.2], [0.14, -0.1], [0.3, 0.8], [0.52, 0.55], [1, 0.2]]), spread: track([[0, 0.3], [0.14, 0.56], [0.3, 0.3], [1, 0.3]]), bend: track([[0, 0.3], [0.3, 0.56], [1, 0.3]]) },
+          lean: track([[0, 0], [0.14, -0.09], [0.3, 0.16], [0.52, 0.1], [1, 0]]),
+        };
+      }
+      case 'katana': {
+        // 빠르고 날렵한 대각 베기 — 방향은 slashDir 로 좌우 번갈아 (타격 k≈0.21)
+        const d = this.slashDir || 1;
+        return {
+          armR: {
+            swing: track([[0, 0.34], [0.1, 0.6], [0.21, 0.82], [0.4, 0.78], [1, 0.34]]),
+            spread: track([[0, 0.46 * d], [0.1, 1.22 * d], [0.21, -0.62 * d], [0.4, -1.05 * d], [1, 0.46 * d]]),
+            bend: track([[0, 0.56], [0.1, 0.42], [0.21, 0.12], [0.4, 0.28], [1, 0.56]]),
+          },
+          armL: { swing: track([[0, 0.24], [0.1, 0.04], [0.21, 0.72], [0.4, 0.6], [1, 0.24]]), spread: 0.46, bend: track([[0, 0.5], [0.21, 0.6], [1, 0.5]]) },
+          lean: track([[0, 0], [0.1, -0.07], [0.21, 0.15], [0.4, 0.1], [1, 0]]),
+        };
+      }
+      case 'recoil': {
+        // 발사 순간 팔·총이 위로 '확' 젖혀지는 머즐 플립 + 탄력 있게 제자리 복귀 (연사 시 매 발마다 새로 튕김)
+        return {
+          armR: {
+            swing: track([[0, 1.32], [0.14, 1.94], [0.42, 1.22], [0.68, 1.35], [1, 1.3]]),
+            spread: track([[0, 0.16], [0.14, 0.26], [0.5, 0.14], [1, 0.16]]),
+            bend: track([[0, 0.34], [0.14, 0.76], [0.45, 0.28], [0.68, 0.36], [1, 0.34]]),
+          },
+          armL: {
+            swing: track([[0, 1.26], [0.16, 1.8], [0.45, 1.22], [0.68, 1.28], [1, 1.26]]),
+            spread: 0.22,
+            bend: track([[0, 0.5], [0.16, 0.8], [0.45, 0.46], [1, 0.5]]),
+          },
+          lean: track([[0, 0], [0.14, -0.17], [0.5, 0.035], [1, 0]]),
+        };
+      }
       case 'hold': { const e = hit(0.1, 0.5); return { armL: { swing: lerp(0.3, 1.2, e), spread: 0.2, bend: 0.45 }, armR: { swing: lerp(0.3, 1.25, e), spread: 0.14, bend: 0.38 }, lean: 0.05 }; }
       case 'throw': { let s; if (k < 0.35) s = lerp(0.4, -2.1, ease(k / 0.35)); else s = lerp(-2.1, 1.45, ease(Math.min(1, (k - 0.35) / 0.45))); return { armR: { swing: s, spread: 0.3, bend: k < 0.35 ? 0.9 : 0.15 }, armL: { swing: 0.9, spread: 0.3, bend: 0.5 }, lean: k < 0.35 ? -0.08 : 0.2 }; }
       case 'place': { const e = hit(0.15, 0.5); return { armR: { swing: lerp(0.4, 0.55, e), spread: 0.2, bend: 0.25 }, armL: { swing: lerp(0.4, 0.55, e), spread: 0.2, bend: 0.25 }, lean: 0.42 * e }; }
@@ -1782,6 +1969,9 @@ export class Game {
       armR = { swing: 1.35, spread: 0.2, bend: 0.2 };
     } else if (this.beam) {
       armL = { swing: 1.2, spread: 0.18, bend: 0.42 }; armR = { swing: 1.25, spread: 0.12, bend: 0.36 };
+    } else if (this.canAds && this.adsT > 0.45) {
+      // 조준 자세: 두 손으로 총을 곧게 들고 고정
+      armL = { swing: 1.42, spread: 0.22, bend: 0.5 }; armR = { swing: 1.38, spread: 0.14, bend: 0.34 };
     }
     writeHumanPose(this.playerRd, {
       x: pl.x, y: pl.y, z: pl.z, yaw: this.playerFacing, phase: this.walkPhase, time: this.time,
@@ -1795,7 +1985,7 @@ export class Game {
     this.playerView.root.visible = show;
     this.viewModel.root.visible = !show;
     if (show) { this.viewModel.arc.visible = false; this.viewModel.muzzleSprite.visible = false; }
-    this.handTool.update(realDt);
+    this.handTool.update(realDt, { ads: this.adsT });
     if (!show) return;
     // 플레이어 뷰 동기화(포즈 리그 → 모델)
     this.playerView.sync(this.playerRd);
@@ -1956,6 +2146,7 @@ export class Game {
     }
 
     // 카메라 & 조준
+    this.updateAds(realDt);
     this.updateCamera(realDt);
     this.aimInfo = this.computeAim();
     if (this.crosshair) this.crosshair.classList.toggle('on-target', !!(this.aimInfo.dummy || this.aimInfo.breakable));
@@ -1974,7 +2165,7 @@ export class Game {
     // 플레이어 포즈 & 손 무기 & 뷰모델
     this.updatePlayerVisual(realDt);
     this.updateHandTool(realDt);
-    this.viewModel.update(realDt, { firing: !!this.beam, dragging: !!this.grab });
+    this.viewModel.update(realDt, { firing: !!this.beam, dragging: !!this.grab, ads: this.adsT });
 
     // 더미 뷰 + FX
     this.syncDummyViews(dt);
@@ -2012,7 +2203,7 @@ export class Game {
       if (!this.save.seenHint) {
         this.save.seenHint = true;
         const touch = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
-        this.ui.hint(touch ? '왼쪽 조이스틱 이동 · 드래그 시점 · 🟠 버튼 공격!' : 'WASD 이동 · Space 점프 · 드래그 시점 · 클릭 공격 · V 바디 스캔 · ⚡ 재해 이벤트!', 7);
+        this.ui.hint(touch ? '왼쪽 조이스틱 이동 · 드래그 시점 · 🟠 버튼 공격 · 아래 4칸으로 도구 교체!' : 'WASD 이동 · Space 점프 · 클릭 공격 · 우클릭/Shift 조준 · 1~4 도구 · V 스캔 · ⚡ 재해!', 7);
         this.persist();
       }
     }

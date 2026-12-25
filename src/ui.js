@@ -1,7 +1,7 @@
 // ui.js — HUD, 도구 바, 상점/맵/더미 시트, 구매 모달, 팝업, 말풍선, 바디 스캔 패널, 재해 메뉴
 import {
   WEAPONS, WEAPON_BY_ID, WEAPON_IDS, SKINS, SKIN_IDS, STAGES, STAGE_IDS,
-  PART_ORDER, PART_LABEL, PART_STATE_LABEL, comboMult,
+  PART_ORDER, PART_LABEL, PART_STATE_LABEL, comboMult, SLOT_COUNT, isRangedWeapon,
 } from './config.js';
 
 const $ = (id) => document.getElementById(id);
@@ -18,11 +18,15 @@ export class UI {
       dummyName: $('dummy-name'),
       stageBtn: $('stage-btn'), stageEmoji: $('stage-emoji'), stageName: $('stage-name'),
       toolbar: $('toolbar'), combo: $('combo-badge'), comboNum: $('combo-num'), comboMult: $('combo-mult'),
-      ko: $('ko-banner'), koSub: $('ko-sub'), hint: $('hint'), popups: $('popups'), bubbles: $('bubbles'),
+      hint: $('hint'), popups: $('popups'), bubbles: $('bubbles'),
       flash: $('flash'), sheet: $('sheet'), sheetBack: $('sheet-back'), sheetBody: $('sheet-body'),
       sheetStats: $('sheet-stats'), sheetClose: $('sheet-close'),
       modalBack: $('modal-back'), modalIcon: $('modal-icon'), modalTitle: $('modal-title'),
       modalDesc: $('modal-desc'), modalPrice: $('modal-price'), modalOk: $('modal-ok'), modalCancel: $('modal-cancel'),
+      slotBack: $('slot-back'), slotList: $('slot-list'), slotTitle: $('slot-title'), slotCancel: $('slot-cancel'),
+      settingsBack: $('settings-back'), settings: $('settings'), btnSettings: $('btn-settings'),
+      settingsClose: $('settings-close'), setNumbers: $('set-numbers'),
+      aimBtn: $('btn-aim'),
       btnShop: $('btn-shop'), btnReset: $('btn-reset'), btnMute: $('btn-mute'), btnScan: $('btn-scan'),
       btnEvent: $('btn-event'), btnView: $('btn-view'), btnRevive: $('btn-revive'),
       eventMenu: $('event-menu'), scanPanel: $('scan-panel'), scanName: $('scan-name'), scanList: $('scan-list'), scanStatus: $('scan-status'),
@@ -33,10 +37,11 @@ export class UI {
     this._scanSvg = {};
     for (const k of PART_ORDER) this._scanSvg[k] = $(SCAN_SVG[k]);
     this.shopTab = 'weapons';
-    this._koTimer = 0; this._flashA = 0; this._flashCol = '255,255,255';
+    this._flashA = 0; this._flashCol = '255,255,255';
     this._hintTimer = 0;
     this._last = {};
     this._modalCtx = null;
+    this._pickWeapon = null;
     this._scanOpen = false; this._scanT = 0;
     this.buildToolbar();
     this.bind();
@@ -82,46 +87,110 @@ export class UI {
     this.el.toolbar.addEventListener('click', (e) => {
       const b = e.target.closest('.tool'); if (!b) return;
       g.audio.ensure();
-      g.selectTool(b.dataset.id);
+      const i = Number(b.dataset.slot);
+      if (!g.save.equipped[i]) { g.audio.click(); this.openShop('weapons'); this.toast(`${i + 1}번 칸이 비었어요 — 상점에서 도구를 장착해 주세요`); return; }
+      g.selectSlot(i);
     });
     this.el.sheetBody.addEventListener('click', (e) => {
       const b = e.target.closest('[data-act]'); if (!b) return;
       g.audio.ensure();
       const act = b.dataset.act, id = b.dataset.id;
       if (act === 'weapon') this.clickWeapon(id);
+      else if (act === 'unequip') this.clickUnequip(Number(b.dataset.slot));
       else if (act === 'skin') this.clickSkin(id);
       else if (act === 'stage') this.clickStage(id);
     });
+    // 4칸 꽉 찼을 때 슬롯 교체 모달
+    this.el.slotList.addEventListener('click', (e) => {
+      const b = e.target.closest('.slot-pick'); if (!b) return;
+      g.audio.ensure(); this.pickSlot(Number(b.dataset.slot));
+    });
+    this.el.slotCancel.addEventListener('click', () => { this.closeSlotPicker(); });
+    this.el.slotBack.addEventListener('click', (e) => { if (e.target === this.el.slotBack) this.closeSlotPicker(); });
+    // 설정
+    this.el.btnSettings.addEventListener('click', () => { g.audio.ensure(); g.audio.click(); this.toggleSettings(); });
+    this.el.settingsClose.addEventListener('click', () => { g.audio.click(); this.closeSettings(); });
+    this.el.settingsBack.addEventListener('click', () => this.closeSettings());
+    this.el.setNumbers.addEventListener('click', () => { g.audio.ensure(); this.toggleNumbers(); });
+    // 조준(ADS) 버튼 — 원거리 총기 장착 시 표시, 누를 때마다 토글
+    if (this.el.aimBtn) {
+      this.el.aimBtn.addEventListener('pointerdown', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        g.audio.ensure();
+        if (!g.canAds) return;
+        g.toggleAds();
+        g.audio.click();
+        this.refreshAimButton();
+      });
+    }
   }
 
-  // ── 툴바 ────────────────────────────────────────────────────
+  // ── 4칸 도구 슬롯 (하단 핫바) ────────────────────────────────
   buildToolbar() {
-    this.el.toolbar.innerHTML = WEAPONS.map((w) => `
-      <button class="tool" data-id="${w.id}" aria-label="${esc(w.name)}">
-        <span class="t-emoji">${w.emoji}</span>
-        <span class="t-name">${esc(w.short)}</span>
-        <span class="t-tag"></span>
+    let html = '';
+    for (let i = 0; i < SLOT_COUNT; i++) {
+      html += `<button class="tool slot" data-slot="${i}" data-id="" aria-label="${i + 1}번 칸">
+        <span class="s-key">${i + 1}</span>
+        <span class="t-emoji">＋</span>
+        <span class="t-name">빈 칸</span>
         <span class="t-cd"></span>
-      </button>`).join('');
-    this._toolEls = {};
-    for (const b of this.el.toolbar.querySelectorAll('.tool')) this._toolEls[b.dataset.id] = b;
+      </button>`;
+    }
+    this.el.toolbar.innerHTML = html;
+    this._slotEls = [...this.el.toolbar.querySelectorAll('.tool')];
   }
 
   refreshToolbar() {
-    const save = this.game.sandbox.save;
-    for (const w of WEAPONS) {
-      const el = this._toolEls[w.id];
-      const owned = save.unlocked.includes(w.id);
-      el.classList.toggle('active', this.game.tool === w.id);
-      el.classList.toggle('locked', !owned);
-      el.classList.toggle('poor', !owned && save.coins < w.price);
-      const tag = el.querySelector('.t-tag');
-      tag.textContent = owned ? '' : `🔒 ${w.price}`;
+    const g = this.game, save = g.sandbox.save;
+    for (let i = 0; i < SLOT_COUNT; i++) {
+      const el = this._slotEls[i]; if (!el) continue;
+      const id = save.equipped[i] || null;
+      const w = id ? WEAPON_BY_ID[id] : null;
+      el.dataset.id = id || '';
+      el.classList.toggle('empty', !w);
+      el.classList.toggle('active', !!w && g.slot === i && g.tool === id);
+      el.classList.toggle('locked', false);
+      el.classList.toggle('poor', false);
+      const emoji = el.querySelector('.t-emoji'), name = el.querySelector('.t-name');
+      emoji.textContent = w ? w.emoji : '＋';
+      name.textContent = w ? w.short : '빈 칸';
+      el.setAttribute('aria-label', w ? `${i + 1}번 칸 ${w.name}` : `${i + 1}번 빈 칸`);
+      el.title = w ? `${w.name} (${i + 1})` : '빈 칸 — 상점에서 장착';
+      if (!w) {
+        el.style.setProperty('--cd', '0%');
+        el.classList.remove('cooling');
+      }
     }
-    const w = WEAPON_BY_ID[this.game.tool];
+    const w = WEAPON_BY_ID[g.tool];
     if (w) {
       if (this.el.attackEmoji) this.el.attackEmoji.textContent = w.emoji;
       if (this.el.attackLabel) this.el.attackLabel.textContent = w.short.length > 4 ? w.short.slice(0, 4) : w.short;
+    } else {
+      if (this.el.attackEmoji) this.el.attackEmoji.textContent = '＋';
+      if (this.el.attackLabel) this.el.attackLabel.textContent = '빈 칸';
+    }
+    this.refreshAimButton();
+  }
+
+  // 조준(ADS) 버튼 표시/상태
+  refreshAimButton() {
+    const g = this.game, btn = this.el.aimBtn; if (!btn) return;
+    const show = isRangedWeapon(g.tool);
+    btn.classList.toggle('show', show);
+    btn.classList.toggle('on', show && !!g.ads);
+    btn.setAttribute('aria-pressed', show && g.ads ? 'true' : 'false');
+  }
+
+  // 숫자 팝업 표시 설정 반영
+  applyNumbers() {
+    const show = this.game.sandbox.save.showNumbers !== false;
+    if (this.el.popups) {
+      this.el.popups.classList.toggle('off', !show);
+      if (!show) this.el.popups.innerHTML = '';
+    }
+    if (this.el.setNumbers) {
+      this.el.setNumbers.setAttribute('aria-checked', show ? 'true' : 'false');
+      this.el.setNumbers.classList.toggle('on', show);
     }
   }
 
@@ -138,6 +207,7 @@ export class UI {
     this.el.btnScan.classList.toggle('active', this._scanOpen);
     this.el.btnView.textContent = g.viewMode === 'first' ? '👓' : '👁️';
     this.refreshToolbar();
+    this.applyNumbers();
     this.updateHp(true);
   }
 
@@ -173,7 +243,7 @@ export class UI {
     const pct = Math.round((hp / max) * 1000) / 10;
     if (force || this._last.hpId !== dm.id || this._last.hp !== pct) {
       this._last.hpId = dm.id; this._last.hp = pct;
-      this.el.dummyName.textContent = `${dm.skin.emoji} ${dm.skin.name}${dm.alive ? '' : ' (KO)'}`;
+      this.el.dummyName.textContent = `${dm.skin.emoji} ${dm.skin.name}${dm.alive ? '' : ' (쓰러짐)'}`;
       this.el.hpFill.style.width = `${pct}%`;
       this.el.hpText.textContent = `${Math.ceil(hp)} / ${max}`;
       this.el.hpFill.classList.toggle('low', hp / max < 0.3);
@@ -223,23 +293,20 @@ export class UI {
       const p = bubbles[i];
       if (now - (+p.dataset.t0) >= +p.dataset.life) p.remove();
     }
-    if (this._koTimer > 0) {
-      this._koTimer -= dt;
-      if (this._koTimer <= 0) this.el.ko.classList.add('hidden');
-    }
     if (this._flashA > 0) {
       this._flashA = Math.max(0, this._flashA - dt * 2.8);
       this.el.flash.style.opacity = this._flashA.toFixed(3);
     }
     if (this._hintTimer > 0) { this._hintTimer -= dt; if (this._hintTimer <= 0) this.el.hint.classList.add('hidden'); }
-    for (const id of WEAPON_IDS) {
-      const el = this._toolEls[id];
+    for (let i = 0; i < SLOT_COUNT; i++) {
+      const el = this._slotEls[i]; const id = sb.save.equipped[i];
+      if (!el || !id) continue;
       const cd = g.cooldowns[id] || 0;
       const w = WEAPON_BY_ID[id];
       const frac = cd > 0 && w.cooldown > 0 ? Math.min(1, cd / w.cooldown) : 0;
       const key = Math.round(frac * 20);
-      if (this._last['cd_' + id] !== key) {
-        this._last['cd_' + id] = key;
+      if (this._last['cd_' + i] !== key) {
+        this._last['cd_' + i] = key;
         el.style.setProperty('--cd', `${Math.round(frac * 100)}%`);
         el.classList.toggle('cooling', frac > 0);
       }
@@ -273,6 +340,7 @@ export class UI {
   }
 
   popupWorld(x, y, z, text, kind = 'dmg', opts = {}) {
+    if (this.game.sandbox.save.showNumbers === false) return; // 설정: 숫자 표시 OFF
     const s = this.screenPos(x, y, z);
     if (s.behind) return;
     const el = document.createElement('div');
@@ -331,7 +399,7 @@ export class UI {
 
   scanStatusText(dm) {
     const out = [];
-    if (!dm.alive) out.push('💤 KO — 잠시 후 다른 곳에서 새 더미 등장');
+    if (!dm.alive) out.push('💤 쓰러짐 — 잠시 후 다른 곳에서 새 더미 등장');
     if (dm.faint > 0) out.push(`💫 기절 ${dm.faint.toFixed(1)}초`);
     if (dm.frozen) out.push(`🧊 냉동 (${Math.max(0, 6 - dm.frozenTime).toFixed(1)}초)`);
     else if (dm.freeze > 0.15) out.push(`❄️ 냉기 ${Math.round(dm.freeze * 100)}%`);
@@ -393,16 +461,7 @@ export class UI {
     return true;
   }
 
-  // ── KO 배너 / 힌트 ──────────────────────────────────────────
-  koBanner({ reward = 0, combo = 0, comboMult: mult = 1 } = {}) {
-    this.el.ko.classList.remove('hidden');
-    this.el.ko.classList.remove('show'); void this.el.ko.offsetWidth; this.el.ko.classList.add('show');
-    const parts = [`+${reward}🪙 획득!`];
-    if (combo >= 3) parts.push(`${combo} 콤보 ×${mult.toFixed(2).replace(/\.?0+$/, '')}`);
-    this.el.koSub.textContent = parts.join('  ·  ');
-    this._koTimer = 2.4;
-  }
-
+  // ── 힌트 ──────────────────────────────────────────────────
   hint(text, secs = 4.5) {
     this.el.hint.textContent = text;
     this.el.hint.classList.remove('hidden');
@@ -431,17 +490,31 @@ export class UI {
     for (const b of this.el.sheet.querySelectorAll('.tabs button')) b.classList.toggle('active', b.dataset.tab === this.shopTab);
     let html = '';
     if (this.shopTab === 'weapons') {
-      html = `<div class="card-grid">` + WEAPONS.map((w) => {
+      const emptySlot = save.equipped.includes(null);
+      html = `<div class="equipped-strip">` + save.equipped.map((id, i) => {
+        const w = id ? WEAPON_BY_ID[id] : null;
+        return `<span class="eq-chip ${w ? '' : 'empty'}"><b>${i + 1}</b>${w ? w.emoji + ' ' + esc(w.short) : '빈 칸'}</span>`;
+      }).join('') + `</div>`;
+      html += `<div class="card-grid">` + WEAPONS.map((w) => {
         const owned = save.unlocked.includes(w.id);
-        const active = g.tool === w.id;
+        const slotIdx = save.equipped.indexOf(w.id);
+        const equipped = slotIdx >= 0;
+        const active = equipped && g.tool === w.id;
         const afford = save.coins >= w.price;
-        const tag = !owned
-          ? (w.price === 0 ? `<button class="card-btn buy" data-act="weapon" data-id="${w.id}">무료 해금</button>` : `<button class="card-btn ${afford ? 'buy' : 'poor'}" data-act="weapon" data-id="${w.id}">${afford ? `🪙 ${w.price} 해금` : `🔒 ${w.price} (부족)`}</button>`)
-          : active ? `<button class="card-btn active" data-act="weapon" data-id="${w.id}">✔ 장착 중</button>`
-            : `<button class="card-btn owned" data-act="weapon" data-id="${w.id}">장착하기</button>`;
-        return `<div class="card ${owned ? 'owned' : 'locked'} ${active ? 'active' : ''} ${w.kind === 'beam' ? 'beam' : ''}">
+        let tag;
+        if (!owned) {
+          tag = w.price === 0
+            ? `<button class="card-btn buy" data-act="weapon" data-id="${w.id}">무료 해금</button>`
+            : `<button class="card-btn ${afford ? 'buy' : 'poor'}" data-act="weapon" data-id="${w.id}">${afford ? `🪙 ${w.price} 해금` : `🔒 ${w.price} (부족)`}</button>`;
+        } else if (equipped) {
+          tag = `<div class="card-btns"><button class="card-btn active" data-act="weapon" data-id="${w.id}">✔ ${slotIdx + 1}번 칸</button><button class="card-btn unequip" data-act="unequip" data-slot="${slotIdx}">해제</button></div>`;
+        } else {
+          tag = `<button class="card-btn owned" data-act="weapon" data-id="${w.id}">${emptySlot ? '장착하기' : '슬롯 교체'}</button>`;
+        }
+        const badge = equipped ? `<span class="card-slot">${slotIdx + 1}번 장착</span>` : '';
+        return `<div class="card ${owned ? 'owned' : 'locked'} ${active ? 'active' : ''} ${w.kind === 'beam' ? 'beam' : ''}" data-weapon="${w.id}">
           <div class="card-emoji">${w.emoji}</div>
-          <div class="card-main"><div class="card-name">${esc(w.name)}</div><div class="card-desc">${esc(w.desc)}</div></div>
+          <div class="card-main"><div class="card-name">${esc(w.name)}${badge}</div><div class="card-desc">${esc(w.desc)}</div></div>
           ${tag}
         </div>`;
       }).join('') + `</div>`;
@@ -501,8 +574,18 @@ export class UI {
     const g = this.game, a = g.audio;
     if (ctx.kind === 'weapon') {
       const res = g.buyWeapon(ctx.id);
-      if (res.ok) { a.buy(); this.closeModal(); this.refreshAll(); if (this.sheetOpen) this.renderSheet(); g.selectTool(ctx.id); }
-      else { a.deny(); this.renderSheet(); this.closeModal(); }
+      if (res.ok) {
+        a.buy(); this.closeModal(); this.refreshAll();
+        if (this.sheetOpen) this.renderSheet();
+        if (res.equippedSlot >= 0) {
+          g.selectSlot(res.equippedSlot);
+          this.refreshAll();
+          this.toast(`${res.item.emoji} ${res.item.name} ${res.equippedSlot + 1}번 칸에 자동 장착!`);
+        } else {
+          this.toast(`${res.item.emoji} ${res.item.name} 해금! 칸이 꽉 차서 슬롯 교체로 장착해요`);
+          this.openSlotPicker(ctx.id);
+        }
+      } else { a.deny(); this.renderSheet(); this.closeModal(); }
     } else if (ctx.kind === 'skin') {
       const res = g.buySkin(ctx.id);
       if (res.ok) { a.buy(); this.closeModal(); g.equipSkin(ctx.id); this.refreshAll(); if (this.sheetOpen) this.renderSheet(); }
@@ -513,15 +596,87 @@ export class UI {
   clickWeapon(id) {
     const g = this.game, save = g.sandbox.save;
     const w = WEAPON_BY_ID[id];
+    if (!w) return;
     if (!save.unlocked.includes(id)) {
       g.audio.click();
-      if (save.coins >= w.price) this.openBuyModal('weapon', id);
-      else { g.audio.deny(); this.toast(`🪙 코인이 ${w.price - save.coins} 부족해요! 더미를 부숴서 모으세요`); }
+      this.openBuyModal('weapon', id); // 코인 부족은 모달 안에서 안내(확인 버튼 비활성)
       return;
     }
-    g.audio.equip();
-    g.selectTool(id);
-    this.closeSheet();
+    const cur = save.equipped.indexOf(id);
+    if (cur >= 0) {
+      // 이미 장착된 도구 → 그 칸을 바로 사용
+      g.audio.equip();
+      g.selectSlot(cur);
+      this.closeSheet();
+      return;
+    }
+    if (save.equipped.includes(null)) {
+      const res = g.equipTool(id);
+      if (res.ok) { this.toast(`${w.emoji} ${w.name} ${res.slot + 1}번 칸에 장착!`); this.closeSheet(); }
+    } else {
+      // 4칸 꽉 참 → 어느 칸과 교체할지 고르기
+      g.audio.click();
+      this.openSlotPicker(id);
+    }
+  }
+
+  clickUnequip(slotIdx) {
+    const g = this.game, save = g.sandbox.save;
+    const id = save.equipped[slotIdx];
+    if (!id) return;
+    const w = WEAPON_BY_ID[id];
+    const res = g.unequipSlot(slotIdx);
+    if (res.ok) {
+      g.audio.equip();
+      this.toast(`${w.emoji} ${w.name} ${slotIdx + 1}번 칸에서 해제`);
+      this.refreshAll();
+      if (this.sheetOpen) this.renderSheet();
+    }
+  }
+
+  // ── 슬롯 교체 모달 (4칸 꽉 찼을 때) ─────────────────────────
+  openSlotPicker(id) {
+    const save = this.game.sandbox.save, w = WEAPON_BY_ID[id]; if (!w) return;
+    this._pickWeapon = id;
+    this.el.slotTitle.textContent = `${w.emoji} ${w.name} — 어느 칸과 바꿀까요?`;
+    this.el.slotList.innerHTML = save.equipped.map((cur, i) => {
+      const cw = cur ? WEAPON_BY_ID[cur] : null;
+      return `<button class="slot-pick" data-slot="${i}"><span class="sp-key">${i + 1}</span><span class="sp-cur">${cw ? cw.emoji + ' ' + esc(cw.short) : '빈 칸'}</span><span class="sp-arrow">→</span><span class="sp-new">${w.emoji} ${esc(w.short)}</span></button>`;
+    }).join('');
+    this.el.slotBack.classList.remove('hidden');
+    this.el.slotBack.classList.remove('show'); void this.el.slotBack.offsetWidth; this.el.slotBack.classList.add('show');
+  }
+  closeSlotPicker() { this.el.slotBack.classList.add('hidden'); this._pickWeapon = null; }
+  get slotPickerOpen() { return !this.el.slotBack.classList.contains('hidden'); }
+  pickSlot(slotIdx) {
+    const id = this._pickWeapon; if (!id) return;
+    const g = this.game, w = WEAPON_BY_ID[id];
+    const res = g.equipTool(id, slotIdx);
+    this.closeSlotPicker();
+    if (res.ok) {
+      g.audio.equip();
+      this.toast(`${w.emoji} ${w.name} ${res.slot + 1}번 칸에 장착!`);
+      this.refreshAll();
+      if (this.sheetOpen) this.renderSheet();
+    }
+  }
+
+  // ── 설정 패널 ───────────────────────────────────────────────
+  get settingsOpen() { return !this.el.settings.classList.contains('hidden'); }
+  toggleSettings() { if (this.settingsOpen) this.closeSettings(); else this.openSettings(); }
+  openSettings() {
+    this.applyNumbers();
+    this.el.settings.classList.remove('hidden');
+    this.el.settingsBack.classList.remove('hidden');
+    this.el.settings.classList.remove('show'); void this.el.settings.offsetWidth; this.el.settings.classList.add('show');
+  }
+  closeSettings() { this.el.settings.classList.add('hidden'); this.el.settingsBack.classList.add('hidden'); }
+  toggleNumbers() {
+    const g = this.game;
+    g.save.showNumbers = !(g.save.showNumbers !== false);
+    g.persist();
+    this.applyNumbers();
+    g.audio.click();
   }
 
   clickSkin(id) {

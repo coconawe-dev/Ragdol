@@ -1,5 +1,41 @@
-import { Game } from './game.js?v=3';
-import { UI } from './ui.js?v=3';
+import { Game } from './game.js?v=4';
+import { UI } from './ui.js?v=4';
+
+// iOS/iPadOS Safari 두 손가락/두 번 탭 확대·축소 방지 (게임 조작은 pointer 이벤트로 그대로 동작)
+function installTouchGuards() {
+  const doc = document;
+  // 1) Safari 핀치(제스처) 이벤트 차단
+  for (const t of ['gesturestart', 'gesturechange', 'gestureend']) {
+    doc.addEventListener(t, (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false });
+  }
+  // 2) 두 번 탭(더블탭) 확대 차단
+  doc.addEventListener('dblclick', (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false });
+  // 3) 두 손가락 이상 touchmove 핀치 차단 — 게임 카메라/조이스틱 멀티터치는 pointer 이벤트로 계속 동작
+  doc.addEventListener('touchmove', (e) => {
+    if (e.touches && e.touches.length >= 2 && e.cancelable) e.preventDefault();
+  }, { passive: false });
+  // 4) 빠른 연속 touchend(350ms 이내) 더블탭 차단 — 버튼·슬롯·입력칸·시트 스크롤 등 UI 조작은 그대로
+  let lastTapAt = 0, lastTapPos = null;
+  const interactiveTap = (target) => !!(target && target.closest && target.closest(
+    'button, a, input, textarea, select, label, .icon-btn, .card-btn, [data-act], [data-slot], #sheet-body, #event-menu, #settings, #slot-modal, #modal, #joystick, #btn-attack, #btn-jump, #btn-aim, #cam-pad'
+  ));
+  doc.addEventListener('touchend', (e) => {
+    const touch = (e.changedTouches && e.changedTouches[0]) || null;
+    const now = Date.now();
+    const near = !lastTapPos || !touch || (Math.abs(touch.clientX - lastTapPos.x) < 46 && Math.abs(touch.clientY - lastTapPos.y) < 46);
+    const isDouble = now - lastTapAt < 350 && near;
+    if (isDouble && !interactiveTap(e.target) && e.cancelable) e.preventDefault();
+    lastTapAt = now;
+    lastTapPos = touch ? { x: touch.clientX, y: touch.clientY } : null;
+  }, { passive: false });
+  // 5) 길게 눌러 텍스트 선택/콜아웃 방지 (입력칸 예외는 CSS에서 처리)
+  doc.addEventListener('contextmenu', (e) => {
+    const t = e.target;
+    if (t && t.closest && t.closest('input, textarea, select, [contenteditable="true"]')) return;
+    e.preventDefault();
+  });
+}
+installTouchGuards();
 
 const canvas = document.getElementById('scene');
 try {

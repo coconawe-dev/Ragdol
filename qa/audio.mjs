@@ -81,12 +81,12 @@ const b = await chromium.launch({ args: ['--no-sandbox', '--use-gl=angle', '--us
 
   // 대표 효과음별 실제 출력
   const sounds = [
-    ['punch', 'punch()'], ['hammer', 'hammer()'], ['bat', 'bat()'], ['gun', 'gun()'], ['explosion', 'explosion(1)'],
+    ['punch', 'punch()'], ['hammer', 'hammer()'], ['bat', 'bat()'], ['gun', 'gun()'], ['rifle', 'rifle()'], ['explosion', 'explosion(1)'],
     ['swingKatana', 'swing("katana")'], ['swingHammer', 'swing("hammer")'], ['shurikenThrow', 'shurikenThrow()'], ['shurikenHit', 'shurikenHit()'],
     ['shatter', 'shatter()'], ['frozenComplete', 'frozenComplete()'], ['ko', 'ko()'], ['rocketLaunch', 'rocketLaunch()'],
     ['meteorWhistle', 'meteorWhistle()'], ['thud', 'thud(10)'], ['pinPull', 'pinPull()'], ['throwWhoosh', 'throwWhoosh()'],
-    ['fuse', 'fuse(0.4)'], ['respawnDrop', 'respawnDrop()'], ['comboUp', 'comboUp(3)'], ['coin', 'coin(2)'], ['heal', 'heal()'],
-    ['buy', 'buy()'], ['click', 'click()'], ['uiOpen', 'uiOpen()'], ['uiClose', 'uiClose()'], ['deny', 'deny()'], ['equip', 'equip()'],
+    ['fuse', 'fuse(0.4)'], ['respawnDrop', 'respawnDrop()'], ['comboUp', 'comboUp(3)'], ['heal', 'heal()'],
+    ['buy', 'buy()'], ['click', 'click()'], ['deny', 'deny()'], ['equip', 'equip()'],
   ];
   const silent = [];
   for (const [name, call] of sounds) {
@@ -102,6 +102,44 @@ const b = await chromium.launch({ args: ['--no-sandbox', '--use-gl=angle', '--us
   const punchR = await p.evaluate(async () => { const a = __ragdol.audio; a._last = {}; a.punch(); return await window.__qaMeasure(220); });
   console.log('     punch 파형', JSON.stringify(punchR));
   check(punchR.peak > 0.02, `펀치 타격 피크 ${punchR.peak} (충분한 레벨)`);
+
+  // ── "띵!" 소리 제거 검증 ──
+  // ① coin / uiOpen / uiClose 는 완전 무음 (코인 획득 "띵" 소리 없음)
+  for (const [name, call] of [['coin', 'coin(2)'], ['uiOpen', 'uiOpen()'], ['uiClose', 'uiClose()']]) {
+    await p.waitForTimeout(450);
+    const r = await p.evaluate(async (c) => { const a = __ragdol.audio; a._last = {}; new Function('a', `a.${c}`)(a); return await window.__qaMeasure(220); }, call);
+    check(r.peak <= 0.0005, `띵 제거: ${name}() 무음 (peak ${r.peak})`);
+  }
+  // ② _tone/_noise 를 가로채 UI·피드백 효과음에 높은 벨·차임(고음 사인/트라이앵글/스퀘어)이 없는지 소스 수준 감사
+  const toneAudit = await p.evaluate(() => {
+    const a = __ragdol.audio; const origT = a._tone, origN = a._noise; const out = {};
+    const cases = [['click', []], ['uiOpen', []], ['uiClose', []], ['coin', [3]], ['buy', []], ['heal', []], ['equip', []], ['comboUp', [3]], ['respawnDrop', []], ['frozenComplete', []], ['ko', []], ['pinPull', []], ['fuse', [0.4]], ['deny', []]];
+    for (const [m, args] of cases) {
+      const tones = []; let noises = 0;
+      a._tone = (o) => tones.push({ type: o.type || 'sine', freq: o.freq || 0, freqTo: o.freqTo ?? o.freq ?? 0 });
+      a._noise = () => { noises++; };
+      a._last = {};
+      try { a[m](...args); } catch (e) { /* ignore */ }
+      out[m] = { tones, noises };
+    }
+    a._tone = origT; a._noise = origN;
+    return out;
+  });
+  const silentMethods = ['coin', 'uiOpen', 'uiClose'].filter((m) => toneAudit[m].tones.length === 0 && toneAudit[m].noises === 0);
+  check(silentMethods.length === 3, `띵 제거: coin/uiOpen/uiClose 는 소리를 전혀 만들지 않음 (${silentMethods.join(', ')})`);
+  const lowLimit = { click: 450, buy: 450, heal: 450, equip: 450, comboUp: 450, respawnDrop: 450, deny: 450 };
+  const highTones = [];
+  for (const [m, limit] of Object.entries(lowLimit)) {
+    for (const t of toneAudit[m].tones) if (Math.max(t.freq, t.freqTo) >= limit) highTones.push(`${m}:${t.type}@${Math.round(Math.max(t.freq, t.freqTo))}Hz`);
+  }
+  check(highTones.length === 0, `띵 제거: UI·피드백 효과음은 모두 낮은 음(<450Hz)만 사용 (${highTones.join(', ') || '고음 없음'})`);
+  const bellTones = [];
+  for (const m of ['frozenComplete', 'ko', 'pinPull', 'fuse']) {
+    for (const t of toneAudit[m].tones) if (Math.max(t.freq, t.freqTo) >= 1000) bellTones.push(`${m}:${t.type}@${Math.round(Math.max(t.freq, t.freqTo))}Hz`);
+  }
+  check(bellTones.length === 0, `띵 제거: ko/frozenComplete/pinPull/fuse 에 높은 벨 톤 없음 (${bellTones.join(', ') || '없음'})`);
+  const coinAny = toneAudit.buy.tones.length + toneAudit.buy.noises;
+  check(coinAny > 0 && toneAudit.heal.noises > 0 && toneAudit.equip.noises > 0 && toneAudit.click.noises > 0, '띵 대체: buy/heal/equip/click 은 낮고 묵직한 클릭·스우시로 대체됨');
 
   // 루프(태이저·냉동·화염·블랙홀)
   const loopRes = {};
@@ -264,7 +302,7 @@ const b = await chromium.launch({ args: ['--no-sandbox', '--use-gl=angle', '--us
     });
     await waitFrames(5);
   };
-  const pick = async (id) => { await p.click(`.tool[data-id="${id}"]`, { force: true }); await p.waitForTimeout(90); await waitFrames(3); };
+  const pick = async (id) => { await p.evaluate((id) => { const g = __ragdol; if (!g.save.unlocked.includes(id)) g.save.unlocked.push(id); g.selectTool(id); g.ui.refreshAll(); }, id); await p.waitForTimeout(90); await waitFrames(3); };
 
   // 👊 펀치 타격 (실제 툴바 클릭 + 캔버스 클릭)
   await lane(); await pick('punch');

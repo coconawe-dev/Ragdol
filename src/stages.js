@@ -262,7 +262,7 @@ function buildArena(group, st) {
   return {
     ambient: 0.42, hemiSky: 0x9fb8ff, hemiGround: 0x2a1f16, sunColor: 0xffe2b8, sunIntensity: 2.6, sunPos: [5, 10, 7],
     fill: [0xff9b4a, 22, [-3.5, 3.5, -2.5]],
-    bg: 0x0b0e14, fog: [0x0b0e14, 24, 62],
+    bg: 0x0b0e14, fog: [0x0b0e14, 30, 85],
   };
 }
 
@@ -547,8 +547,8 @@ function buildPark(group, st, layout) {
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(H * 2, H * 2), groundMat);
   ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; ground.userData.ref = 'ground';
   group.add(ground);
-  // 공원 바깥 잔디(지평선까지)
-  const skirt = new THREE.Mesh(new THREE.PlaneGeometry(420, 420), new THREE.MeshStandardMaterial({ color: 0x6daa45, roughness: 1 }));
+  // 공원 바깥 잔디(지평선까지 — 140m 맵을 덮도록 확장)
+  const skirt = new THREE.Mesh(new THREE.PlaneGeometry(760, 760), new THREE.MeshStandardMaterial({ color: 0x6daa45, roughness: 1 }));
   skirt.rotation.x = -Math.PI / 2; skirt.position.y = -0.04; group.add(skirt);
 
   // ── 하늘 돔 + 구름 ──
@@ -557,7 +557,7 @@ function buildPark(group, st, layout) {
     gr.addColorStop(0, '#3d8fe2'); gr.addColorStop(0.45, '#7cc0f2'); gr.addColorStop(0.72, '#b9e0fa'); gr.addColorStop(0.9, '#e6f5ff'); gr.addColorStop(1, '#f3fbff');
     g.fillStyle = gr; g.fillRect(0, 0, s, s);
   });
-  const sky = new THREE.Mesh(new THREE.SphereGeometry(175, 24, 14), new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false, depthWrite: false, toneMapped: false }));
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(330, 24, 14), new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false, depthWrite: false, toneMapped: false }));
   sky.renderOrder = -10; group.add(sky);
   const cloudTex = tex(256, (g, s) => {
     g.clearRect(0, 0, s, s);
@@ -568,11 +568,11 @@ function buildPark(group, st, layout) {
     }
   });
   const clouds = [];
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < 12; i++) {
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: cloudTex, transparent: true, opacity: 0.9, depthWrite: false, fog: false, toneMapped: false }));
-    const a = (i / 10) * Math.PI * 2 + rng() * 0.5, rad = 105 + rng() * 45;
-    sp.position.set(Math.cos(a) * rad, 22 + rng() * 22, Math.sin(a) * rad);
-    const sc = 28 + rng() * 20; sp.scale.set(sc * 1.9, sc, 1);
+    const a = (i / 12) * Math.PI * 2 + rng() * 0.5, rad = 150 + rng() * 95;
+    sp.position.set(Math.cos(a) * rad, 30 + rng() * 26, Math.sin(a) * rad);
+    const sc = 34 + rng() * 26; sp.scale.set(sc * 1.9, sc, 1);
     sp.userData.speed = 0.35 + rng() * 0.45;
     group.add(sp); clouds.push(sp);
   }
@@ -754,7 +754,7 @@ function buildPark(group, st, layout) {
 
   return {
     ambient: 0.98, hemiSky: 0xdcf1ff, hemiGround: 0x6f9a4f, sunColor: 0xfff3dc, sunIntensity: 2.35, sunPos: [14, 24, 12],
-    fill: null, bg: 0x9fd4f5, fog: [0xcfe8fa, 60, 160], shadowSize: 13,
+    fill: null, bg: 0x9fd4f5, fog: [0xcfe8fa, 95, 250], shadowSize: 13,
     breakables,
     retexture() {
       // WebGL 컨텍스트 복구 시 캔버스 텍스처 재업로드 (나머지 재질 텍스처는 Game 쪽 traverse에서 처리)
@@ -783,7 +783,7 @@ function buildPark(group, st, layout) {
       }
       for (const c of clouds) {
         c.position.x += c.userData.speed * dt;
-        if (c.position.x > 150) c.position.x = -150;
+        if (c.position.x > 240) c.position.x = -240;
       }
     },
   };

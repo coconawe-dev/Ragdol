@@ -38,8 +38,9 @@ export const HERO_SKIN = {
 };
 export const SKIN_LOOKS = { ...SKINS, hero: HERO_SKIN };
 
-// ── 무기·도구 17종 ─────────────────────────────────────────
+// ── 무기·도구 18종 ─────────────────────────────────────────
 // kind: 'grab' | 'instant' | 'beam' | 'projectile' | 'place' | 'sky' | 'heal'
+// hitscan 총기: pellets(산탄 수) · spread(집탄 반경 rad) · adsSpread(조준 시 집탄 반경) · ads:{ fov }(조준 FOV) · auto(누르고 있으면 연사)
 export const WEAPONS = [
   {
     id: 'grab', emoji: '✋', name: '잡기/던지기', short: '잡기', price: 0, kind: 'grab', cooldown: 0,
@@ -99,16 +100,23 @@ export const WEAPONS = [
     desc: '활활! 불을 붙여 계속 타오르게 하기',
   },
   {
-    id: 'gun', emoji: '🔫', name: '권총/샷건', short: '샷건', price: 380, kind: 'instant', cooldown: 0.22,
-    damage: 28, impulse: 18, up: 3.0, radius: 0.5, shake: 0.3, hitstop: 0.035, fov: 1.5, swing: 0.2, contact: 0.015,
-    range: 42, hitscan: true,
-    desc: '호쾌한 총성과 함께 강력한 한 방',
+    id: 'gun', emoji: '🔫', name: '샷건', short: '샷건', price: 380, kind: 'instant', cooldown: 0.62,
+    damage: 13, pellets: 8, spread: 0.105, adsSpread: 0.05, falloff: 0.45, pelletExpand: 1.28,
+    impulse: 4.2, up: 1.1, radius: 0.4, shake: 0.68, hitstop: 0.065, fov: 2.4, swing: 0.24, contact: 0.015,
+    range: 26, hitscan: true, ads: { fov: 48 },
+    desc: '산탄 8발이 부채꼴로 퍼지는 샷건! 근거리 폭딜 · 조준하면 탄 퍼짐이 좁아짐',
+  },
+  {
+    id: 'ar', emoji: '🪖', name: '돌격소총', short: '소총', price: 560, kind: 'instant', cooldown: 0.105,
+    damage: 11, impulse: 5.5, up: 1.2, radius: 0.4, shake: 0.14, hitstop: 0.018, fov: 0.7, swing: 0.11, contact: 0.012,
+    range: 46, hitscan: true, auto: true, spread: 0.032, adsSpread: 0.0085, ads: { fov: 44 },
+    desc: '누르고 있으면 풀오토 연사! 조준(ADS)으로 집탄률을 높이세요',
   },
   {
     id: 'railgun', emoji: '🎯', name: '스나이퍼 레일건', short: '레일건', price: 720, kind: 'instant', cooldown: 0.8,
     damage: 75, impulse: 24, up: 3.5, radius: 0.6, shake: 0.55, hitstop: 0.06, fov: 2.6, swing: 0.22, contact: 0.02,
-    range: 60, pierceRadius: 0.55, maxPierce: 4, hitscan: true, rail: true,
-    desc: '강력한 관통 레이저! 일직선 위의 여러 더미를 꿰뚫기',
+    range: 60, pierceRadius: 0.55, maxPierce: 4, hitscan: true, rail: true, spread: 0, adsSpread: 0, ads: { fov: 26 },
+    desc: '강력한 관통 레이저! 일직선 위의 여러 더미를 꿰뚫기 · 조준 시 깊게 확대',
   },
   {
     id: 'blackhole', emoji: '🌀', name: '블랙홀', short: '블랙홀', price: 760, kind: 'place', cooldown: 3.4,
@@ -135,28 +143,32 @@ export const WEAPONS = [
 export const WEAPON_IDS = WEAPONS.map((w) => w.id);
 export const WEAPON_BY_ID = Object.fromEntries(WEAPONS.map((w) => [w.id, w]));
 export const FREE_WEAPONS = WEAPONS.filter((w) => w.price === 0).map((w) => w.id);
+export const SLOT_COUNT = 4;
+// 스코프/조준(ADS)을 지원하는 원거리 총기
+export const RANGED_WEAPONS = WEAPONS.filter((w) => w.ads).map((w) => w.id);
+export function isRangedWeapon(id) { return !!(WEAPON_BY_ID[id] && WEAPON_BY_ID[id].ads); }
 
 // ── 맵(스테이지) — 기본 진입 맵은 공원 ─────────────────────
 export const STAGES = {
   park: {
-    id: 'park', name: '공원', emoji: '🌳', gravity: 18, halfX: 36, halfZ: 36, height: 20,
+    id: 'park', name: '공원', emoji: '🌳', gravity: 18, halfX: 70, halfZ: 70, height: 24,
     bounce: 0.3, friction: 0.46, sky: 0x9fd4f5, fog: 0xcfe8fa, dummyCount: 10, open: true,
-    desc: '넓은 잔디밭·분수대·산책로가 있는 햇살 가득한 공원 (72m × 72m) · 더미 10마리',
+    desc: '넓은 잔디밭·분수대·둘레 산책로가 있는 햇살 가득한 공원 (140m × 140m) · 더미 10마리',
   },
   lab: {
-    id: 'lab', name: '테스트 실험실', emoji: '🧪', gravity: 18, halfX: 5.2, halfZ: 5.2, height: 6.4,
+    id: 'lab', name: '테스트 실험실', emoji: '🧪', gravity: 18, halfX: 7.5, halfZ: 7.5, height: 7.2,
     bounce: 0.34, friction: 0.42, sky: 0xdfe9f5, fog: 0xdfe9f5, dummyCount: 4,
-    desc: '밝고 깨끗한 표준 실험실 · 더미 4마리',
+    desc: '밝고 깨끗한 표준 실험실 · 더미 4마리 (15m × 15m)',
   },
   arena: {
-    id: 'arena', name: '철골 아레나', emoji: '🏟️', gravity: 18, halfX: 6.2, halfZ: 6.2, height: 7.4,
-    bounce: 0.42, friction: 0.36, sky: 0x0d1117, fog: 0x0d1117, dummyCount: 4,
-    desc: '거친 철골 돔 · 탄성 높은 바닥 · 더미 4마리',
+    id: 'arena', name: '철골 아레나', emoji: '🏟️', gravity: 18, halfX: 13, halfZ: 13, height: 9.6,
+    bounce: 0.42, friction: 0.36, sky: 0x0d1117, fog: 0x0d1117, dummyCount: 6,
+    desc: '거친 철골 돔 · 탄성 높은 바닥 · 더미 6마리 (26m × 26m)',
   },
   space: {
-    id: 'space', name: '우주기지', emoji: '🪐', gravity: 5.5, halfX: 5.8, halfZ: 5.8, height: 9.5,
-    bounce: 0.52, friction: 0.3, sky: 0x03040c, fog: 0x03040c, dummyCount: 3,
-    desc: '저중력! 더미가 둥둥 떠다녀요 · 더미 3마리',
+    id: 'space', name: '우주기지', emoji: '🪐', gravity: 5.5, halfX: 11, halfZ: 11, height: 11,
+    bounce: 0.52, friction: 0.3, sky: 0x03040c, fog: 0x03040c, dummyCount: 5,
+    desc: '저중력! 더미가 둥둥 떠다녀요 · 더미 5마리 (22m × 22m)',
   },
 };
 export const STAGE_IDS = Object.keys(STAGES);
@@ -182,8 +194,8 @@ export const PART_LABEL = {
 // ── 재해 이벤트 ─────────────────────────────────────────────
 export const DISASTERS = {
   tornado: {
-    id: 'tornado', emoji: '🌪️', name: '토네이도', duration: 7.0, radius: 14.0,
-    pull: 22, spin: 34, lift: 55, cooldown: 4,
+    id: 'tornado', emoji: '🌪️', name: '토네이도', duration: 7.0, radius: 18.0,
+    pull: 26, spin: 34, lift: 58, cooldown: 4,
     desc: '공원을 누비는 거대한 회오리! 더미들을 빙글빙글 빨아 올렸다가 내던집니다',
   },
   meteor: {
@@ -191,9 +203,9 @@ export const DISASTERS = {
     desc: '하늘에서 운석이 줄줄이 연속 낙하!',
   },
   blackhole: {
-    id: 'blackhole', emoji: '🕳️', name: '초대형 블랙홀', duration: 4.5, strength: 115, radius: 26,
-    pullAccel: 26, spin: 5.5, expRadius: 8.0, damage: 70, impulse: 46, cooldown: 4,
-    desc: '공원 중앙에 열린 초대형 특이점 · 모든 더미를 흡입한 뒤 대폭발',
+    id: 'blackhole', emoji: '🕳️', name: '초대형 블랙홀', duration: 4.5, strength: 200, radius: 62,
+    pullAccel: 34, spin: 5.5, expRadius: 14.0, damage: 70, impulse: 46, cooldown: 4,
+    desc: '넓어진 공원 한가운데 열린 초대형 특이점 · 모든 더미를 흡입한 뒤 대폭발',
   },
 };
 export const DISASTER_IDS = Object.keys(DISASTERS);
@@ -231,11 +243,22 @@ export function koReward(skinDef) {
 }
 
 // ── 세이브 ───────────────────────────────────────────────────
+// 기본 장착(4칸): 무료 도구 중 앞의 4개(잡기·펀치·망치·배트)를 자동 장착
+export function defaultEquipped(unlocked = FREE_WEAPONS) {
+  const own = new Set(unlocked);
+  const eq = new Array(SLOT_COUNT).fill(null);
+  const order = WEAPON_IDS.filter((id) => own.has(id));
+  for (let i = 0; i < SLOT_COUNT && i < order.length; i++) eq[i] = order[i];
+  return eq;
+}
+
 export function defaultSave() {
   return {
     v: SAVE_VERSION,
     coins: START_COINS,
     unlocked: [...FREE_WEAPONS],
+    equipped: defaultEquipped(FREE_WEAPONS),
+    slot: 0,
     skinsUnlocked: [...FREE_SKINS],
     skin: 'crash',
     stage: DEFAULT_STAGE,
@@ -243,6 +266,7 @@ export function defaultSave() {
     totalDamage: 0,
     bestCombo: 0,
     mute: false,
+    showNumbers: true,
     seenHint: false,
   };
 }
@@ -272,6 +296,30 @@ export function sanitizeSave(raw) {
   const ver = Number.isFinite(+src.v) ? +src.v : 1;
   if (ver < SAVE_VERSION) out.stage = DEFAULT_STAGE;
   else out.stage = STAGES[src.stage] ? src.stage : DEFAULT_STAGE;
+  // 4칸 인벤토리(equipped) — 구 세이브(장착 정보 없음)는 보유 도구 중 4개를 자동 장착해 채운다.
+  // 이미 저장된 equipped 배열이 있으면 사용자가 비워 둔 빈 칸(null)은 그대로 둔다.
+  const owned = new Set(out.unlocked);
+  const eq = new Array(SLOT_COUNT).fill(null);
+  const used = new Set();
+  const hasEqArray = Array.isArray(src.equipped);
+  if (hasEqArray) {
+    for (let i = 0; i < SLOT_COUNT; i++) {
+      const id = src.equipped[i];
+      if (typeof id === 'string' && owned.has(id) && !used.has(id)) { eq[i] = id; used.add(id); }
+    }
+  }
+  if (!hasEqArray || !eq.some((x) => !!x)) {
+    const pool = WEAPON_IDS.filter((id) => owned.has(id) && !used.has(id));
+    for (let i = 0; i < SLOT_COUNT; i++) {
+      if (!eq[i] && pool.length) { const id = pool.shift(); eq[i] = id; }
+    }
+  }
+  out.equipped = eq;
+  let slot = Number.isFinite(+src.slot) ? Math.floor(+src.slot) : 0;
+  if (slot < 0 || slot >= SLOT_COUNT || !eq[slot]) slot = Math.max(0, eq.findIndex((x) => !!x));
+  out.slot = slot;
+  // 숫자 팝업 표시 (기본 true)
+  out.showNumbers = src.showNumbers === undefined ? true : !!src.showNumbers;
   return out;
 }
 
@@ -286,7 +334,51 @@ export function buyWeapon(save, id) {
   if (save.coins < w.price) return { ok: false, reason: 'poor', need: w.price - save.coins };
   save.coins -= w.price;
   save.unlocked = WEAPON_IDS.filter((x) => x === id || save.unlocked.includes(x));
-  return { ok: true, item: w, spent: w.price };
+  // 빈 슬롯이 있으면 자동 장착 (꽉 찼으면 교체 안내 — equippedSlot: -1)
+  let equippedSlot = -1;
+  if (!Array.isArray(save.equipped) || save.equipped.length !== SLOT_COUNT) save.equipped = defaultEquipped(save.unlocked);
+  const empty = save.equipped.indexOf(null);
+  if (empty >= 0) { save.equipped[empty] = id; equippedSlot = empty; }
+  return { ok: true, item: w, spent: w.price, equippedSlot };
+}
+
+// 도구를 지정 슬롯(0..3)에 장착. slotIndex 생략 시: 이미 장착돼 있으면 그 슬롯, 빈 슬롯 우선, 없으면 실패(reason:'full').
+export function equipWeapon(save, id, slotIndex = null) {
+  const w = WEAPON_BY_ID[id];
+  if (!w) return { ok: false, reason: 'unknown' };
+  if (!save.unlocked.includes(id)) return { ok: false, reason: 'locked' };
+  if (!Array.isArray(save.equipped) || save.equipped.length !== SLOT_COUNT) save.equipped = defaultEquipped(save.unlocked);
+  const eq = save.equipped;
+  const cur = eq.indexOf(id);
+  if (slotIndex === null || slotIndex === undefined) {
+    if (cur >= 0) return { ok: true, slot: cur, replaced: null, already: true };
+    const empty = eq.indexOf(null);
+    if (empty < 0) return { ok: false, reason: 'full' };
+    eq[empty] = id;
+    return { ok: true, slot: empty, replaced: null };
+  }
+  slotIndex = Math.floor(slotIndex);
+  if (slotIndex < 0 || slotIndex >= SLOT_COUNT) return { ok: false, reason: 'badSlot' };
+  if (cur === slotIndex) return { ok: true, slot: slotIndex, replaced: null, already: true };
+  const prev = eq[slotIndex];
+  if (cur >= 0) {
+    // 다른 슬롯에 이미 있던 도구 → 두 슬롯을 맞바꾼다
+    eq[cur] = prev;
+    eq[slotIndex] = id;
+    return { ok: true, slot: slotIndex, replaced: prev, swappedFrom: cur };
+  }
+  eq[slotIndex] = id;
+  return { ok: true, slot: slotIndex, replaced: prev };
+}
+
+// 슬롯(0..3)의 도구를 장착 해제
+export function unequipWeapon(save, slotIndex) {
+  if (!Array.isArray(save.equipped) || save.equipped.length !== SLOT_COUNT) return { ok: false, reason: 'badSlot' };
+  slotIndex = Math.floor(slotIndex);
+  if (slotIndex < 0 || slotIndex >= SLOT_COUNT || !save.equipped[slotIndex]) return { ok: false, reason: 'badSlot' };
+  const removed = save.equipped[slotIndex];
+  save.equipped[slotIndex] = null;
+  return { ok: true, removed, slot: slotIndex };
 }
 
 export function buySkin(save, id) {

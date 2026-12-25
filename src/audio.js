@@ -264,41 +264,39 @@ export class AudioEngine {
   }
 
   // ── UI / 피드백 ────────────────────────────────────────────
-  click() { if (this._gate('click', 40)) { this._tone({ type: 'triangle', freq: 720, freqTo: 880, dur: 0.05, gain: 0.12 }); } }
-  uiOpen() { this._tone({ type: 'sine', freq: 520, freqTo: 780, dur: 0.11, gain: 0.14 }); }
-  uiClose() { this._tone({ type: 'sine', freq: 700, freqTo: 470, dur: 0.1, gain: 0.12 }); }
+  // 지우 님 요청: "띵!" 같은 높고 쨍한 벨·차임 소리는 모두 제거하고, 필요하면 아주 낮고 차분한 틱/묵직한 클릭감만 남긴다.
+  // (uiOpen/uiClose/coin 은 완전 무음 — 호출부 호환용으로 메서드만 유지)
+  click() { if (this._gate('click', 40)) { this._noise({ type: 'lowpass', freq: 520, freqTo: 220, dur: 0.035, gain: 0.1 }); this._tone({ type: 'sine', freq: 190, freqTo: 140, dur: 0.035, gain: 0.06 }); } }
+  uiOpen() { /* 제거됨(띵 소리 금지) */ }
+  uiClose() { /* 제거됨(띵 소리 금지) */ }
   deny() { this._tone({ type: 'square', freq: 180, freqTo: 120, dur: 0.16, gain: 0.09, lp: 900 }); }
 
-  coin(pitchStep = 0) {
-    if (!this._gate('coin', 45)) return;
-    const base = 988 * Math.pow(2, (pitchStep % 8) / 12);
-    this._tone({ type: 'square', freq: base, dur: 0.06, gain: 0.055, lp: 5000 });
-    this._tone({ type: 'square', freq: base * 1.335, dur: 0.13, gain: 0.05, delay: 0.055, lp: 6000 });
-  }
+  coin() { /* 제거됨 — 코인 획득 시 "띵" 소리 없음 */ }
 
   buy() {
-    this._tone({ type: 'triangle', freq: 659, dur: 0.11, gain: 0.2 });
-    this._tone({ type: 'triangle', freq: 880, dur: 0.11, gain: 0.2, delay: 0.09 });
-    this._tone({ type: 'triangle', freq: 1319, dur: 0.3, gain: 0.22, delay: 0.18 });
-    this._noise({ type: 'highpass', freq: 5000, dur: 0.3, gain: 0.05, delay: 0.18 });
+    // 밝은 "띠링~" 차임 제거 → 묵직하고 짧은 현금/철컥 느낌만
+    this._noise({ type: 'lowpass', freq: 640, freqTo: 180, dur: 0.09, gain: 0.22 });
+    this._tone({ type: 'sine', freq: 150, freqTo: 78, dur: 0.13, gain: 0.34 });
+    this._noise({ type: 'bandpass', freq: 1500, q: 3, dur: 0.035, gain: 0.1, delay: 0.03 });
   }
   heal() {
+    // 상승 차임 제거 → 낮고 부드러운 숨결/스우시
     if (!this._gate('heal', 90)) return;
-    this._tone({ type: 'sine', freq: 620, dur: 0.1, gain: 0.16 });
-    this._tone({ type: 'sine', freq: 780, dur: 0.1, gain: 0.16, delay: 0.08 });
-    this._tone({ type: 'sine', freq: 1040, dur: 0.24, gain: 0.18, delay: 0.16 });
-    this._noise({ type: 'highpass', freq: 6000, dur: 0.25, gain: 0.05, delay: 0.1 });
+    this._noise({ type: 'lowpass', freq: 260, freqTo: 760, dur: 0.32, gain: 0.2, attack: 0.09 });
+    this._noise({ type: 'bandpass', freq: 480, freqTo: 820, q: 1.4, dur: 0.28, gain: 0.12, attack: 0.08 });
+    this._tone({ type: 'sine', freq: 150, freqTo: 205, dur: 0.26, gain: 0.12, attack: 0.08 });
   }
   equip() {
-    this._tone({ type: 'sine', freq: 620, freqTo: 980, dur: 0.08, gain: 0.14 });
-    this._noise({ type: 'bandpass', freq: 2400, q: 2, dur: 0.05, gain: 0.08 });
+    // 선택 시 "띠융" 상승음 제거 → 옷/철컥 하고 낮게 잡히는 소리
+    this._noise({ type: 'lowpass', freq: 780, freqTo: 320, dur: 0.055, gain: 0.14 });
+    this._tone({ type: 'sine', freq: 165, freqTo: 115, dur: 0.06, gain: 0.14 });
   }
   comboUp(combo = 3) {
-    const notes = [523, 659, 784, 988, 1175, 1319, 1568];
-    const step = Math.min(notes.length - 1, Math.floor(combo / 5));
-    const base = notes[Math.max(0, step)];
-    this._tone({ type: 'triangle', freq: base, dur: 0.09, gain: 0.15 });
-    this._tone({ type: 'triangle', freq: base * 1.5, dur: 0.16, gain: 0.14, delay: 0.06 });
+    // 높은 아르페지오(띡띡띵) 제거 → 낮게 꿀렁이는 타격 펄스
+    if (!this._gate('comboUp', 120)) return;
+    const warm = Math.min(1, Math.max(0, (combo - 5) / 20));
+    this._tone({ type: 'sine', freq: 132 + warm * 26, freqTo: 84, dur: 0.13, gain: 0.2 });
+    this._noise({ type: 'lowpass', freq: 360, dur: 0.09, gain: 0.12 });
   }
 
   // ── 스윙/타격 ──────────────────────────────────────────────
@@ -306,7 +304,7 @@ export class AudioEngine {
     if (!this._gate('swing', 35)) return;
     if (kind === 'katana') {
       this._noise({ type: 'highpass', freq: 2400, freqTo: 6500, dur: 0.13, gain: 0.3, attack: 0.015 });
-      this._tone({ type: 'triangle', freq: 1750, freqTo: 1150, dur: 0.16, gain: 0.12 });
+      this._noise({ type: 'bandpass', freq: 1400, freqTo: 2600, q: 1.8, dur: 0.16, gain: 0.2, attack: 0.03 });
     } else if (kind === 'bat') {
       this._noise({ type: 'bandpass', freq: 320, freqTo: 1500, q: 1.2, dur: 0.16, gain: 0.28, attack: 0.03 });
     } else if (kind === 'hammer') {
@@ -329,15 +327,16 @@ export class AudioEngine {
     this._tone({ type: 'sine', freq: 84, freqTo: 42, dur: 0.24, gain: 0.8 });
     this._noise({ type: 'bandpass', freq: 880, q: 3.5, dur: 0.075, gain: 0.5 });
     this._noise({ type: 'lowpass', freq: 300, dur: 0.14, gain: 0.45 });
-    this._tone({ type: 'triangle', freq: 1450, freqTo: 1100, dur: 0.12, gain: 0.09, delay: 0.005 });
+    // 금속 링은 사인/트라이앵글 벨 대신 짧은 금속성 노이즈로
+    this._noise({ type: 'bandpass', freq: 1500, freqTo: 1150, q: 5, dur: 0.11, gain: 0.12, delay: 0.005 });
   }
 
   bat() {
     if (!this._gate('bat', 70)) return;
     this._noise({ type: 'highpass', freq: 1400, dur: 0.06, gain: 0.55 });
     this._tone({ type: 'square', freq: 330, freqTo: 150, dur: 0.075, gain: 0.32, lp: 2200 });
-    this._tone({ type: 'triangle', freq: 880, freqTo: 800, dur: 0.32, gain: 0.18 });
-    this._tone({ type: 'triangle', freq: 1320, freqTo: 1240, dur: 0.26, gain: 0.1, delay: 0.004 });
+    this._noise({ type: 'bandpass', freq: 880, freqTo: 780, q: 7, dur: 0.2, gain: 0.16 });
+    this._noise({ type: 'bandpass', freq: 1320, freqTo: 1220, q: 8, dur: 0.16, gain: 0.09, delay: 0.004 });
     this._tone({ type: 'sine', freq: 95, freqTo: 50, dur: 0.2, gain: 0.6 });
   }
 
@@ -347,26 +346,38 @@ export class AudioEngine {
   }
   shurikenHit() {
     if (!this._gate('shuH', 45)) return;
-    this._tone({ type: 'sine', freq: 2500, freqTo: 900, dur: 0.13, gain: 0.22 });
+    this._noise({ type: 'bandpass', freq: 2600, freqTo: 1500, q: 2.6, dur: 0.1, gain: 0.3 });
     this._noise({ type: 'bandpass', freq: 2800, q: 2.5, dur: 0.05, gain: 0.42 });
     this._tone({ type: 'sine', freq: 120, freqTo: 60, dur: 0.1, gain: 0.4 });
   }
 
   gun() {
-    if (!this._gate('gun', 60)) return;
-    this._noise({ type: 'highpass', freq: 1100, dur: 0.075, gain: 0.85 });
-    this._noise({ type: 'lowpass', freq: 500, freqTo: 120, dur: 0.2, gain: 0.8 });
-    this._tone({ type: 'sine', freq: 120, freqTo: 44, dur: 0.16, gain: 0.85 });
-    // 탄피 딸랑
-    this._tone({ type: 'sine', freq: 2600, dur: 0.05, gain: 0.08, delay: 0.34 });
-    this._tone({ type: 'sine', freq: 3450, dur: 0.04, gain: 0.06, delay: 0.4 });
-    this._tone({ type: 'sine', freq: 2900, dur: 0.04, gain: 0.045, delay: 0.47 });
+    // 묵직한 샷건 발사음 — 밝은 탄피 "띵" 소리 제거, 저역 위주 폭발 + 산탄 퍼짐 노이즈
+    if (!this._gate('gun', 70)) return;
+    this._noise({ type: 'highpass', freq: 900, dur: 0.09, gain: 0.8 });
+    this._noise({ type: 'lowpass', freq: 1200, freqTo: 140, dur: 0.34, gain: 0.95 });
+    this._noise({ type: 'bandpass', freq: 420, q: 0.9, dur: 0.3, gain: 0.5, delay: 0.02 });
+    this._tone({ type: 'sine', freq: 120, freqTo: 38, dur: 0.24, gain: 0.9 });
+    this._tone({ type: 'triangle', freq: 66, freqTo: 34, dur: 0.36, gain: 0.5, delay: 0.02 });
+    // 약실 딸깍 (노이즈 틱)
+    this._noise({ type: 'bandpass', freq: 1700, q: 5, dur: 0.045, gain: 0.12, delay: 0.42 });
+    this._noise({ type: 'bandpass', freq: 1100, q: 4, dur: 0.04, gain: 0.08, delay: 0.5 });
+  }
+
+  rifle() {
+    // 돌격소총 발사음 — 짧고 찰진 중·저역 크래클 (높은 "띵" 없음)
+    if (!this._gate('rifle', 55)) return;
+    this._noise({ type: 'highpass', freq: 700, dur: 0.045, gain: 0.55 });
+    this._noise({ type: 'lowpass', freq: 1100, freqTo: 160, dur: 0.13, gain: 0.75 });
+    this._noise({ type: 'bandpass', freq: 320, q: 1.1, dur: 0.1, gain: 0.38, delay: 0.01 });
+    this._tone({ type: 'sine', freq: 138, freqTo: 46, dur: 0.11, gain: 0.7 });
+    this._noise({ type: 'bandpass', freq: 1500, q: 4, dur: 0.03, gain: 0.08, delay: 0.12 });
   }
 
   // ── 폭발 계열 ──────────────────────────────────────────────
   pinPull() {
     if (!this._gate('pin', 60)) return;
-    this._tone({ type: 'triangle', freq: 1900, freqTo: 1400, dur: 0.05, gain: 0.16 });
+    this._noise({ type: 'bandpass', freq: 1900, freqTo: 1400, q: 3, dur: 0.05, gain: 0.2 });
     this._noise({ type: 'bandpass', freq: 3400, q: 4, dur: 0.035, gain: 0.24 });
   }
   throwWhoosh() {
@@ -377,10 +388,10 @@ export class AudioEngine {
   fuse(dur = 1.7) {
     if (!this._gate('fuse', 80)) return;
     this._noise({ type: 'highpass', freq: 4200, dur: dur, gain: 0.11, attack: 0.05, hold: dur * 0.6, holdGain: 0.85 });
-    // 비프 비프
+    // 높은 "삐-삐" 비프 제거 → 낮고 짧은 지글/틱
     for (let i = 0; i < 4; i++) {
       const d = dur * (0.15 + i * 0.2);
-      if (d < dur) this._tone({ type: 'square', freq: 1850, dur: 0.045, gain: 0.05, delay: d, lp: 5000 });
+      if (d < dur) { this._noise({ type: 'bandpass', freq: 520, q: 3, dur: 0.03, gain: 0.14, delay: d }); this._tone({ type: 'sine', freq: 165, freqTo: 120, dur: 0.035, gain: 0.08, delay: d }); }
     }
   }
 
@@ -410,19 +421,22 @@ export class AudioEngine {
 
   shatter() {
     if (!this._gate('shatter', 60)) return;
-    this._noise({ type: 'highpass', freq: 2600, dur: 0.34, gain: 0.6 });
+    this._noise({ type: 'highpass', freq: 2400, dur: 0.34, gain: 0.55 });
+    // 얼음 부서지는 노이즈 파편 (높은 사인 "쨍그랑" 벨 제거)
     for (let i = 0; i < 9; i++) {
-      const f = 1700 + Math.random() * 2600;
-      this._tone({ type: 'sine', freq: f, freqTo: f * 0.82, dur: 0.2 + Math.random() * 0.2, gain: 0.1 + Math.random() * 0.08, delay: Math.random() * 0.22 });
+      const f = 1100 + Math.random() * 1900;
+      this._noise({ type: 'bandpass', freq: f, freqTo: f * 0.8, q: 3.2, dur: 0.12 + Math.random() * 0.14, gain: 0.14 + Math.random() * 0.1, delay: Math.random() * 0.22 });
     }
+    this._noise({ type: 'lowpass', freq: 380, freqTo: 120, dur: 0.2, gain: 0.5 });
     this._tone({ type: 'sine', freq: 110, freqTo: 50, dur: 0.18, gain: 0.55 });
   }
 
   frozenComplete() {
     if (!this._gate('frozenC', 120)) return;
-    this._tone({ type: 'sine', freq: 1180, freqTo: 2350, dur: 0.24, gain: 0.2 });
-    this._tone({ type: 'sine', freq: 1770, freqTo: 3520, dur: 0.3, gain: 0.12, delay: 0.04 });
-    this._noise({ type: 'highpass', freq: 5200, dur: 0.3, gain: 0.14 });
+    // 반짝이는 고음 차임 제거 → 고요한 서리 결정 노이즈 + 낮은 웅웅
+    this._noise({ type: 'bandpass', freq: 2600, freqTo: 1500, q: 2.4, dur: 0.3, gain: 0.22 });
+    this._noise({ type: 'highpass', freq: 3600, dur: 0.24, gain: 0.09 });
+    this._tone({ type: 'sine', freq: 150, freqTo: 95, dur: 0.24, gain: 0.16 });
   }
 
   // ── 충돌/더미 ──────────────────────────────────────────────
@@ -435,20 +449,22 @@ export class AudioEngine {
 
   respawnDrop() {
     if (!this._gate('respawn', 150)) return;
+    // 삐용 상승 차임 제거 → 바람을 가르고 내려오는 낮은 스우시 + 착지 쿵
     this._noise({ type: 'bandpass', freq: 900, freqTo: 300, q: 1.2, dur: 0.42, gain: 0.22, attack: 0.12 });
-    this._tone({ type: 'sine', freq: 500, freqTo: 1250, dur: 0.25, gain: 0.14, delay: 0.3 });
-    this._tone({ type: 'triangle', freq: 1500, dur: 0.12, gain: 0.08, delay: 0.38 });
+    this._noise({ type: 'bandpass', freq: 520, freqTo: 240, q: 1.6, dur: 0.26, gain: 0.16, delay: 0.22 });
+    this._tone({ type: 'sine', freq: 180, freqTo: 85, dur: 0.22, gain: 0.22, delay: 0.34 });
   }
   landThud() { this.thud(8); }
 
   ko() {
     if (!this._gate('ko', 250)) return;
     this.explosion(1.2);
-    const chord = [523, 659, 784, 1047];
-    chord.forEach((f, i) => this._tone({ type: 'sawtooth', freq: f, dur: 0.22, gain: 0.12, delay: 0.12 + i * 0.085, lp: 3200 }));
+    // 밝은 상승 화음("따라라-띵") 제거 → 낮은 브라스 묵직한 충격 + 환호 노이즈
+    for (let i = 0; i < 3; i++) this._tone({ type: 'sawtooth', freq: 98 - i * 22, freqTo: 58 - i * 10, dur: 0.24, gain: 0.16, delay: 0.12 + i * 0.07, lp: 520 });
+    this._tone({ type: 'sine', freq: 70, freqTo: 34, dur: 0.5, gain: 0.4, delay: 0.1 });
     // 환호성: 밴드패스 노이즈 웨이브
-    this._noise({ type: 'bandpass', freq: 1100, q: 0.7, dur: 1.1, gain: 0.16, attack: 0.2, hold: 0.4, holdGain: 0.8, delay: 0.1 });
-    this._noise({ type: 'bandpass', freq: 1700, q: 0.9, dur: 0.9, gain: 0.1, attack: 0.25, delay: 0.2 });
+    this._noise({ type: 'bandpass', freq: 900, q: 0.7, dur: 1.1, gain: 0.16, attack: 0.2, hold: 0.4, holdGain: 0.8, delay: 0.1 });
+    this._noise({ type: 'bandpass', freq: 1400, q: 0.9, dur: 0.9, gain: 0.1, attack: 0.25, delay: 0.2 });
   }
 
   // ── 지속형 루프 (전기·냉동·화염·블랙홀) ────────────────────
@@ -501,31 +517,31 @@ export class AudioEngine {
       nodes.push(o1, o2, lfo, ns);
       makeTimer = () => setInterval(() => {
         if (out.gain.value > 0.05) {
-          // 스파크 탁탁
+          // 스파크 탁탁 (높은 사각 삑 소리 제거 → 노이즈 스파크만)
           this._noise({ type: 'bandpass', freq: 3200 + Math.random() * 2500, q: 3, dur: 0.035, gain: 0.32 + Math.random() * 0.2 });
-          if (Math.random() < 0.4) this._tone({ type: 'square', freq: 900 + Math.random() * 1600, dur: 0.025, gain: 0.08, lp: 6000 });
+          if (Math.random() < 0.4) this._noise({ type: 'bandpass', freq: 1200 + Math.random() * 1400, q: 4, dur: 0.025, gain: 0.14 });
         }
       }, 85);
       timer = makeTimer();
     } else if (name === 'freeze') {
-      const o1 = ctx.createOscillator(); o1.type = 'sine'; o1.frequency.value = 1860;
-      const o2 = ctx.createOscillator(); o2.type = 'sine'; o2.frequency.value = 2480;
-      const o3 = ctx.createOscillator(); o3.type = 'triangle'; o3.frequency.value = 930;
-      const g1 = ctx.createGain(); g1.gain.value = 0.055; const g2 = ctx.createGain(); g2.gain.value = 0.04; const g3 = ctx.createGain(); g3.gain.value = 0.05;
+      const o1 = ctx.createOscillator(); o1.type = 'sine'; o1.frequency.value = 1240;
+      const o2 = ctx.createOscillator(); o2.type = 'sine'; o2.frequency.value = 1660;
+      const o3 = ctx.createOscillator(); o3.type = 'triangle'; o3.frequency.value = 620;
+      const g1 = ctx.createGain(); g1.gain.value = 0.05; const g2 = ctx.createGain(); g2.gain.value = 0.036; const g3 = ctx.createGain(); g3.gain.value = 0.055;
       o1.connect(g1); o2.connect(g2); o3.connect(g3);
       const lfo = ctx.createOscillator(); lfo.frequency.value = 7.5;
       const lg = ctx.createGain(); lg.gain.value = 0.025;
       lfo.connect(lg); lg.connect(g1.gain); lg.connect(g2.gain);
       const ns = ctx.createBufferSource(); ns.buffer = this.noiseBuf; ns.loop = true;
-      const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 5200;
-      const ng = ctx.createGain(); ng.gain.value = 0.09;
+      const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 4200;
+      const ng = ctx.createGain(); ng.gain.value = 0.08;
       ns.connect(hp); hp.connect(ng);
       g1.connect(out); g2.connect(out); g3.connect(out); ng.connect(out);
       nodes.push(o1, o2, o3, lfo, ns);
       makeTimer = () => setInterval(() => {
         if (out.gain.value > 0.05) {
-          const f = 2400 + Math.random() * 2400;
-          this._tone({ type: 'sine', freq: f, freqTo: f * 1.25, dur: 0.09, gain: 0.045 });
+          // 서리 결정 반짝임 — 높은 사인 핑 대신 부드러운 노이즈 크래클
+          this._noise({ type: 'bandpass', freq: 1800 + Math.random() * 1800, q: 3.5, dur: 0.07, gain: 0.09 });
         }
       }, 130);
       timer = makeTimer();

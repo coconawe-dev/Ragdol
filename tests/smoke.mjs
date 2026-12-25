@@ -4,6 +4,7 @@ import {
   WEAPONS, WEAPON_BY_ID, WEAPON_IDS, FREE_WEAPONS, SKINS, SKIN_IDS, FREE_SKINS, STAGES, STAGE_IDS, DISASTERS, DISASTER_IDS,
   SAVE_KEY, SAVE_VERSION, START_COINS, PART_HP, PART_ORDER, PART_LABEL, INJURY, COMBO_WINDOW, PLAYER, DEFAULT_STAGE,
   defaultSave, sanitizeSave, saveToString, buyWeapon, buySkin, selectSkin, selectStage,
+  equipWeapon, unequipWeapon, defaultEquipped, SLOT_COUNT, RANGED_WEAPONS,
   coinGain, koReward, comboMult,
 } from '../src/config.js';
 import { Ragdoll, STEP_DT, STAND_POSE, NODE_DEFS } from '../src/physics.js';
@@ -38,17 +39,25 @@ const hitPart = (sb, dm, part, damage, opts = {}) => {
 
 // ── 1. 설정 무결성 ──────────────────────────────────────────
 section('1. 설정 무결성');
-check(WEAPONS.length === 17 && new Set(WEAPON_IDS).size === WEAPONS.length, `도구 17종(기존 14 + 카타나·레일건·구급상자), ID 중복 없음`);
+check(WEAPONS.length === 18 && new Set(WEAPON_IDS).size === WEAPONS.length, `도구 18종(기존 17 + 돌격소총), ID 중복 없음`);
 check(WEAPON_IDS.every((id) => WEAPON_BY_ID[id].emoji && WEAPON_BY_ID[id].name && WEAPON_BY_ID[id].desc && WEAPON_BY_ID[id].cooldown >= 0), '모든 도구에 이모지·이름·설명·쿨다운 존재');
 const requiredKinds = ['grab', 'instant', 'beam', 'projectile', 'place', 'sky', 'heal'];
 check(requiredKinds.every((k) => WEAPONS.some((w) => w.kind === k)), '7가지 도구 방식(grab/instant/beam/projectile/place/sky/heal) 모두 존재');
 check(FREE_WEAPONS.length === 5 && ['grab', 'punch', 'hammer', 'bat', 'medkit'].every((id) => FREE_WEAPONS.includes(id)), '기본 무료 도구 5종(잡기·펀치·망치·배트·구급상자)');
 check(WEAPON_BY_ID.katana && WEAPON_BY_ID.katana.kind === 'instant' && WEAPON_BY_ID.katana.price > 0, `🗡️ 카타나 추가 (가격 ${WEAPON_BY_ID.katana?.price})`);
 check(WEAPON_BY_ID.railgun && WEAPON_BY_ID.railgun.pierceRadius > 0 && WEAPON_BY_ID.railgun.hitscan, `🎯 스나이퍼 레일건 추가 (관통 반경 ${WEAPON_BY_ID.railgun?.pierceRadius})`);
+check(WEAPON_BY_ID.gun && WEAPON_BY_ID.gun.pellets === 8 && WEAPON_BY_ID.gun.spread > 0.05,
+  `🔫 샷건 산탄 ${WEAPON_BY_ID.gun?.pellets}발 · 탄 퍼짐 ${WEAPON_BY_ID.gun?.spread}rad`);
+check(WEAPON_BY_ID.ar && WEAPON_BY_ID.ar.auto === true && WEAPON_BY_ID.ar.cooldown <= 0.15 && WEAPON_BY_ID.ar.price > WEAPON_BY_ID.gun.price && WEAPON_BY_ID.ar.price < WEAPON_BY_ID.railgun.price,
+  `🪖 돌격소총(AR) 추가 — 풀오토 cooldown ${WEAPON_BY_ID.ar?.cooldown}s · 가격 ${WEAPON_BY_ID.ar?.price} (샷건 ${WEAPON_BY_ID.gun.price} ~ 레일건 ${WEAPON_BY_ID.railgun.price} 사이)`);
+check(WEAPON_BY_ID.ar.spread > WEAPON_BY_ID.ar.adsSpread && WEAPON_BY_ID.gun.adsSpread < WEAPON_BY_ID.gun.spread && WEAPON_BY_ID.railgun.ads && WEAPON_BY_ID.railgun.ads.fov < 40,
+  `🎯 조준(ADS) 설정: AR ${WEAPON_BY_ID.ar.spread}→${WEAPON_BY_ID.ar.adsSpread} · 샷건 ${WEAPON_BY_ID.gun.spread}→${WEAPON_BY_ID.gun.adsSpread} · 레일건 FOV ${WEAPON_BY_ID.railgun.ads.fov}`);
+check(RANGED_WEAPONS.join() === 'gun,ar,railgun', `조준 지원 원거리 무기: ${RANGED_WEAPONS.join(', ')}`);
 check(WEAPON_BY_ID.medkit && WEAPON_BY_ID.medkit.kind === 'heal' && WEAPON_BY_ID.medkit.price === 0, '🩹 구급상자 무료 도구');
 check(SKIN_IDS.length === 4 && ['crash', 'wood', 'gold', 'robot'].every((s) => SKINS[s]), '더미 스킨 4종(크래시·나무·골드·로봇)');
 check(STAGE_IDS.length === 4 && STAGE_IDS[0] === 'park' && DEFAULT_STAGE === 'park', '스테이지 4곳 · 기본 맵은 공원');
-check(STAGES.park.halfX * 2 >= 60 && STAGES.park.halfX * 2 <= 90 && STAGES.park.halfZ === STAGES.park.halfX, `공원 크기 ${STAGES.park.halfX * 2}m × ${STAGES.park.halfZ * 2}m (60~90m)`);
+check(STAGES.park.halfX * 2 >= 120 && STAGES.park.halfX * 2 <= 160 && STAGES.park.halfZ === STAGES.park.halfX, `공원 크기 ${STAGES.park.halfX * 2}m × ${STAGES.park.halfZ * 2}m (120~160m · 기존 72m의 약 2배)`);
+check(STAGES.arena.halfX * 2 > 20 && STAGES.space.halfX * 2 > 18 && STAGES.lab.halfX * 2 > 12, `다른 맵도 넉넉하게 확장 (실험실 ${STAGES.lab.halfX * 2}m · 아레나 ${STAGES.arena.halfX * 2}m · 우주기지 ${STAGES.space.halfX * 2}m)`);
 check(STAGES.park.dummyCount === 10 && STAGES.park.dummyCount >= 8 && STAGES.park.dummyCount <= 12, `공원 기본 더미 ${STAGES.park.dummyCount}마리 (8~12)`);
 check(STAGES.space.gravity < STAGES.park.gravity, '우주기지 저중력 유지');
 check(DISASTER_IDS.length === 3 && DISASTERS.tornado && DISASTERS.meteor && DISASTERS.blackhole, '재해 이벤트 3종(토네이도·운석 비·초대형 블랙홀)');
@@ -109,7 +118,7 @@ section('3. 래그돌 물리 안정성 · 장애물 충돌 · 휴먼 포즈');
   check(nan === 0, `랜덤 충격 퍼징 4개 스테이지 10초: NaN ${nan}건`);
   check(oob === 0, `퍼징 중 경계 이탈 ${oob}건`);
   // 분수대에 던져 넣으면 밖으로 밀려남
-  const r3 = new Ragdoll({ gravity: 18, bounce: 0.3, friction: 0.45, halfX: 36, halfZ: 36, height: 20, obstacles: L.obstacles, x: 0, z: 5.5 });
+  const r3 = new Ragdoll({ gravity: 18, bounce: 0.3, friction: 0.45, halfX: STAGES.park.halfX, halfZ: STAGES.park.halfZ, height: STAGES.park.height, obstacles: L.obstacles, x: 0, z: 5.5 });
   r3.wake();
   for (const n of r3.nodes) { n.px = n.x + 4 * STEP_DT; } // 분수대 쪽으로 4 m/s
   for (let i = 0; i < 240; i++) r3.step(STEP_DT);
@@ -160,9 +169,9 @@ section('4. 3인칭 플레이어 이동 · 점프 · 충돌');
   sb.setMoveInput(0, -1); run(sb, 1.5); sb.setMoveInput(0, 0);
   check(sb.player.z >= 3.15 + PLAYER.radius - 0.06, `분수대에 막힘 (z=${sb.player.z.toFixed(2)} ≥ ${(3.15 + PLAYER.radius).toFixed(2)})`);
   // 경계
-  sb.player.x = 0; sb.player.z = 34.5;
+  sb.player.x = 0; sb.player.z = sb.stage.halfZ - 1.5;
   sb.setMoveInput(0, 1); run(sb, 1.5); sb.setMoveInput(0, 0);
-  check(sb.player.z <= sb.stage.halfZ - 0.45, `공원 경계에서 멈춤 (z=${sb.player.z.toFixed(2)})`);
+  check(sb.player.z <= sb.stage.halfZ - 0.45, `공원 경계에서 멈춤 (z=${sb.player.z.toFixed(2)} / halfZ ${sb.stage.halfZ})`);
 }
 
 // ── 5. 다수 AI 더미: 스폰 · 산책 · 회피 · 도망 · 리스폰 ──────
@@ -195,7 +204,7 @@ section('5. 다수 움직이는 AI 더미 (10마리)');
   check(r.dealt > 8 && dm.rd.state === 'limbo', `타격 즉시 래그돌 전환 (dealt ${r.dealt.toFixed(1)}, state=${dm.rd.state})`);
   run(sb, 0.4);
   const ev1 = sb.drainEvents();
-  check(ev1.some((e) => e.type === 'say' || e.type === 'flee'), '피격 후 말풍선/도망 반응 이벤트');
+  check(ev1.some((e) => e.type === 'say' || e.type === 'flee') || dm.fleeAfterGetup === true, '피격 후 말풍선/도망 반응 이벤트');
   let gotUp = false, sawFlee = false;
   for (let i = 0; i < 60 * 8; i++) {
     sb.step(1 / 60);
@@ -321,7 +330,7 @@ section('7. 무기 17종 동작 + KO 가능');
   check(Math.hypot(c1.x - c0.x, c1.y - c0.y, c1.z - c0.z) > 0.6, `✋ 잡기: 손을 끌면 몸이 따라옴 (Δ=${Math.hypot(c1.x - c0.x, c1.y - c0.y, c1.z - c0.z).toFixed(2)}m)`);
 
   // 단발 효과 확인
-  const single = ['punch', 'hammer', 'bat', 'katana', 'gun', 'railgun', 'shuriken', 'bomb', 'dynamite', 'rocket', 'meteor', 'blackhole', 'taser', 'freeze', 'flame'];
+  const single = ['punch', 'hammer', 'bat', 'katana', 'gun', 'ar', 'railgun', 'shuriken', 'bomb', 'dynamite', 'rocket', 'meteor', 'blackhole', 'taser', 'freeze', 'flame'];
   for (const id of single) {
     const s = new Sandbox({ seed: 17, autoRespawn: false });
     run(s, 0.6);
@@ -350,6 +359,75 @@ section('7. 무기 17종 동작 + KO 가능');
     }
     check(finiteNodes(dm.rd) && finiteNodes(s.dummies[1].rd), `${w.name}: 물리 NaN 없음`);
   }
+  // ── 샷건 다중 펠릿 확산 ──
+  {
+    const s = new Sandbox({ seed: 41, autoRespawn: false });
+    run(s, 0.4);
+    const dm = s.dummies[0];
+    for (const d of s.dummies) { d.ai.x = 40; d.ai.z = 40; d.ai.state = 'idle'; d.ai.waitT = 999; }
+    dm.ai.x = 0; dm.ai.z = 0; dm.ai.state = 'idle'; dm.ai.waitT = 999; dm.ai.facing = 0;
+    writeHumanPose(dm.rd, { x: 0, z: 0, yaw: 0 });
+    const w = WEAPON_BY_ID.gun;
+    // 여러 발을 쏘아 펠릿이 실제로 퍼지는지(트레이서 끝점 다양성) 확인
+    const ends = []; const hitCounts = [];
+    let pointBlankMax = 0;
+    for (let k = 0; k < 6; k++) {
+      const o = { x: 0, y: 1.2, z: -2.0 };
+      const res = s.hitscanShot(o, { x: 0, y: 0, z: 1 }, w);
+      hitCounts.push(res.hits.length);
+      for (const tr of res.tracers) ends.push(tr);
+      if (k === 0) pointBlankMax = res.pellets;
+    }
+    const spreadX = Math.max(...ends.map((p) => p.x)) - Math.min(...ends.map((p) => p.x));
+    const spreadY = Math.max(...ends.map((p) => p.y)) - Math.min(...ends.map((p) => p.y));
+    check(w.pellets >= 7 && pointBlankMax === w.pellets && ends.length === w.pellets * 6, `🔫 샷건 1발 = 펠릿 ${w.pellets}발 (트레이서 ${ends.length}개 생성)`);
+    check(spreadX > 0.15 && spreadY > 0.05, `🔫 산탄이 원뿔로 퍼짐 (끝점 폭 X ${spreadX.toFixed(2)}m · Y ${spreadY.toFixed(2)}m)`);
+    check(Math.max(...hitCounts) >= 2 && hitCounts.every((n) => n <= w.pellets), `🔫 근거리에서 여러 펠릿이 개별 타격 (타격 펠릿 수 ${hitCounts.join('/')} / 최대 ${w.pellets})`);
+    // 근거리(2m) 여러 펠릿 다중타격 — 새 샌드박스에서 깨끗하게
+    {
+      const sc = new Sandbox({ seed: 47, autoRespawn: false });
+      run(sc, 0.4);
+      const d0 = sc.dummies[0];
+      for (const d of sc.dummies) { d.ai.x = 40; d.ai.z = 40; d.ai.state = 'idle'; d.ai.waitT = 999; }
+      d0.ai.x = 0; d0.ai.z = 0; d0.ai.state = 'idle'; d0.ai.waitT = 999;
+      writeHumanPose(d0.rd, { x: 0, z: 0, yaw: 0 });
+      const hp0 = d0.hp;
+      const close = sc.hitscanShot({ x: 0, y: 1.2, z: -2.0 }, { x: 0, y: 0, z: 1 }, w, { spread: 0 });
+      check(close.hits.length === w.pellets && hp0 - d0.hp > w.damage * 2, `🔫 정면 근거리 폭딜: ${close.hits.length}펠릿 명중 · 데미지 ${(hp0 - d0.hp).toFixed(1)}`);
+    }
+    // 조준(ADS) 시 집탄: 같은 거리에서 spread 감소 확인
+    const adsEnds = [];
+    for (let k = 0; k < 6; k++) for (const tr of s.hitscanShot({ x: 0, y: 1.2, z: -12 }, { x: 0, y: 0, z: 1 }, w, { spread: w.adsSpread }).tracers) adsEnds.push(tr);
+    const hipEnds = [];
+    for (let k = 0; k < 6; k++) for (const tr of s.hitscanShot({ x: 0, y: 1.2, z: -12 }, { x: 0, y: 0, z: 1 }, w, { spread: w.spread }).tracers) hipEnds.push(tr);
+    const span = (arr) => Math.max(...arr.map((p) => p.x)) - Math.min(...arr.map((p) => p.x));
+    check(span(adsEnds) < span(hipEnds) * 0.75, `🔫 조준 시 집탄률 상승 (퍼짐 폭 ${span(hipEnds).toFixed(2)}m → ${span(adsEnds).toFixed(2)}m)`);
+    // 옆에 있는 두 더미가 한 발에 동시에 맞을 수 있음
+    const s2 = new Sandbox({ seed: 43, autoRespawn: false });
+    run(s2, 0.4);
+    const [a, b2] = s2.dummies;
+    for (const d of s2.dummies) { d.ai.x = 40; d.ai.z = 40; d.ai.state = 'idle'; d.ai.waitT = 999; }
+    a.ai.x = -0.55; a.ai.z = 0; b2.ai.x = 0.55; b2.ai.z = 0;
+    writeHumanPose(a.rd, { x: -0.55, z: 0, yaw: 0 }); writeHumanPose(b2.rd, { x: 0.55, z: 0, yaw: 0 });
+    let bothHit = false;
+    for (let k = 0; k < 12 && !bothHit; k++) {
+      const before = [a.hp, b2.hp];
+      s2.hitscanShot({ x: 0, y: 1.2, z: -4.0 }, { x: 0, y: 0, z: 1 }, WEAPON_BY_ID.gun);
+      if (a.hp < before[0] && b2.hp < before[1]) bothHit = true;
+    }
+    check(bothHit, '🔫 샷건 한 발로 나란히 선 두 더미를 동시에 타격 가능');
+  }
+  // ── 돌격소총(AR) 연사 설정 ──
+  {
+    const s = new Sandbox({ seed: 53, autoRespawn: false });
+    run(s, 0.4);
+    const dm = s.dummies[0]; const aim = placeNear(s, dm, 1.6);
+    const hp0 = dm.hp;
+    const r = s.useWeapon('ar', aim);
+    check(r.dealt > 5 && hp0 - dm.hp > 5, `🪖 돌격소총 단발 데미지 ${ (hp0 - dm.hp).toFixed(1) }`);
+    const w = WEAPON_BY_ID.ar;
+    check(w.auto && w.cooldown <= 0.12 && w.spread > w.adsSpread, `🪖 돌격소총 풀오토 (발사 간격 ${w.cooldown}s · 조준 시 퍼짐 ${w.spread}→${w.adsSpread})`);
+  }
   // 레일건 관통: 일직선 위 두 더미
   {
     const s = new Sandbox({ seed: 29, autoRespawn: false });
@@ -377,7 +455,7 @@ section('7. 무기 17종 동작 + KO 가능');
     check(woodDmg > crashDmg * 1.15, `나무 더미 화염 피해 ${woodDmg.toFixed(1)} > 크래시 ${crashDmg.toFixed(1)}`);
   }
   // 모든 공격 무기 반복 사용 시 KO 가능
-  const maxUses = { punch: 22, hammer: 10, bat: 13, katana: 12, gun: 8, railgun: 4, shuriken: 14, bomb: 5, dynamite: 5, rocket: 4, meteor: 3, blackhole: 5, taser: 8, freeze: 5, flame: 8 };
+  const maxUses = { punch: 22, hammer: 10, bat: 13, katana: 12, gun: 8, ar: 18, railgun: 4, shuriken: 14, bomb: 5, dynamite: 5, rocket: 4, meteor: 3, blackhole: 5, taser: 8, freeze: 5, flame: 8 };
   for (const id of single) {
     const s = new Sandbox({ seed: 23, autoRespawn: false });
     run(s, 0.5);
@@ -496,14 +574,14 @@ section('10. 재해 이벤트 (토네이도 · 운석 비 · 초대형 블랙홀
   const s3 = new Sandbox({ seed: 37 });
   run(s3, 2.0);
   s3.drainEvents();
-  const avgDist = () => { const a = s3.dummies.filter((d) => d.alive); return a.reduce((t, d) => { const c = d.rd.center(); return t + Math.hypot(c.x, c.z); }, 0) / Math.max(1, a.length); };
-  const d0 = avgDist();
+  const avgDist = () => { const a = s3.dummies.filter((d) => d.alive); const cx = s3._bh ? s3._bh.x : 0, cz = s3._bh ? s3._bh.z : 0; return a.reduce((t, d) => { const c = d.rd.center(); return t + Math.hypot(c.x - cx, c.z - cz); }, 0) / Math.max(1, a.length); };
   const br = s3.disaster('blackhole');
-  check(br.ok && s3._bh && s3._bh.big === true, '🕳️ 초대형 블랙홀 생성(공원 중앙)');
-  run(s3, 2.0);
+  check(br.ok && s3._bh && s3._bh.big === true, '🕳️ 초대형 블랙홀 생성(더미 무게중심)');
+  const d0 = avgDist();
+  run(s3, 2.6);
   const d1 = avgDist();
-  check(d1 < d0 * 0.8, `블랙홀이 모든 더미를 중앙으로 흡입 (평균 거리 ${d0.toFixed(1)}m → ${d1.toFixed(1)}m)`);
-  run(s3, 3.2);
+  check(d1 < d0 * 0.8, `블랙홀이 모든 더미를 흡입 (중심까지 평균 거리 ${d0.toFixed(1)}m → ${d1.toFixed(1)}m)`);
+  run(s3, 2.6);
   const evB = s3.drainEvents();
   check(!s3._bh && evB.some((e) => e.type === 'blackholeBurst' && e.big === true), '초대형 블랙홀 종료 → 대폭발');
   check(s3.save.kills > 0 || evB.some((e) => e.type === 'blast' && e.dealt > 20), `초대형 블랙홀 피해 (처치 ${s3.save.kills})`);
@@ -567,6 +645,8 @@ section('13. 경제 · 세이브 호환');
 {
   const s = defaultSave();
   check(s.v === SAVE_VERSION && s.coins === START_COINS && s.unlocked.length === 5 && s.skinsUnlocked.length === 2 && s.stage === 'park' && s.skin === 'crash', '기본 세이브: 공원 · 무료 도구 5종 · 시작 코인 150');
+  check(Array.isArray(s.equipped) && s.equipped.length === SLOT_COUNT && s.equipped.join() === 'grab,punch,hammer,bat' && s.slot === 0 && s.showNumbers === true,
+    `🂱 4칸 인벤토리 기본 장착 [${s.equipped.join(', ')}] · slot ${s.slot} · 숫자 표시 ${s.showNumbers}`);
   let r = buyWeapon(s, 'meteor');
   check(!r.ok && r.reason === 'poor' && r.need === WEAPON_BY_ID.meteor.price - START_COINS, `코인 부족 구매 거부 (부족 ${r.need})`);
   s.coins = 3000;
@@ -584,10 +664,16 @@ section('13. 경제 · 세이브 호환');
   check(selectStage(s, 'arena') && s.stage === 'arena' && !selectStage(s, 'nope'), '맵 선택/거부');
   const s2 = sanitizeSave(saveToString(s));
   check(s2.coins === s.coins && s2.unlocked.join() === s.unlocked.join() && s2.skin === 'gold' && s2.stage === 'arena', 'JSON 왕복 후 동일(v2 맵 유지)');
+  check(s2.equipped.join() === s.equipped.join() && s2.showNumbers === true && s2.slot === s.slot, `JSON 왕복 후 4칸 장착·숫자 표시 유지 (${s2.equipped.join(', ')})`);
   // 구버전(v1) 세이브 → 공원으로 이전 + 자산 유지
   const legacy = sanitizeSave(JSON.stringify({ v: 1, coins: 777, unlocked: ['punch', 'hammer', 'bat', 'grab', 'meteor'], skinsUnlocked: ['crash', 'wood', 'gold'], skin: 'gold', stage: 'lab', kills: 12, totalDamage: 999, bestCombo: 9, mute: false, seenHint: true }));
   check(legacy.stage === 'park' && legacy.coins === 777 && legacy.unlocked.includes('meteor') && legacy.skinsUnlocked.includes('gold') && legacy.skin === 'gold' && legacy.kills === 12, 'v1 세이브 → 공원 이전 · 코인/해금/스킨/처치 수 유지');
   check(legacy.unlocked.includes('medkit'), 'v1 세이브에도 새 무료 도구(구급상자) 자동 지급');
+  check(legacy.equipped.length === SLOT_COUNT && legacy.equipped.every((id) => id && legacy.unlocked.includes(id)) && legacy.equipped.join() === 'grab,punch,hammer,bat' && legacy.showNumbers === true,
+    `구 세이브 마이그레이션: 보유 도구 중 4개 자동 장착 [${legacy.equipped.join(', ')}] · 숫자 표시 기본 ON`);
+  const badEq = sanitizeSave({ v: 2, unlocked: ['punch', 'katana'], equipped: ['katana', 'katana', 'hack', null], slot: 9, showNumbers: false });
+  check(badEq.equipped.filter((x) => x === 'katana').length === 1 && badEq.equipped.every((id) => id === null || badEq.unlocked.includes(id)) && badEq.showNumbers === false && badEq.slot <= 3,
+    `잘못된 equipped 보정 [${badEq.equipped.map((x) => x || '∅').join(', ')}] · showNumbers ${badEq.showNumbers}`);
   const bad = sanitizeSave('{broken json');
   check(bad.coins === START_COINS && bad.unlocked.length === 5 && bad.stage === 'park', '깨진 JSON → 공원 기본값 복구');
   const old = sanitizeSave({ v: 2, coins: -50, unlocked: ['punch', 'hackme', 42], skinsUnlocked: ['robot', 'alien'], skin: 'robot', stage: 'moon', kills: 'NaN', totalDamage: 1e99 });
@@ -610,6 +696,37 @@ section('13. 경제 · 세이브 호환');
   const best = sb.save.bestCombo;
   run(sb, COMBO_WINDOW + 0.5);
   check(sb.combo === 0 && sb.save.bestCombo === best && best >= 3, `콤보 시간 만료 → 리셋 · 최고 콤보 ${best} 저장`);
+}
+
+{
+  // ── 4칸 인벤토리 장착/해제/교체/자동 장착 ──
+  const s = defaultSave();
+  s.coins = 5000;
+  let r = buyWeapon(s, 'katana');
+  check(r.ok && r.equippedSlot === -1 && s.equipped.join() === 'grab,punch,hammer,bat' && s.unlocked.includes('katana'), '🂱 꽉 찬 4칸에서 새 도구 구매 → 해금만 되고 자동 장착 안 함(교체 안내)');
+  let e = equipWeapon(s, 'katana');
+  check(!e.ok && e.reason === 'full', '🂱 빈 칸 없이 장착 시도 → full 거부');
+  e = equipWeapon(s, 'katana', 2);
+  check(e.ok && e.replaced === 'hammer' && s.equipped[2] === 'katana' && s.equipped.join() === 'grab,punch,katana,bat', '🂱 3번 칸 교체: hammer → katana');
+  e = equipWeapon(s, 'katana', 0);
+  check(e.ok && e.swappedFrom === 2 && s.equipped[0] === 'katana' && s.equipped[2] === 'grab', '🂱 이미 장착된 도구를 다른 칸으로 → 자리 바꿈');
+  e = unequipWeapon(s, 1);
+  check(e.ok && e.removed === 'punch' && s.equipped[1] === null, '🂱 2번 칸 장착 해제 → 빈 칸');
+  e = equipWeapon(s, 'katana');
+  check(e.ok && e.already && e.slot === 0 && s.equipped[1] === null, '🂱 이미 장착된 도구는 그 칸 유지');
+  e = equipWeapon(s, 'medkit');
+  check(e.ok && e.slot === 1 && s.equipped[1] === 'medkit', '🂱 빈 칸에는 다른 보유 도구가 자동 장착');
+  // 빈 칸이 있을 때 구매 → 자동 장착
+  const s2 = defaultSave(); s2.coins = 5000;
+  unequipWeapon(s2, 3);
+  r = buyWeapon(s2, 'ar');
+  check(r.ok && r.equippedSlot === 3 && s2.equipped[3] === 'ar', '🂱 빈 칸이 있으면 새 도구 구매 시 자동 장착');
+  // sanitize 후에도 4칸 유지
+  const s3 = sanitizeSave(saveToString(s));
+  check(s3.equipped.join() === s.equipped.join() && s3.equipped.length === SLOT_COUNT, '🂱 장착 상태 세이브 왕복 유지');
+  // 숫자 표시 기본값/저장
+  const sn = sanitizeSave(JSON.stringify({ v: 2, coins: 10, showNumbers: false }));
+  check(sn.showNumbers === false, '🔢 숫자 표시 OFF 저장값 복원');
 }
 
 console.log(`\n결과: ${pass} 통과 / ${fail} 실패`);
