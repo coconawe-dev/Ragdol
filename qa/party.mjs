@@ -108,11 +108,28 @@ const hitRes = await ev(B, () => {
   g.applyRemoteAct = (a) => { window.__actLog.push(a.k + ':' + a.tool); return orig(a); };
   return { hp0: dm.hp };
 });
-const fireInfo = await ev(A, () => { const g = __ragdol; g.cooldowns.gun = 0; const c = g.sandbox.dummies[0].rd.center(); const info = { aimKind: g.aimInfo && g.aimInfo.kind, aimDummy: g.aimInfo && g.aimInfo.dummy ? g.aimInfo.dummy.id : -1, d0: [c.x, c.z], tool: g.tool, pl: [g.sandbox.player.x, g.sandbox.player.z] }; g.fireTool(); return info; });
-await sleep(150); await pump(B, 25); await sleep(60);
-const hitRes2 = await ev(B, () => ({ hp: __ragdol.sandbox.dummies[0].hp, log: window.__actLog.slice(), state: __ragdol.sandbox.dummies[0].rd.state, d0: (({ x, z }) => [x, z])(__ragdol.sandbox.dummies[0].rd.center()) }));
-if (hitRes2.hp >= hitRes.hp0) console.log('     debug fireInfo', JSON.stringify(fireInfo), JSON.stringify(hitRes2));
-check(hitRes2.log.includes('hitscan:gun') && hitRes2.hp < hitRes.hp0, `💥 방장 샷건 발사 → 게스트 쪽 같은 더미에 타격 적용 (act ${hitRes2.log.join(',')} · hp ${hitRes.hp0} → ${hitRes2.hp.toFixed(0)})`);
+const fireInfo = await ev(A, () => {
+  // 한 번의 evaluate 안에서 원자적으로: 더미 0 → 레인 고정, 나머지 멀리, 조준 후 샷건 발사
+  const g = __ragdol, sb = g.sandbox, orig = g.renderer.render; g.renderer.render = () => {};
+  const dm0 = sb.dummies[0]; sb.reviveDummy(dm0); dm0.hp = dm0.maxHp; dm0.ai.state = 'idle'; dm0.ai.waitT = 999; dm0.ai.fleeT = 0; dm0.ai.x = -0.62; dm0.ai.z = -14; dm0.grace = 99;
+  dm0.rd.reset(-0.62, -14, 0, false); dm0.rd.setKinematic();
+  for (let i = 1; i < sb.dummies.length; i++) { const o = sb.dummies[i]; const tx = (i % 2 ? 1 : -1) * (30 + (i % 5) * 4), tz = (Math.floor(i / 2) % 2 ? 1 : -1) * (42 + (i % 4) * 4); sb.reviveDummy(o); o.ai.state = 'idle'; o.ai.waitT = 999; o.ai.x = tx; o.ai.z = tz; o.rd.reset(tx, tz, 0, false); o.rd.setKinematic(); }
+  const pl = sb.player; pl.x = 0; pl.z = -16; pl.y = 0; pl.vx = 0; pl.vz = 0;
+  g.cam.yaw = Math.PI; g.cam.pitch = 0.2; g.cam.zoomMul = 1; g.cam.target.set(0, 1.42, -16);
+  g.selectTool('gun');
+  for (let i = 0; i < 3; i++) g.update(1 / 60);
+  const info = { aimKind: g.aimInfo && g.aimInfo.kind, aimDummy: g.aimInfo && g.aimInfo.dummy ? g.aimInfo.dummy.id : -1 };
+  g.cooldowns.gun = 0; g.fireTool();
+  for (let i = 0; i < 12; i++) g.update(1 / 60);
+  g.renderer.render = orig;
+  return info;
+});
+// 게스트 세계: act 가 먼저 적용돼 hp 가 깎이고, 곧이어 도착한 최신 호스트 스냅샷(KO)으로 마무리된다
+await sleep(150); await pump(B, 10);
+const afterAct = await ev(B, () => ({ hp: __ragdol.sandbox.dummies[0].hp, log: window.__actLog.slice(), state: __ragdol.sandbox.dummies[0].rd.state }));
+await sleep(260); await pump(A, 3); await sleep(150); await pump(B, 15);
+const hitRes2 = await ev(B, () => ({ hp: __ragdol.sandbox.dummies[0].hp, alive: __ragdol.sandbox.dummies[0].alive, log: window.__actLog.slice(), state: __ragdol.sandbox.dummies[0].rd.state }));
+check(hitRes2.log.includes('hitscan:gun') && (afterAct.hp < hitRes.hp0 || hitRes2.hp < hitRes.hp0 || !hitRes2.alive), `💥 방장 샷건 발사 → 게스트 쪽 같은 더미에 같은 타격 적용 (act ${hitRes2.log.join(',')} · hp ${hitRes.hp0} → act 직후 ${afterAct.hp.toFixed(0)} · 스냅샷 후 ${hitRes2.alive ? hitRes2.hp.toFixed(0) : 'KO'})`);
 // 게스트 → 방장 방향
 await ev(A, () => {
   window.__hostAct = [];
