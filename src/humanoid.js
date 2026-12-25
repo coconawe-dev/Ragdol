@@ -1,0 +1,193 @@
+// humanoid.js — 절차적 관절 휴먼 포즈(걷기·뛰기·절뚝임·기어가기·공포·공격) (three.js 의존 없음)
+// 로컬 좌표계: +Z=앞(얼굴), +Y=위, +X=캐릭터의 왼쪽. 그래서 해부학적 오른팔·오른다리(side=+1)는 -X 쪽에 놓인다 (geo = -side).
+// Ragdoll 16개 노드와 같은 이름을 쓴다.
+
+const NODE_NAMES = [
+  'pelvis', 'chest', 'neck', 'head',
+  'shoulderL', 'elbowL', 'handL', 'shoulderR', 'elbowR', 'handR',
+  'hipL', 'kneeL', 'footL', 'hipR', 'kneeR', 'footR',
+];
+
+const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+
+export function lerpAngle(a, b, t) {
+  let d = ((b - a + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+  return a + d * t;
+}
+
+// 아래쪽(-Y)을 기준으로 앞(+Z)으로 swing, 바깥(+side X)으로 spread 만큼 기울인 단위 벡터
+function limbDir(swing, spread, side) {
+  const cs = Math.cos(swing), ss = Math.sin(swing);
+  return [side * cs * Math.sin(spread), -cs * Math.cos(spread), ss];
+}
+
+function applyNodes(rd, L, x, y, z, yaw) {
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  for (let i = 0; i < NODE_NAMES.length; i++) {
+    const name = NODE_NAMES[i];
+    const p = L[name];
+    const n = rd.node(name);
+    n.x = x + p[0] * c + p[2] * s;
+    n.y = y + p[1];
+    n.z = z - p[0] * s + p[2] * c;
+    // 포즈 상태에서는 이전 위치를 현재 위치로 맞춰 속도 0 유지 (래그돌로 전환될 때 터지지 않도록)
+    n.px = n.x; n.py = n.y; n.pz = n.z;
+  }
+}
+
+// ── 서기/걷기/뛰기/절뚝임/공중/공포/공격 ─────────────────────
+// o = { x, y, z, yaw, phase, time, walk(0..1), run(0..1), air(0..1), look, lean,
+//       limpSide(-1|0|1), limpAmt(0..1), panic(bool), armL, armR ('limp'|'flail'|{swing,spread,bend}),
+//       bodyYaw(추가 몸통 회전), leanAdd, headDown }
+export function writeHumanPose(rd, o = {}) {
+  const x = o.x || 0, y = o.y || 0, z = o.z || 0, yaw = o.yaw || 0;
+  const phase = o.phase || 0;
+  const time = o.time || 0;
+  const walk = clamp01(o.walk || 0), run = clamp01(o.run || 0), air = clamp01(o.air || 0);
+  const limpAmt = clamp01(o.limpAmt || 0), limpSide = o.limpSide || 0;
+  const look = o.look || 0;
+  const panic = !!o.panic;
+  const lean = (o.lean || 0) + walk * (0.05 + run * 0.24) + (o.leanAdd || 0);
+
+  const bob = Math.sin(phase * 2) * 0.028 * walk * (0.55 + run);
+  const breathe = Math.sin(time * 1.7) * 0.008 * (1 - walk);
+  let pelvisY = 0.965 + bob + breathe - run * 0.045 - air * 0.03;
+  pelvisY -= limpAmt * Math.abs(Math.sin(phase)) * 0.05 * walk;
+  const pelvisX = limpAmt * limpSide * 0.035 + Math.sin(phase) * 0.012 * walk;
+  const pelvis = [pelvisX, pelvisY, 0];
+  const chest = [
+    pelvisX * 0.6 + limpAmt * limpSide * 0.04,
+    pelvisY + 0.39 * Math.cos(lean),
+    0.39 * Math.sin(lean),
+  ];
+  const neck = [chest[0], chest[1] + 0.175 * Math.cos(lean * 0.6), chest[2] + 0.175 * Math.sin(lean * 0.6)];
+  const head = [
+    neck[0] + Math.sin(look) * 0.05,
+    neck[1] + 0.185 * Math.cos(lean * 0.4) - (o.headDown || 0),
+    neck[2] + 0.185 * Math.sin(lean * 0.4) + 0.02 + Math.abs(look) * 0.015,
+  ];
+
+  // ── 다리 ──
+  const ampT = walk * (0.44 + run * 0.42);
+  const kneeBase = 0.1 + run * 0.22 + walk * 0.08;
+  const leg = (side, phi) => {
+    const injured = limpSide === side && limpAmt > 0.03;
+    let thigh, knee;
+    if (injured) {
+      thigh = Math.sin(phi) * 0.07 * walk * (1 - limpAmt * 0.7);
+      knee = 0.2 + 0.16 * limpAmt;
+    } else {
+      const s = Math.sin(phi), c = Math.cos(phi);
+      const k = limpSide !== 0 && limpAmt > 0.5 ? 1.22 : 1;
+      thigh = s * ampT * k;
+      knee = kneeBase + Math.max(0, -c) * (0.55 + run * 0.95) + Math.max(0, s) * 0.1;
+    }
+    thigh = thigh * (1 - air) + (0.42 + -side * 0.08) * air;
+    knee = knee * (1 - air) + 0.85 * air;
+    const geo = -side; // 기하학적 X 방향 (오른쪽 = -X)
+    const hip = [pelvis[0] + geo * 0.145, pelvis[1] - 0.035, pelvis[2]];
+    const kd = limbDir(thigh, geo * 0.05, geo);
+    const kneeP = [hip[0] + kd[0] * 0.41, hip[1] + kd[1] * 0.41, hip[2] + kd[2] * 0.41];
+    const fd = limbDir(thigh - knee, geo * 0.03, geo);
+    const footP = [kneeP[0] + fd[0] * 0.435, kneeP[1] + fd[1] * 0.435, kneeP[2] + fd[2] * 0.435];
+    return { hip, knee: kneeP, foot: footP };
+  };
+  const lL = leg(-1, phase);
+  const lR = leg(1, phase + Math.PI);
+
+  // ── 팔 ──
+  const ampA = walk * (0.36 + run * 0.5);
+  const baseBend = 0.24 + walk * 0.22 + run * 0.65 + air * 0.25;
+  const arm = (side, phi) => {
+    const status = side < 0 ? o.armL : o.armR;
+    const geo = -side; // 기하학적 X 방향 (오른팔 = -X)
+    const sh = [chest[0] + geo * 0.31, chest[1] + 0.06, chest[2] + 0.01];
+    let swing, spread, bend;
+    if (status === 'limp') {
+      swing = -0.05 + Math.sin(phi) * 0.04 * walk;
+      spread = 0.26; bend = 0.08;
+    } else if (status && typeof status === 'object') {
+      swing = status.swing; spread = status.spread; bend = status.bend;
+    } else if (status === 'flail' || panic) {
+      const w = Math.sin(phase * 1.0 + (side > 0 ? 0.8 : 0));
+      swing = 2.0 + w * 0.45; spread = 0.5 + w * 0.25; bend = 0.95 + Math.sin(phase * 1.6 + side) * 0.35;
+    } else {
+      swing = -Math.sin(phi) * ampA;
+      spread = 0.4 + run * 0.12 + air * 0.55;
+      bend = baseBend;
+      if (air > 0) { spread += 0.3 * air; swing += 0.2 * air; }
+    }
+    const ed = limbDir(swing, spread, geo);
+    const elbow = [sh[0] + ed[0] * 0.33, sh[1] + ed[1] * 0.33, sh[2] + ed[2] * 0.33];
+    const hd = limbDir(swing + bend, spread * 0.5, geo);
+    const hand = [elbow[0] + hd[0] * 0.30, elbow[1] + hd[1] * 0.30, elbow[2] + hd[2] * 0.30];
+    return { sh, elbow, hand };
+  };
+  const aL = arm(-1, phase);
+  const aR = arm(1, phase + Math.PI);
+
+  const L = {
+    pelvis, chest, neck, head,
+    shoulderL: aL.sh, elbowL: aL.elbow, handL: aL.hand,
+    shoulderR: aR.sh, elbowR: aR.elbow, handR: aR.hand,
+    hipL: lL.hip, kneeL: lL.knee, footL: lL.foot,
+    hipR: lR.hip, kneeR: lR.knee, footR: lR.foot,
+  };
+  applyNodes(rd, L, x, y, z, yaw);
+}
+
+// ── 기어가기(양다리 골절/파손) ────────────────────────────────
+export function writeCrawlPose(rd, o = {}) {
+  const x = o.x || 0, y = o.y || 0, z = o.z || 0, yaw = o.yaw || 0;
+  const phase = o.phase || 0;
+  const look = o.look || 0;
+  const armLBad = o.armL === 'limp' || o.armL === true;
+  const armRBad = o.armR === 'limp' || o.armR === true;
+  const sway = Math.sin(phase) * 0.025;
+
+  const pelvis = [sway * 0.4, 0.245 + Math.sin(phase * 2) * 0.012, -0.55];
+  const chest = [0, 0.42, -0.1];
+  const neck = [0, 0.5, 0.08];
+  const head = [Math.sin(look) * 0.04, 0.56, 0.22];
+
+  const pullArm = (side, phi, bad) => {
+    const geo = -side;
+    const sh = [geo * 0.28, 0.45, 0.0];
+    let swing, spread, bend;
+    if (bad) { swing = 0.85; spread = 0.5; bend = 0.04; }
+    else {
+      const s = Math.sin(phi);
+      swing = 0.86 + s * 0.34; spread = 0.24 + geo * 0.04; bend = 0.42 - Math.max(0, s) * 0.32;
+    }
+    const ed = limbDir(swing, spread, geo);
+    const elbow = [sh[0] + ed[0] * 0.33, Math.max(0.13, sh[1] + ed[1] * 0.33), sh[2] + ed[2] * 0.33];
+    const hd = limbDir(swing + bend, spread * 0.5, geo);
+    const hand = [elbow[0] + hd[0] * 0.30, Math.max(0.09, elbow[1] + hd[1] * 0.30), elbow[2] + hd[2] * 0.30];
+    return { sh, elbow, hand };
+  };
+  const aL = pullArm(-1, phase, armLBad);
+  const aR = pullArm(1, phase + Math.PI, armRBad);
+
+  const dragLeg = (side, phi) => {
+    const geo = -side;
+    const hip = [geo * 0.14, 0.165, -0.56];
+    const thigh = -1.42 + Math.sin(phi) * 0.07;
+    const knee = 0.15;
+    const kd = limbDir(thigh, geo * 0.06, geo);
+    const kneeP = [hip[0] + kd[0] * 0.41, Math.max(0.1, hip[1] + kd[1] * 0.41), hip[2] + kd[2] * 0.41];
+    const fd = limbDir(thigh - knee, geo * 0.03, geo);
+    const footP = [kneeP[0] + fd[0] * 0.435, Math.max(0.1, kneeP[1] + fd[1] * 0.435), kneeP[2] + fd[2] * 0.435];
+    return { hip, knee: kneeP, foot: footP };
+  };
+  const lL = dragLeg(-1, phase);
+  const lR = dragLeg(1, phase + Math.PI);
+
+  const L = {
+    pelvis, chest, neck, head,
+    shoulderL: aL.sh, elbowL: aL.elbow, handL: aL.hand,
+    shoulderR: aR.sh, elbowR: aR.elbow, handR: aR.hand,
+    hipL: lL.hip, kneeL: lL.knee, footL: lL.foot,
+    hipR: lR.hip, kneeR: lR.knee, footR: lR.foot,
+  };
+  applyNodes(rd, L, x, y, z, yaw);
+}

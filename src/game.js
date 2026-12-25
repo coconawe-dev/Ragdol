@@ -1,27 +1,33 @@
-// game.js — RAGDOL 메인 컨트롤러: 렌더러/카메라/입력/무기 실행/연출 이벤트
+// game.js — RAGDOL 메인 컨트롤러: 공원 3인칭 플레이어 · 카메라 · 입력(키보드/터치) · 무기 17종 · 재해/스캔 연출
 import * as THREE from '../vendor/three.module.js';
 import {
   WEAPON_BY_ID, WEAPON_IDS, SKINS, STAGES, SAVE_KEY, sanitizeSave, saveToString,
-  buyWeapon, buySkin, selectSkin, selectStage, comboMult, PART_LABEL,
+  buyWeapon, buySkin, selectSkin, selectStage, comboMult, PART_LABEL, PLAYER, DISASTERS,
 } from './config.js';
-import { Sandbox, RESPAWN_DELAY } from './combat.js';
-import { STEP_DT, clamp, lerp } from './physics.js';
+import { Sandbox } from './combat.js';
+import { Ragdoll, clamp, lerp } from './physics.js';
 import { AudioEngine } from './audio.js';
 import { Vfx, makeLightningPoints } from './effects.js';
-import { DummyView, ViewModel } from './models.js';
+import { DummyView, ViewModel, HandTool } from './models.js';
 import { buildStage } from './stages.js';
+import { writeHumanPose, lerpAngle } from './humanoid.js';
 
 const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3();
-const _ray = new THREE.Raycaster();
-const _ndc = new THREE.Vector2();
 
 const SKIN_FX = {
   crash: { palette: [1, 0.82, 0.38], debrisColors: [0xffc233, 0x2d3142, 0xff6b35, 0xf2e3c6] },
   wood: { palette: [0.96, 0.8, 0.52], debrisColors: [0xb07a45, 0x7a4f28, 0xd9b382, 0x8a5a2b] },
   gold: { palette: [1, 0.9, 0.45], debrisColors: [0xffd24a, 0xffe680, 0xb8860b, 0xfff3c4] },
   robot: { palette: [0.68, 0.95, 1], debrisColors: [0xb8c2d0, 0x394152, 0x22d3ee, 0x7c8799] },
+  hero: { palette: [0.55, 0.78, 1], debrisColors: [0x4f8ef7, 0x1e2a44, 0xffd23f, 0xffffff] },
 };
-const BOLT_ARC = { type: 'beam', damage: 0 };
+const BREAK_COLORS = {
+  crateTower: [0xb9834a, 0x8a5a34, 0x6b4425, 0xd9a35e],
+  scarecrow: [0xb54a3a, 0xe3cc84, 0x8a5a34, 0x6b4425],
+  sign: [0xf3e3b8, 0x8a5a34, 0x7a4f28, 0xd9c9a4],
+  bench: [0x9c6b3d, 0x3f3a35, 0x6b4425, 0xb07a45],
+  fence: [0xf1ece0, 0xd9d2c2, 0xa9743f],
+};
 
 export class Game {
   constructor(canvas) {
@@ -34,43 +40,55 @@ export class Game {
 
     // ── 렌더러 ──
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    renderer.setClearColor(0x0c111c, 1);
+    renderer.setClearColor(0x9fd4f5, 1);
     const qs = (() => { try { return new URLSearchParams(location.search); } catch { return null; } })();
     this.qaNoShadow = !!(qs && qs.has('noshadow'));
+    this.qaNoReload = !!(qs && qs.has('noreload')); // QA에서 컨텍스트 복구 시 페이지 새로고침을 건너뜀
     renderer.shadowMap.enabled = !this.qaNoShadow;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.06;
+    renderer.toneMappingExposure = 1.04;
     this.renderer = renderer;
 
     // ── 씬/카메라 ──
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(54, 1, 0.08, 260);
+    this.camera = new THREE.PerspectiveCamera(62, 1, 0.08, 360);
     this.scene.add(this.camera);
-    this.baseFov = 54;
+    this.baseFov = 62;
     this._pv = new THREE.Vector3();
 
     // ── 조명 ──
-    this.hemi = new THREE.HemisphereLight(0xffffff, 0x9fb4c8, 0.72);
+    this.hemi = new THREE.HemisphereLight(0xffffff, 0x9fb4c8, 0.9);
     this.scene.add(this.hemi);
     this.sun = new THREE.DirectionalLight(0xfff4e0, 2.4);
     this.sun.castShadow = true;
-    const sm = 1024;
-    this.sun.shadow.mapSize.set(sm, sm);
+    this.sun.shadow.mapSize.set(1024, 1024);
     this.sun.shadow.camera.left = -8; this.sun.shadow.camera.right = 8;
     this.sun.shadow.camera.top = 9; this.sun.shadow.camera.bottom = -6;
-    this.sun.shadow.camera.near = 0.5; this.sun.shadow.camera.far = 42;
-    this.sun.shadow.bias = -0.0006; this.sun.shadow.normalBias = 0.025;
+    this.sun.shadow.camera.near = 0.5; this.sun.shadow.camera.far = 60;
+    this.sun.shadow.bias = -0.0006; this.sun.shadow.normalBias = 0.03;
     this.scene.add(this.sun); this.scene.add(this.sun.target);
-    this.fill = new THREE.PointLight(0x9ad8ff, 12, 30, 1.6);
+    this.fill = new THREE.PointLight(0x9ad8ff, 0, 30, 1.6);
     this.scene.add(this.fill);
+    this._sunBase = new THREE.Vector3(14, 24, 12);
 
-    // ── VFX / 뷰모델 / 샌드박스 ──
+    // ── VFX / 뷰 / 샌드박스 ──
     this.vfx = new Vfx(this.scene, this.camera, this.renderer);
     this.viewModel = new ViewModel(this.camera);
+    this.handTool = new HandTool(this.scene);
     this.sandbox = new Sandbox({ save: this.save, seed: (Date.now() & 0xffffff) | 1 });
     this.sandbox.save = this.save;
     this.save = this.sandbox.save;
+
+    // 플레이어 포즈 리그 + 히어로 모델
+    this.playerRd = new Ragdoll({ gravity: 0, halfX: 36, halfZ: 36, height: 20, x: 0, z: 0 });
+    this.playerView = new DummyView(this.scene, 'hero');
+    this.playerFacing = Math.PI;
+    this.walkPhase = 0;
+    this.playerAnim = null;
+    this.slashDir = 1;
+    this._airSmooth = 0;
+    this.viewMode = 'third';
 
     this.stage = null; this.stageInfo = null;
     this.tool = 'grab';
@@ -79,26 +97,33 @@ export class Game {
     this.projectiles = [];
     this.dynamites = [];
     this.meteors = [];
+    this.pendingMeteorsVisual = [];
     this.stuck = [];
     this.blackhole = null;
+    this.tornado = null;
     this.beam = null;
     this.grab = null;
-    this.awaitLanding = false;
+    this.railBeam = null;
+    this.attackHeld = false;
+    this.aimInfo = null;
+    this.camFwd = { x: 0, y: 0, z: -1 };
+    this.aimMinT = 2;
     this.trauma = 0; this.fovKick = 0; this.hitstop = 0; this.slowmo = 0;
     this.time = 0; this.prevT = 0; this.dirty = false; this._saveT = 0;
     this.pointers = new Map();
-    this.primary = null;
     this.pinch = null;
-    this.cam = { yaw: 0.3, pitch: 0.25, zoomMul: 1, target: new THREE.Vector3(0, 1.0, 0), dist: 8.5 };
-    this.baseDist = 8.5;
-    this.lookT = 0;
+    this.cam = { yaw: 0, pitch: 0.34, zoomMul: 1, dist: 5.6, target: new THREE.Vector3(0, 1.42, 12.5) };
+    this.renderScale = 1; this._dynAcc = 0; this._dynN = 0;
+    this.baseDist = 5.6;
+    this.keys = new Set();
+    this.joy = { x: 0, y: 0, active: false, id: -1 };
     this.ui = null;
-    this._beamT = 0; this._arcT = 0; this._sparkleT = 0;
-    this._lightT = 0;
-    this.mana = 0;
+    this.crosshair = document.getElementById('crosshair');
+    this._beamT = 0; this._arcT = 0; this._sparkleT = 0; this._lightT = 0;
+    this.dummyViews = new Map();
 
     this.applyStage(this.sandbox.stage.id);
-    this.dummyView = new DummyView(this.scene, this.sandbox.skin.id);
+    this.faceAnimT = 0;
     this.selectTool('grab', true);
     this.persist = this.persist.bind(this);
     this.resize = this.resize.bind(this);
@@ -107,12 +132,51 @@ export class Game {
     document.addEventListener('visibilitychange', () => { if (document.hidden) this.persist(); });
     window.addEventListener('pagehide', this.persist);
     canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); if (this.ui) this.ui.toast('렌더링을 복구하는 중…'); }, false);
-    canvas.addEventListener('webglcontextrestored', () => { this.resize(); }, false);
-    this.bindInput();
+    canvas.addEventListener('webglcontextrestored', () => {
+      // three r169는 컨텍스트 복구 후 텍스처 캐시(_sources)가 낡아 텍스처가 검게 나오는 문제가 있어,
+      // 상태를 저장하고 페이지를 새로고침해 확실하게 복구한다 (1분에 2회까지, 이후에는 재질 재업로드만 시도)
+      let allowReload = !this.qaNoReload;
+      if (allowReload) {
+        try {
+          const k = '__ragdol_ctx_reload', rec = JSON.parse(sessionStorage.getItem(k) || 'null'), now = Date.now();
+          if (rec && now - rec.t < 60000 && rec.n >= 2) allowReload = false;
+          else sessionStorage.setItem(k, JSON.stringify({ t: rec && now - rec.t < 60000 ? rec.t : now, n: (rec && now - rec.t < 60000 ? rec.n : 0) + 1 }));
+        } catch { /* ignore */ }
+      }
+      if (allowReload) { this.persist(); try { location.reload(); } catch { /* ignore */ } return; }
+      this.resize();
+      try {
+        this.scene.traverse((o) => {
+          const mats = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
+          for (const m of mats) {
+            // 텍스처 캐시를 비우기 위해 새 Texture로 교체
+            for (const k of ['map', 'emissiveMap', 'alphaMap', 'normalMap', 'roughnessMap', 'metalnessMap', 'bumpMap']) {
+              const t = m[k];
+              if (t && t.isTexture && t.image) {
+                const nt = t.clone(); nt.source = new THREE.Source(t.image); nt.needsUpdate = true; m[k] = nt;
+              }
+            }
+            m.needsUpdate = true;
+          }
+        });
+        this.stageInfo?.retexture?.();
+        this.sun.shadow.needsUpdate = true;
+      } catch (err) { console.warn('context restore', err); }
+    }, false);
+    this.bindKeyboard();
+    this.bindCanvas();
+    this.bindTouchControls();
     this.resize();
+    // 초기 더미 뷰 생성
+    for (const ev of this.sandbox.drainEvents()) this.handleEvents([ev]);
+    this.warmup();
   }
 
-  // ── 세이브 ─────────────────────────────────────────────────
+  // 모든 셰이더 프로그램을 부팅 시 미리 컴파일 (첫 발사·폭발 때의 셰이더 컴파일 멈칫임 방지)
+  warmup() {
+    try { this.renderer.compile(this.scene, this.camera); } catch (err) { console.warn('warmup compile', err); }
+  }
+
   persist() {
     try { localStorage.setItem(SAVE_KEY, saveToString(this.save)); this.dirty = false; } catch { /* ignore */ }
   }
@@ -125,15 +189,19 @@ export class Game {
     const inf = this.stageInfo;
     this.hemi.color.setHex(inf.hemiSky); this.hemi.groundColor.setHex(inf.hemiGround); this.hemi.intensity = inf.ambient;
     this.sun.color.setHex(inf.sunColor); this.sun.intensity = inf.sunIntensity;
-    this.sun.position.set(inf.sunPos[0], inf.sunPos[1], inf.sunPos[2]);
-    this.sun.target.position.set(0, 1.1, 0);
-    this.fill.color.setHex(inf.fill[0]); this.fill.intensity = inf.fill[1];
-    this.fill.position.set(inf.fill[2][0], inf.fill[2][1], inf.fill[2][2]);
+    this._sunBase.set(inf.sunPos[0], inf.sunPos[1], inf.sunPos[2]);
+    if (inf.fill) { this.fill.color.setHex(inf.fill[0]); this.fill.intensity = inf.fill[1]; this.fill.position.set(inf.fill[2][0], inf.fill[2][1], inf.fill[2][2]); }
+    else { this.fill.intensity = 0; }
+    const ss = inf.shadowSize ?? 8;
+    this.sun.shadow.camera.left = -ss; this.sun.shadow.camera.right = ss;
+    this.sun.shadow.camera.top = ss; this.sun.shadow.camera.bottom = -ss * 0.75;
+    this.sun.shadow.camera.updateProjectionMatrix();
     this.scene.background = new THREE.Color(inf.bg);
     this.scene.fog = inf.fog ? new THREE.Fog(inf.fog[0], inf.fog[1], inf.fog[2]) : null;
     this.vfx.floorY = 0;
     this.vfx.clearAll();
     this.cam.zoomMul = 1;
+    this.warmup();
   }
 
   switchStage(id) {
@@ -141,10 +209,13 @@ export class Game {
     this.clearTransient();
     this.sandbox.setStage(id);
     this.applyStage(id);
-    this.cam.target.set(0, 1.0, 0);
-    this.cam.yaw = id === 'space' ? 0.42 : 0.3; this.cam.pitch = 0.25;
+    const ps = this.sandbox.player;
+    this.cam.target.set(ps.x, 1.42, ps.z);
+    this.cam.yaw = 0; this.cam.pitch = 0.34;
+    this.playerFacing = Math.PI; this.walkPhase = 0;
     this.resize();
     this.persist();
+    if (this.ui) this.ui.refreshAll();
   }
 
   equipSkin(id) {
@@ -152,6 +223,28 @@ export class Game {
     this.clearTransient();
     this.sandbox.setSkin(id);
     this.persist();
+    if (this.ui) this.ui.refreshAll();
+  }
+
+  resetPark() {
+    this.clearTransient();
+    this.sandbox.resetAll({ drop: true });
+    const ps = this.sandbox.player;
+    this.cam.target.set(ps.x, 1.42, ps.z);
+    this.cam.yaw = 0; this.cam.pitch = 0.34;
+    this.playerFacing = Math.PI; this.walkPhase = 0;
+    if (this.ui) { this.ui.toast('🔄 공원을 처음 상태로 리셋했어요!'); this.ui.refreshAll(); }
+  }
+
+  reviveAllDummies() {
+    const n = this.sandbox.reviveAll();
+    if (this.ui) this.ui.toast(n > 0 ? `🩺 전체 부활! ${n}마리 회복` : '부활할 더미가 없어요');
+  }
+
+  triggerDisaster(type) {
+    this.audio.ensure();
+    const res = this.sandbox.disaster(type);
+    return res;
   }
 
   clearTransient() {
@@ -161,14 +254,18 @@ export class Game {
     this.dynamites.length = 0;
     for (const m of this.meteors) this.removeObj(m.mesh);
     this.meteors.length = 0;
+    this.pendingMeteorsVisual.length = 0;
     if (this.vfx._holdOwner === this.meteors) { this.vfx._holdOwner = null; this.vfx.clearHoldLight(this.meteors); }
     for (const s of this.stuck) this.removeObj(s.mesh);
     this.stuck.length = 0;
     if (this.blackhole) { this.blackhole.vortex.dispose(); this.sandbox.blackholeStop(); this.audio.setLoop('blackhole', false); this.blackhole = null; }
+    this.disposeTornadoFx();
     this.stopBeam();
     this.endGrab(false);
+    if (this.railBeam) { this.railBeam = null; this.vfx.setBeam(2, null); }
     this.pendingStrikes.length = 0;
     for (const id of WEAPON_IDS) this.cooldowns[id] = 0;
+    if (this.audio.stopAllLoops) this.audio.stopAllLoops();
   }
 
   removeObj(m) {
@@ -177,21 +274,9 @@ export class Game {
     m.traverse?.((o) => {
       if (o.isMesh || o.isSprite) {
         if (o.geometry && !o.userData.sharedGeo) o.geometry.dispose();
-        if (o.material && !o.userData.sharedMat) {
-          if (o.material.map && o.material.map.userData && o.material.map.userData.shared) { /* keep shared tex */ }
-          o.material.dispose();
-        }
+        if (o.material && !o.userData.sharedMat) o.material.dispose();
       }
     });
-  }
-
-  resetDummy() {
-    this.clearStuck();
-    this.sandbox.resetDummy(true);
-  }
-  clearStuck() {
-    for (const s of this.stuck) this.removeObj(s.mesh);
-    this.stuck.length = 0;
   }
 
   toggleMute() {
@@ -202,148 +287,241 @@ export class Game {
     this.persist();
   }
 
-  buyWeapon(id) {
-    const res = buyWeapon(this.save, id);
-    if (res.ok) this.persist();
-    return res;
+  toggleView() {
+    this.viewMode = this.viewMode === 'third' ? 'first' : 'third';
+    if (this.ui) { this.ui.toast(this.viewMode === 'first' ? '👓 1인칭 시점' : '👁️ 3인칭 시점'); this.ui.refreshAll(); }
   }
-  buySkin(id) {
-    const res = buySkin(this.save, id);
-    if (res.ok) this.persist();
-    return res;
-  }
+
+  buyWeapon(id) { const res = buyWeapon(this.save, id); if (res.ok) this.persist(); return res; }
+  buySkin(id) { const res = buySkin(this.save, id); if (res.ok) this.persist(); return res; }
 
   // ── 리사이즈 ───────────────────────────────────────────────
   resize() {
     const w = this.canvas.clientWidth || window.innerWidth;
     const h = this.canvas.clientHeight || window.innerHeight;
     const touch = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
-    const dpr = Math.min(window.devicePixelRatio || 1, touch ? 1.75 : 2);
+    const dpr = Math.max(0.5, Math.min(window.devicePixelRatio || 1, touch ? 1.75 : 2) * this.renderScale);
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / Math.max(1, h);
     this.camera.updateProjectionMatrix();
     this.vfx.setPointScale();
     this.viewModel.setLayout(this.camera.aspect);
-    const st = this.sandbox.stage;
-    const s = Math.max(st.halfX, st.halfZ);
     const aspect = this.camera.aspect;
-    const fit = aspect < 0.62 ? 1.5 : aspect < 0.82 ? 1.3 : aspect < 1.1 ? 1.14 : 1;
-    this.baseDist = (s * 1.16 + 0.62) * fit;
+    const fit = aspect < 0.62 ? 1.45 : aspect < 0.82 ? 1.25 : aspect < 1.1 ? 1.1 : 1;
+    this.baseDist = 5.4 * fit;
     this.cam.dist = this.baseDist * this.cam.zoomMul;
   }
 
   // ── 카메라 ─────────────────────────────────────────────────
   orbitBy(dYaw, dPitch) {
     this.cam.yaw += dYaw;
-    this.cam.pitch = clamp(this.cam.pitch + dPitch, -0.04, 1.18);
+    this.cam.pitch = clamp(this.cam.pitch + dPitch, -0.22, 1.12);
   }
   zoomBy(dz) {
-    this.cam.zoomMul = clamp(this.cam.zoomMul + dz / Math.max(4, this.baseDist), 0.45, 1.9);
+    this.cam.zoomMul = clamp(this.cam.zoomMul + dz / 6, 0.55, 1.8);
   }
+  camFaceYaw() { return this.cam.yaw + Math.PI; }
 
   updateCamera(realDt) {
-    const c = this.cam, st = this.sandbox.stage;
-    // 약하게 더미를 따라가는 타깃
-    const ctr = this.sandbox.ragdoll.center();
-    const tx = clamp(ctr.x * 0.3, -st.halfX * 0.55, st.halfX * 0.55);
-    const tz = clamp(ctr.z * 0.3, -st.halfZ * 0.55, st.halfZ * 0.55);
-    const ty = clamp(0.98 + (ctr.y - 0.95) * 0.35, 0.75, 2.4);
-    c.target.x += (tx - c.target.x) * Math.min(1, realDt * 3);
-    c.target.y += (ty - c.target.y) * Math.min(1, realDt * 3);
-    c.target.z += (tz - c.target.z) * Math.min(1, realDt * 3);
-    c.dist = this.baseDist * c.zoomMul;
-
+    const c = this.cam, st = this.sandbox.stage, pl = this.sandbox.player;
+    c.target.x += (pl.x - c.target.x) * Math.min(1, realDt * 16);
+    c.target.y += (pl.y + 1.42 - c.target.y) * Math.min(1, realDt * 12);
+    c.target.z += (pl.z - c.target.z) * Math.min(1, realDt * 16);
+    c.dist = clamp(this.baseDist * c.zoomMul, 2.4, 11);
     const cp = Math.cos(c.pitch), sp = Math.sin(c.pitch);
-    let cx = c.target.x + c.dist * cp * Math.sin(c.yaw);
-    let cy = c.target.y + c.dist * sp;
-    let cz = c.target.z + c.dist * cp * Math.cos(c.yaw);
-    // 카메라 셰이크
+    const fx = -Math.sin(c.yaw) * cp, fy = -sp, fz = -Math.cos(c.yaw) * cp;
+    this.camFwd.x = fx; this.camFwd.y = fy; this.camFwd.z = fz;
     const t = performance.now() * 0.001;
     const sh = this.trauma * this.trauma;
     const ox = (Math.sin(t * 67.3) + Math.sin(t * 41.1) * 0.6) * 0.26 * sh;
     const oy = (Math.cos(t * 59.7) + Math.sin(t * 33.3) * 0.5) * 0.22 * sh;
     const roll = Math.sin(t * 47.0) * 0.06 * sh;
-    this.camera.position.set(cx + ox, cy + oy, cz);
-    this.camera.lookAt(c.target.x + ox * 0.3, c.target.y + oy * 0.3, c.target.z);
-    this.camera.rotateZ(roll);
+    if (this.viewMode === 'first') {
+      const ex = pl.x + fx * 0.12, ey = pl.y + 1.62, ez = pl.z + fz * 0.12;
+      this.camera.position.set(ex + ox, ey + oy, ez);
+      this.camera.lookAt(ex + fx * 10, ey + fy * 10, ez + fz * 10);
+      this.camera.rotateZ(roll);
+      this.aimMinT = 0.2;
+    } else {
+      // 오버 더 숄더: 플레이어가 조준선을 가리지 않도록 카메라를 오른쪽 어깨 뒤로 살짝 비킴
+      const sh = 0.62;
+      const sx = Math.cos(c.yaw) * sh, sz = -Math.sin(c.yaw) * sh;
+      let cx = c.target.x - fx * c.dist + sx, cy = c.target.y - fy * c.dist, cz = c.target.z - fz * c.dist + sz;
+      cy = Math.max(0.4, cy);
+      cx = clamp(cx, -st.halfX + 0.4, st.halfX - 0.4);
+      cz = clamp(cz, -st.halfZ + 0.4, st.halfZ - 0.4);
+      this.camera.position.set(cx + ox, cy + oy, cz);
+      this.camera.lookAt(cx + fx * 10, cy + fy * 10, cz + fz * 10);
+      this.camera.rotateZ(roll);
+      this.aimMinT = Math.max(0.3, Math.hypot(cx - pl.x, cy - (pl.y + 1.42), cz - pl.z) - 1.1);
+    }
     const fov = this.baseFov + this.fovKick;
     if (Math.abs(this.camera.fov - fov) > 0.005) { this.camera.fov = fov; this.camera.updateProjectionMatrix(); }
   }
 
   addShake(v) { this.trauma = Math.min(1, this.trauma + v * 0.62); }
 
-  // ── 레이캐스트 (노드 구체 + 방 평면) ────────────────────────
-  rayFromScreen(x, y) {
-    const rect = this.canvas.getBoundingClientRect();
-    _ndc.x = ((x - rect.left) / rect.width) * 2 - 1;
-    _ndc.y = -((y - rect.top) / rect.height) * 2 + 1;
-    _ray.setFromCamera(_ndc, this.camera);
-    return _ray.ray;
+  // ── 조준 ────────────────────────────────────────────────────
+  _rayCylinder(o, d, cx, cz, R, h, minT) {
+    const ox = o.x - cx, oz = o.z - cz;
+    const a = d.x * d.x + d.z * d.z;
+    if (a < 1e-7) return -1;
+    const b = 2 * (ox * d.x + oz * d.z);
+    const cc = ox * ox + oz * oz - R * R;
+    const disc = b * b - 4 * a * cc;
+    if (disc < 0) return -1;
+    const sq = Math.sqrt(disc);
+    const t1 = (-b - sq) / (2 * a), t2 = (-b + sq) / (2 * a);
+    for (const t of [t1, t2]) {
+      if (t < minT) continue;
+      const y = o.y + d.y * t;
+      if (y >= -0.05 && y <= h) return t;
+    }
+    return -1;
   }
 
-  pick(x, y) {
-    const ray = this.rayFromScreen(x, y);
-    const o = ray.origin, d = ray.direction;
-    const rd = this.sandbox.ragdoll;
+  computeAim() {
+    const o = this.camera.position, d = this.camFwd;
+    const minT = this.aimMinT;
     let best = null;
-    for (let i = 0; i < rd.nodes.length; i++) {
-      const n = rd.nodes[i];
-      const r = n.r * 1.28;
-      const ox = o.x - n.x, oy = o.y - n.y, oz = o.z - n.z;
-      const b = ox * d.x + oy * d.y + oz * d.z;
-      const c = ox * ox + oy * oy + oz * oz - r * r;
-      const disc = b * b - c;
-      if (disc < 0) continue;
-      const sq = Math.sqrt(disc);
-      let t = -b - sq; if (t < 0.05) t = -b + sq;
-      if (t < 0.05) continue;
-      if (!best || t < best.t) best = { t, nodeIndex: i, onDummy: true };
+    const consider = (t, info) => { if (t < minT || t > 75) return; if (!best || t < best.t) best = { t, ...info }; };
+    // 더미 노드 구체
+    for (const dm of this.sandbox.dummies) {
+      if (!dm.alive) continue;
+      const rd = dm.rd;
+      let hit = null;
+      for (let i = 0; i < rd.nodes.length; i++) {
+        const n = rd.nodes[i]; const r = n.r * 1.32;
+        const ox = o.x - n.x, oy = o.y - n.y, oz = o.z - n.z;
+        const b = ox * d.x + oy * d.y + oz * d.z;
+        const cc = ox * ox + oy * oy + oz * oz - r * r;
+        const disc = b * b - cc; if (disc < 0) continue;
+        const sq = Math.sqrt(disc);
+        let t = -b - sq; if (t < minT) t = -b + sq;
+        if (t < minT || t > 75) continue;
+        if (!hit || t < hit.t) hit = { t, nodeIndex: i };
+      }
+      if (hit) consider(hit.t, { dummy: dm, nodeIndex: hit.nodeIndex, breakable: null, kind: 'dummy', point: new THREE.Vector3(o.x + d.x * hit.t, o.y + d.y * hit.t, o.z + d.z * hit.t), normal: null });
     }
-    if (best) {
-      const p = ray.at(best.t, new THREE.Vector3());
-      return { point: p, onDummy: true, nodeIndex: best.nodeIndex, normal: null };
+    // 파괴 가능 오브젝트
+    for (const b of this.sandbox.breakables) {
+      if (!b.alive) continue;
+      const t = this._rayCylinder(o, d, b.x, b.z, Math.max(b.radius * 0.85, 0.42), b.height, minT);
+      if (t > 0) consider(t, { dummy: null, nodeIndex: -1, breakable: b, kind: 'breakable', point: new THREE.Vector3(o.x + d.x * t, o.y + d.y * t, o.z + d.z * t), normal: null });
     }
-    // 방 평면(바닥·벽·천장)과 교차
-    const st = this.sandbox.stage;
-    const hx = st.halfX, hz = st.halfZ, H = st.height;
-    let bt = Infinity, hit = null;
-    const tryPlane = (axis, val, nrm) => {
-      // o[axis] + d[axis]*t = val
-      const dd = d[axis];
-      if (Math.abs(dd) < 1e-5) return;
-      const t = (val - o[axis]) / dd;
-      if (t < 0.1 || t > 90 || t >= bt) return;
-      const px = o.x + d.x * t, py = o.y + d.y * t, pz = o.z + d.z * t;
-      if (axis !== 1 && (py < -0.05 || py > H + 0.05)) return;
-      if (Math.abs(px) > hx + 0.05 || Math.abs(pz) > hz + 0.05) return;
-      bt = t; hit = { x: px, y: py, z: pz, n: nrm };
-    };
-    tryPlane(1, 0, { x: 0, y: 1, z: 0 });
-    tryPlane(1, H, { x: 0, y: -1, z: 0 });
-    tryPlane(0, -hx, { x: 1, y: 0, z: 0 });
-    tryPlane(0, hx, { x: -1, y: 0, z: 0 });
-    tryPlane(2, -hz, { x: 0, y: 0, z: 1 });
-    tryPlane(2, hz, { x: 0, y: 0, z: -1 });
-    if (hit) {
-      return { point: new THREE.Vector3(hit.x, hit.y, hit.z), onDummy: false, nodeIndex: -1, normal: hit.n };
+    // 장애물
+    for (const ob of this.sandbox.obstacles) {
+      const t = this._rayCylinder(o, d, ob.x, ob.z, ob.r, ob.h, minT);
+      if (t > 0) consider(t, { dummy: null, nodeIndex: -1, breakable: null, kind: 'obstacle', point: new THREE.Vector3(o.x + d.x * t, Math.max(0.02, o.y + d.y * t), o.z + d.z * t), normal: { x: -d.x, y: 0.05, z: -d.z } });
     }
-    const p = ray.at(12, new THREE.Vector3());
-    return { point: p, onDummy: false, nodeIndex: -1, normal: null };
+    // 지면
+    if (d.y < -1e-4) {
+      const t = -o.y / d.y;
+      if (t > minT && t < 90) consider(t, { dummy: null, nodeIndex: -1, breakable: null, kind: 'ground', point: new THREE.Vector3(o.x + d.x * t, 0, o.z + d.z * t), normal: { x: 0, y: 1, z: 0 } });
+    }
+    if (best) return best;
+    return { dummy: null, nodeIndex: -1, breakable: null, kind: 'none', point: new THREE.Vector3(o.x + d.x * 30, o.y + d.y * 30, o.z + d.z * 30), normal: null };
   }
 
-  // ── 입력 ───────────────────────────────────────────────────
-  bindInput() {
+  // 화면 좌표에서 더미 픽 (터치로 잡기)
+  pickDummyAt(x, y) {
+    const ndc = new THREE.Vector2();
+    const rect = this.canvas.getBoundingClientRect();
+    ndc.x = ((x - rect.left) / rect.width) * 2 - 1;
+    ndc.y = -((y - rect.top) / rect.height) * 2 + 1;
+    const rc = new THREE.Raycaster();
+    rc.setFromCamera(ndc, this.camera);
+    const o = rc.ray.origin, d = rc.ray.direction;
+    let best = null;
+    for (const dm of this.sandbox.dummies) {
+      if (!dm.alive || dm.frozen) continue;
+      const rd = dm.rd;
+      for (let i = 0; i < rd.nodes.length; i++) {
+        const n = rd.nodes[i]; const r = n.r * 1.45;
+        const ox = o.x - n.x, oy = o.y - n.y, oz = o.z - n.z;
+        const b = ox * d.x + oy * d.y + oz * d.z;
+        const cc = ox * ox + oy * oy + oz * oz - r * r;
+        const disc = b * b - cc; if (disc < 0) continue;
+        const sq = Math.sqrt(disc); let t = -b - sq; if (t < 0.05) t = -b + sq;
+        if (t < 0.05) continue;
+        if (!best || t < best.t) best = { t, dm, nodeIndex: i };
+      }
+    }
+    return best;
+  }
+
+  getFocusDummy() {
+    const aim = this.aimInfo;
+    if (aim && aim.dummy && aim.dummy.alive) return aim.dummy;
+    const pl = this.sandbox.player;
+    let best = null, bd = 1e9;
+    for (const dm of this.sandbox.dummies) {
+      if (!dm.alive) continue;
+      const d = Math.hypot(dm.ai.x - pl.x, dm.ai.z - pl.z);
+      if (d < bd) { bd = d; best = dm; }
+    }
+    return best;
+  }
+
+  getScanTarget() {
+    const aim = this.aimInfo;
+    if (aim && aim.dummy) return aim.dummy;
+    const pl = this.sandbox.player;
+    let best = null, bd = 1e9;
+    for (const dm of this.sandbox.dummies) {
+      const d = Math.hypot(dm.ai.x - pl.x, dm.ai.z - pl.z);
+      if (d < bd) { bd = d; best = dm; }
+    }
+    return best;
+  }
+
+  // ── 입력: 키보드 ─────────────────────────────────────────────
+  bindKeyboard() {
+    window.addEventListener('keydown', (e) => {
+      if (e.target && /INPUT|TEXTAREA/.test(e.target.tagName)) return;
+      if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
+      if (e.repeat) return;
+      this.keys.add(e.code);
+      this.audio.ensure();
+      if (e.code === 'Space') {
+        if (this.grab) this.strongThrow(); else this.sandbox.requestJump();
+      } else if (e.code === 'KeyV') {
+        if (this.ui) this.ui.toggleScan();
+      } else if (e.code === 'KeyE') {
+        this.onAttackDown();
+      } else if (e.code === 'KeyQ') {
+        this.toggleView();
+      }
+    });
+    window.addEventListener('keyup', (e) => {
+      this.keys.delete(e.code);
+      if (e.code === 'KeyE') this.onAttackUp();
+    });
+    window.addEventListener('blur', () => { this.keys.clear(); this.onAttackUp(); });
+  }
+
+  // ── 입력: 캔버스(드래그 시점 · 클릭/탭 공격 · 핀치) ──────────
+  bindCanvas() {
     const cv = this.canvas;
     const stop = (e) => { e.preventDefault(); };
-    cv.addEventListener('contextmenu', stop);
+    cv.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      // 잡은 더미가 있으면 우클릭(컨텍스트메뉴)으로 강하게 던지기
+      if (this.grab) { this.audio.ensure(); this.strongThrow(); }
+    });
+    // 왼쪽 버튼을 누른 채 오른쪽 버튼을 누르면 pointerdown 대신 mousedown(button=2)만 오므로 여기서도 처리
+    cv.addEventListener('mousedown', (e) => {
+      if (e.button !== 2) return;
+      e.preventDefault();
+      if (this.grab) { this.audio.ensure(); this.strongThrow(); }
+    });
     cv.addEventListener('gesturestart', stop);
     cv.addEventListener('gesturechange', stop);
     cv.addEventListener('gestureend', stop);
     let lastTouchEnd = 0;
     cv.addEventListener('touchend', (e) => {
       const now = Date.now();
-      // 더블탭 확대 방지: 짧은 간격의 두 번째 터치 종료만 취소 (핀치 등 스크롤 중 이벤트는 cancelable=false 이므로 건드리지 않음)
       if (now - lastTouchEnd < 340 && e.cancelable && e.touches.length === 0) e.preventDefault();
       lastTouchEnd = now;
     }, { passive: false });
@@ -352,64 +530,88 @@ export class Game {
     cv.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       this.audio.ensure();
+      if (this.ui && this.ui.consumeEventMenu && this.ui.consumeEventMenu()) return;
       try { cv.setPointerCapture(e.pointerId); } catch { /* ignore */ }
-      const p = { x: e.clientX, y: e.clientY };
-      if (e.pointerType === 'mouse' && (e.button === 1 || e.button === 2)) {
-        this.pointers.set(e.pointerId, { ...p, orbit: true });
-        this.pinch = null;
+      const isMouse = e.pointerType === 'mouse';
+      if (isMouse && e.button === 2) {
+        // 우클릭: 잡고 있으면 강하게 던지기, 아니면 무시
+        if (this.grab) this.strongThrow();
         return;
       }
+      if (isMouse && e.button !== 0) return;
+      if (this.pointers.size >= 2) return;
+      const p = { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, mode: 'pending', t0: performance.now(), moved: 0, mouse: isMouse, down: false };
       this.pointers.set(e.pointerId, p);
-      if (this.pointers.size === 1) {
-        this.primaryDown(e, p);
-      } else if (this.pointers.size === 2) {
-        this.cancelPrimary();
+      if (isMouse) {
+        // 데스크톱: 누르는 즉시 공격 시작(빔·잡기·연타는 누르고 있는 동안 유지), 드래그하면 시점도 회전
+        p.down = true;
+        this.onAttackDown();
+      }
+      if (this.pointers.size === 2) {
         const pts = [...this.pointers.values()];
         const dx = pts[0].x - pts[1].x, dy = pts[0].y - pts[1].y;
-        this.pinch = {
-          dist: Math.hypot(dx, dy) || 1, mx: (pts[0].x + pts[1].x) / 2, my: (pts[0].y + pts[1].y) / 2,
-          yaw: this.cam.yaw, pitch: this.cam.pitch, zoom: this.cam.zoomMul,
-        };
+        this.pinch = { dist: Math.hypot(dx, dy) || 1, mx: (pts[0].x + pts[1].x) / 2, my: (pts[0].y + pts[1].y) / 2, yaw: this.cam.yaw, pitch: this.cam.pitch, zoom: this.cam.zoomMul };
+        for (const pt of pts) pt.mode = 'pinch';
       }
     });
 
     cv.addEventListener('pointermove', (e) => {
       const pt = this.pointers.get(e.pointerId);
-      if (!pt) { if (e.pointerType === 'mouse') this.updateHover(e.clientX, e.clientY); return; }
+      if (!pt) return;
       const dx = e.clientX - pt.x, dy = e.clientY - pt.y;
       pt.x = e.clientX; pt.y = e.clientY;
+      pt.moved += Math.hypot(dx, dy);
       if (this.pinch && this.pointers.size >= 2) {
         const pts = [...this.pointers.values()].slice(0, 2);
         const ddx = pts[0].x - pts[1].x, ddy = pts[0].y - pts[1].y;
         const d = Math.hypot(ddx, ddy) || 1;
         const mx = (pts[0].x + pts[1].x) / 2, my = (pts[0].y + pts[1].y) / 2;
-        this.cam.zoomMul = clamp(this.pinch.zoom * (this.pinch.dist / d), 0.45, 1.9);
+        this.cam.zoomMul = clamp(this.pinch.zoom * (this.pinch.dist / d), 0.55, 1.8);
         this.cam.yaw = this.pinch.yaw - (mx - this.pinch.mx) * 0.006;
-        this.cam.pitch = clamp(this.pinch.pitch + (my - this.pinch.my) * 0.004, -0.04, 1.18);
+        this.cam.pitch = clamp(this.pinch.pitch + (my - this.pinch.my) * 0.004, -0.22, 1.12);
         return;
       }
-      if (pt.orbit) {
-        this.cam.yaw -= dx * 0.006;
-        this.cam.pitch = clamp(this.cam.pitch + dy * 0.004, -0.04, 1.18);
-        return;
-      }
-      if (this.primary && this.primary.id === e.pointerId) this.primaryMove(e, dx, dy);
-      else if (this.pointers.size === 1 && !this.pinch) {
-        // 2인치 종료 후 남은 손가락으로 카메라 회전
-        this.cam.yaw -= dx * 0.006;
-        this.cam.pitch = clamp(this.cam.pitch + dy * 0.004, -0.04, 1.18);
+      if (pt.mode === 'pending' && pt.moved > 8) pt.mode = 'orbit';
+      if (pt.mode === 'orbit') {
+        this.cam.yaw -= dx * 0.0048;
+        this.cam.pitch = clamp(this.cam.pitch + dy * 0.0036, -0.22, 1.12);
       }
     });
 
     const upFn = (e) => {
       const pt = this.pointers.get(e.pointerId);
       this.pointers.delete(e.pointerId);
-      if (this.primary && this.primary.id === e.pointerId) this.primaryUp(e);
       if (this.pointers.size < 2) this.pinch = null;
-      void pt;
+      if (!pt) return;
+      if (pt.mouse) {
+        // 데스크톱: 버튼을 떼면 빔/잡기 종료·투척
+        if (pt.down) { pt.down = false; this.onAttackUp(); }
+        return;
+      }
+      if (pt.mode === 'pending' && pt.moved <= 8 && performance.now() - pt.t0 < 420) {
+        // 터치 짧은 탭 → 공격 (잡기 도구는 탭한 더미를 직접 잡기)
+        this.audio.ensure();
+        if (this.tool === 'grab' || WEAPON_BY_ID[this.tool]?.kind === 'grab') {
+          const hit = this.pickDummyAt(e.clientX, e.clientY);
+          if (hit) {
+            const c = hit.dm.rd.center();
+            const pl = this.sandbox.player;
+            if (Math.hypot(c.x - pl.x, c.z - pl.z) < WEAPON_BY_ID.grab.range + 0.8 && !this.grab) {
+              this.startGrabOn(hit.dm, hit.nodeIndex);
+              return;
+            }
+          }
+        }
+        this.onAttackTap(e.clientX, e.clientY);
+      }
     };
     cv.addEventListener('pointerup', upFn);
-    cv.addEventListener('pointercancel', (e) => { this.cancelPrimary(); this.pointers.delete(e.pointerId); this.pinch = null; });
+    cv.addEventListener('pointercancel', (e) => {
+      const pt = this.pointers.get(e.pointerId);
+      this.pointers.delete(e.pointerId);
+      this.pinch = null;
+      if (pt && pt.down) { pt.down = false; this.onAttackUp(); }
+    });
 
     cv.addEventListener('wheel', (e) => {
       e.preventDefault();
@@ -417,66 +619,63 @@ export class Game {
     }, { passive: false });
   }
 
-  updateHover(x, y) {
-    const rect = this.canvas.getBoundingClientRect();
-    const nx = ((x - rect.left) / rect.width) * 2 - 1;
-    this.lookT = clamp(-nx * 1.1, -1, 1);
-  }
-
-  primaryDown(e, p) {
-    const tool = WEAPON_BY_ID[this.tool];
-    this.primary = { id: e.pointerId, sx: p.x, sy: p.y, x: p.x, y: p.y, moved: 0, t0: performance.now(), mode: null, tool: this.tool };
-    if (tool.kind === 'grab') {
-      const pk = this.pick(p.x, p.y);
-      if (pk.onDummy && this.sandbox.dummy.alive) this.startGrab(pk);
-      else this.primary.mode = 'orbit';
-    } else if (tool.kind === 'beam') {
-      this.primary.mode = 'beam';
-      this.beam = { tool: tool.id, x: p.x, y: p.y, aim: this.pick(p.x, p.y) };
-      this.startBeam(tool.id);
-    } else {
-      this.primary.mode = 'tap';
+  // ── 입력: 터치 컨트롤(조이스틱 · 공격 · 점프) ─────────────────
+  bindTouchControls() {
+    const joyEl = document.getElementById('joystick');
+    const knob = document.getElementById('joy-knob');
+    if (joyEl && knob) {
+      const R = () => (joyEl.clientWidth || 120) * 0.34;
+      const updateJoy = (e) => {
+        const rect = joyEl.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2, cy = rect.top + rect.height / 2;
+        let dx = e.clientX - cx, dy = e.clientY - cy;
+        const max = R();
+        const l = Math.hypot(dx, dy);
+        if (l > max) { dx = (dx / l) * max; dy = (dy / l) * max; }
+        this.joy.x = dx / max; this.joy.y = dy / max;
+        knob.style.transform = `translate(${dx}px, ${dy}px)`;
+      };
+      const resetJoy = () => {
+        this.joy.x = 0; this.joy.y = 0; this.joy.active = false; this.joy.id = -1;
+        knob.style.transform = 'translate(0px, 0px)';
+      };
+      joyEl.addEventListener('pointerdown', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        this.audio.ensure();
+        this.joy.active = true; this.joy.id = e.pointerId;
+        try { joyEl.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+        updateJoy(e);
+      });
+      joyEl.addEventListener('pointermove', (e) => {
+        if (!this.joy.active || e.pointerId !== this.joy.id) return;
+        e.preventDefault();
+        updateJoy(e);
+      });
+      const end = (e) => { if (e.pointerId === this.joy.id) resetJoy(); };
+      joyEl.addEventListener('pointerup', end);
+      joyEl.addEventListener('pointercancel', end);
+      joyEl.addEventListener('lostpointercapture', end);
     }
-  }
-
-  primaryMove(e, dx, dy) {
-    const P = this.primary;
-    if (!P) return;
-    P.moved += Math.hypot(dx, dy);
-    P.x = e.clientX; P.y = e.clientY;
-    if (P.mode === 'orbit') {
-      this.cam.yaw -= dx * 0.006;
-      this.cam.pitch = clamp(this.cam.pitch + dy * 0.004, -0.04, 1.18);
-    } else if (P.mode === 'beam' && this.beam) {
-      this.beam.x = e.clientX; this.beam.y = e.clientY;
-    } else if (P.mode === 'grab' && this.grab) {
-      this.updateGrabPointer(e.clientX, e.clientY);
+    const atk = document.getElementById('btn-attack');
+    if (atk) {
+      atk.addEventListener('pointerdown', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        try { atk.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+        this.onAttackDown();
+      });
+      const end = (e) => { e.preventDefault(); e.stopPropagation(); this.onAttackUp(); };
+      atk.addEventListener('pointerup', end);
+      atk.addEventListener('pointercancel', end);
+      atk.addEventListener('lostpointercapture', () => { if (this.attackHeld) this.onAttackUp(); });
     }
-  }
-
-  primaryUp(e) {
-    const P = this.primary;
-    if (!P) return;
-    this.primary = null;
-    if (P.mode === 'beam') { this.stopBeam(); return; }
-    if (P.mode === 'grab') { this.endGrab(true); return; }
-    if (P.mode === 'tap') {
-      const dt = performance.now() - P.t0;
-      if (P.moved < 28 && dt < 900) {
-        const aim = this.pick(e.clientX, e.clientY);
-        aim.screen = { x: e.clientX, y: e.clientY };
-        this.useToolAt(aim);
-      }
-      return;
+    const jump = document.getElementById('btn-jump');
+    if (jump) {
+      jump.addEventListener('pointerdown', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        this.audio.ensure();
+        if (this.grab) this.strongThrow(); else this.sandbox.requestJump();
+      });
     }
-  }
-
-  cancelPrimary() {
-    const P = this.primary;
-    this.primary = null;
-    if (!P) return;
-    if (P.mode === 'beam') this.stopBeam();
-    else if (P.mode === 'grab') this.endGrab(false);
   }
 
   // ── 도구 선택 ──────────────────────────────────────────────
@@ -490,77 +689,185 @@ export class Game {
     if (this.beam) this.stopBeam();
     if (this.grab) this.endGrab(false);
     this.tool = id;
+    this.handTool.setTool(id);
     this.viewModel.setTool(id);
     if (!silent) this.audio.equip();
     if (this.ui) this.ui.refreshToolbar();
   }
 
-  // ── 잡기 ───────────────────────────────────────────────────
-  startGrab(aim) {
-    const n = this.sandbox.ragdoll.nodes[aim.nodeIndex];
-    const dist = this.camera.position.distanceTo(new THREE.Vector3(n.x, n.y, n.z));
-    this.grab = { nodeIdx: aim.nodeIndex, tx: n.x, ty: n.y, tz: n.z, dist, vx: 0, vy: 0, vz: 0 };
-    this.sandbox.ragdoll.wake();
-    if (this.primary) this.primary.mode = 'grab';
-    this.audio._noise({ type: 'bandpass', freq: 880, q: 2.2, dur: 0.08, gain: 0.16 });
-    this.viewModel.trigger('place');
+  // ── 공격 입력 ───────────────────────────────────────────────
+  onAttackDown() {
+    const w = WEAPON_BY_ID[this.tool]; if (!w) return;
+    this.audio.ensure();
+    if (this.beam || this.grab) return;
+    this.attackHeld = true;
+    this.playerFacing = this.camFaceYaw();
+    if (this.ui && this.ui.el.attackBtn) this.ui.el.attackBtn.classList.add('holding');
+    if (w.kind === 'grab') {
+      if (!this.tryStartGrab(this.aimInfo)) this.doShove();
+    } else if (w.kind === 'beam') {
+      this.startBeam(w.id);
+    } else {
+      this.fireTool();
+    }
   }
 
-  updateGrabPointer(x, y) {
-    const g = this.grab; if (!g) return;
-    const ray = this.rayFromScreen(x, y);
-    this.camera.getWorldDirection(_v1);
-    const denom = ray.direction.dot(_v1);
-    if (denom < 0.05) return;
-    const t = clamp(g.dist / denom, 1.2, 30);
-    const px = ray.origin.x + ray.direction.x * t;
-    const py = ray.origin.y + ray.direction.y * t;
-    const pz = ray.origin.z + ray.direction.z * t;
-    const st = this.sandbox.stage;
-    g.tx = clamp(px, -st.halfX + 0.32, st.halfX - 0.32);
-    g.ty = clamp(py, 0.22, st.height - 0.35);
-    g.tz = clamp(pz, -st.halfZ + 0.32, st.halfZ - 0.32);
+  onAttackUp() {
+    this.attackHeld = false;
+    if (this.ui && this.ui.el.attackBtn) this.ui.el.attackBtn.classList.remove('holding');
+    if (this.beam) this.stopBeam();
+    if (this.grab) this.endGrab(true);
+  }
+
+  onAttackTap(x, y) {
+    const w = WEAPON_BY_ID[this.tool]; if (!w) return;
+    this.playerFacing = this.camFaceYaw();
+    if (w.kind === 'grab') {
+      if (!this.tryStartGrab(this.aimInfo)) this.doShove();
+      return;
+    }
+    if (w.kind === 'beam') {
+      this.startBeam(w.id);
+      this.onAttackUp();
+      return;
+    }
+    this.fireTool();
+  }
+
+  // ── 잡기 / 던지기 / 밀치기 ──────────────────────────────────
+  startGrabOn(dm, nodeIdx) {
+    if (!dm || !dm.alive || dm.frozen) return false;
+    const rd = dm.rd;
+    const n = rd.nodes[nodeIdx];
+    rd.wake(); dm.wasRagdoll = true;
+    dm.ai.state = 'idle'; dm.ai.moveAmt = 0; dm.ai.fleeT = 0;
+    this.sandbox.grabbedId = dm.id;
+    this.grab = { dm, nodeIdx, vx: 0, vy: 0, vz: 0 };
+    this.playerAnim = { type: 'reach', t: 0, dur: 0.24 };
+    this.handTool.trigger('reach'); this.viewModel.trigger('reach');
+    this.audio._noise({ type: 'bandpass', freq: 880, q: 2.2, dur: 0.08, gain: 0.16 });
+    void n;
+    return true;
+  }
+
+  tryStartGrab(aim) {
+    const pl = this.sandbox.player;
+    if (aim && aim.dummy && aim.dummy.alive && !aim.dummy.frozen) {
+      const c = aim.dummy.rd.center();
+      if (Math.hypot(c.x - pl.x, c.z - pl.z) < WEAPON_BY_ID.grab.range + 0.6) {
+        return this.startGrabOn(aim.dummy, aim.nodeIndex >= 0 ? aim.nodeIndex : 1);
+      }
+    }
+    // 정면 부채꼴에서 가까운 더미
+    const fx = Math.sin(this.playerFacing), fz = Math.cos(this.playerFacing);
+    let best = null, bd = 4.0;
+    for (const d of this.sandbox.dummies) {
+      if (!d.alive || d.frozen) continue;
+      const c = d.rd.center();
+      const dx = c.x - pl.x, dz = c.z - pl.z; const dist = Math.hypot(dx, dz);
+      if (dist > bd) continue;
+      if (dist > 0.85 && (dx * fx + dz * fz) / dist < 0.25) continue;
+      bd = dist; best = d;
+    }
+    if (!best) return false;
+    let bn = 1, bdist = 1e9;
+    for (let i = 0; i < best.rd.nodes.length; i++) {
+      const n = best.rd.nodes[i];
+      const dd = Math.hypot(n.x - pl.x, n.y - (pl.y + 1.15), n.z - pl.z);
+      if (dd < bdist) { bdist = dd; bn = i; }
+    }
+    return this.startGrabOn(best, bn);
   }
 
   applyGrab(realDt) {
     const g = this.grab; if (!g) return;
-    const rd = this.sandbox.ragdoll;
-    const n = rd.nodes[g.nodeIdx];
-    const k = 1 - Math.exp(-realDt * 30);
-    let dx = (g.tx - n.x) * k, dy = (g.ty - n.y) * k, dz = (g.tz - n.z) * k;
-    const maxStep = 26 * realDt;
+    const dm = g.dm, rd = dm.rd, n = rd.nodes[g.nodeIdx];
+    if (!dm.alive || dm.frozen) { this.endGrab(false); return; }
+    const pl = this.sandbox.player;
+    const fx = Math.sin(this.playerFacing), fz = Math.cos(this.playerFacing);
+    const bob = Math.sin(this.time * 6) * 0.03;
+    const tx = pl.x + fx * 1.18, ty = pl.y + 1.12 + bob, tz = pl.z + fz * 1.18;
+    if (rd.state === 'kin' || rd.state === 'stand') rd.wake();
+    const k = 1 - Math.exp(-realDt * 26);
+    let dx = (tx - n.x) * k, dy = (ty - n.y) * k, dz = (tz - n.z) * k;
+    const maxStep = 30 * realDt;
     const len = Math.hypot(dx, dy, dz);
     if (len > maxStep) { const s = maxStep / len; dx *= s; dy *= s; dz *= s; }
+    g.vx = lerp(g.vx, dx / Math.max(realDt, 0.001), 0.35);
+    g.vy = lerp(g.vy, dy / Math.max(realDt, 0.001), 0.35);
+    g.vz = lerp(g.vz, dz / Math.max(realDt, 0.001), 0.35);
     n.px = n.x; n.py = n.y; n.pz = n.z;
     n.x += dx; n.y += dy; n.z += dz;
-    const vx = dx / Math.max(realDt, 0.001), vy = dy / Math.max(realDt, 0.001), vz = dz / Math.max(realDt, 0.001);
-    g.vx = g.vx * 0.5 + vx * 0.5; g.vy = g.vy * 0.5 + vy * 0.5; g.vz = g.vz * 0.5 + vz * 0.5;
-    const hand = this.viewModel.muzzleWorld(_v2);
+    const hand = this.muzzleWorld(_v2);
     this.vfx.setArc('grab', [hand, { x: n.x, y: n.y, z: n.z }], 0xffe08a, 0.55);
-    if (Math.random() < realDt * 26) {
+    if (Math.random() < realDt * 22) {
       this.vfx.sparks.spawn({ x: n.x, y: n.y, z: n.z, vx: (Math.random() - 0.5) * 1.5, vy: 0.8 + Math.random(), vz: (Math.random() - 0.5) * 1.5, life: 0.4, s0: 0.07, s1: 0.01, c0: [1, 0.9, 0.55], c1: [1, 0.5, 0.15], gravity: 2, drag: 1.5, pool: 'sparks' });
     }
   }
 
   endGrab(throwIt = true) {
     const g = this.grab; if (!g) return;
-    const rd = this.sandbox.ragdoll;
-    if (throwIt) {
+    const dm = g.dm, rd = dm.rd;
+    if (this.sandbox.grabbedId === dm.id) this.sandbox.grabbedId = -1;
+    if (throwIt && dm.alive && !dm.frozen && rd.state !== 'frozen') {
       const sp = Math.hypot(g.vx, g.vy, g.vz);
-      if (sp > 1.4) {
-        rd.addVelocity(g.vx * 0.95, g.vy * 0.95 + 1.4, g.vz * 0.95);
+      if (sp > 1.6) {
+        rd.addVelocity(g.vx * 0.9, g.vy * 0.9 + 1.4, g.vz * 0.9);
         this.audio.throwWhoosh();
-        this.viewModel.trigger('throw');
-        this.fovKick = Math.max(this.fovKick, Math.min(2.6, sp * 0.09));
+        this.handTool.trigger('throw'); this.viewModel.trigger('throw');
+        this.fovKick = Math.max(this.fovKick, Math.min(2.6, sp * 0.08));
+        dm.fleeAfterGetup = true; dm.threatX = this.sandbox.player.x; dm.threatZ = this.sandbox.player.z;
       }
     }
     this.vfx.clearArc('grab');
     this.grab = null;
   }
 
+  strongThrow() {
+    const g = this.grab; if (!g) return;
+    const dm = g.dm, rd = dm.rd;
+    this.playerFacing = this.camFaceYaw();
+    const fx = Math.sin(this.playerFacing), fz = Math.cos(this.playerFacing);
+    const c = rd.center();
+    if (this.sandbox.grabbedId === dm.id) this.sandbox.grabbedId = -1;
+    if (dm.alive && !dm.frozen) {
+      rd.addVelocity(fx * 15, 5.5, fz * 15);
+      rd.impulseAt({ x: c.x, y: c.y, z: c.z }, fx * 75, 42, fz * 75, 1.2, true);
+      dm.fleeAfterGetup = true; dm.threatX = this.sandbox.player.x; dm.threatZ = this.sandbox.player.z;
+      this.audio.throwWhoosh(); this.audio.punch();
+      this.playerAnim = { type: 'throw', t: 0, dur: 0.32 };
+      this.handTool.trigger('throw'); this.viewModel.trigger('throw');
+      this.addShake(0.5); this.fovKick = Math.max(this.fovKick, 2.2);
+      this.hitstop = Math.max(this.hitstop, 0.04);
+      this.vfx.swingArc({ x: c.x, y: c.y, z: c.z }, this.playerFacing, { color: 0xffe08a, r0: 0.6, r1: 2.2, dur: 0.2, tilt: 0.8, peak: 0.8 });
+      this.vfx.ring({ x: c.x, y: c.y, z: c.z }, { billboard: true, color: 0xffe08a, from: 0.3, to: 1.8, dur: 0.25 });
+    }
+    this.vfx.clearArc('grab');
+    this.grab = null;
+    this.attackHeld = false;
+    if (this.ui && this.ui.el.attackBtn) this.ui.el.attackBtn.classList.remove('holding');
+  }
+
+  doShove() {
+    this.playerAnim = { type: 'push', t: 0, dur: 0.26 };
+    this.handTool.trigger('push'); this.viewModel.trigger('push');
+    this.audio.throwWhoosh();
+    const pl = this.sandbox.player;
+    const dirH = { x: Math.sin(this.playerFacing), z: Math.cos(this.playerFacing) };
+    this.pendingStrikes.push({
+      t: 0.06, fn: () => {
+        this.sandbox.meleeStrike({ x: pl.x, y: 1.1, z: pl.z }, dirH, { id: 'shove', damage: 3, impulse: 16, up: 4.5, radius: 0.9, range: 2.1, cone: 0.75, maxTargets: 3, source: 'shove' });
+        this.vfx.swingArc({ x: pl.x + dirH.x * 0.5, y: 1.12 + pl.y, z: pl.z + dirH.z * 0.5 }, this.playerFacing, { color: 0xfff0d0, r0: 0.5, r1: 1.5, dur: 0.18, tilt: 0.4, peak: 0.7 });
+        this.fovKick = Math.max(this.fovKick, 0.8);
+      },
+    });
+  }
+
   // ── 빔 무기 ────────────────────────────────────────────────
   startBeam(id) {
-    this.viewModel.trigger('cast');
+    this.beam = { tool: id };
+    this.playerAnim = { type: 'hold', t: 0, dur: 0.28 };
+    this.handTool.trigger('cast'); this.viewModel.trigger('cast');
     if (id === 'taser') this.audio.setLoop('taser', true, 0.9);
     else if (id === 'freeze') this.audio.setLoop('freeze', true, 0.9);
     else if (id === 'flame') this.audio.setLoop('flame', true, 0.95);
@@ -577,242 +884,270 @@ export class Game {
     if (this.ui) this.ui.refreshToolbar();
   }
 
-  updateBeams(realDt, dt) {
+  updateBeam(dt) {
     const b = this.beam; if (!b) return;
     const w = WEAPON_BY_ID[b.tool];
     const st = this.sandbox.stage;
-    // 포인터 화면 좌표로 매 프레임 재조준
-    const aim = this.pick(b.x, b.y);
-    b.aim = aim;
-    const muzzle = this.viewModel.muzzleWorld(_v1).clone();
-    let target = aim.point.clone();
-    const rd = this.sandbox.ragdoll;
-    if (aim.onDummy) { const n = rd.nodes[aim.nodeIndex]; target.set(n.x, n.y, n.z); }
+    const aim = this.aimInfo || this.computeAim();
+    const muzzle = this.muzzleWorld(_v1).clone();
+    const dm = aim.dummy && aim.dummy.alive ? aim.dummy : null;
+    const target = dm ? (() => { const n = dm.rd.nodes[aim.nodeIndex]; return { x: n.x, y: n.y, z: n.z }; })() : { x: aim.point.x, y: aim.point.y, z: aim.point.z };
     target.x = clamp(target.x, -st.halfX + 0.05, st.halfX - 0.05);
     target.z = clamp(target.z, -st.halfZ + 0.05, st.halfZ - 0.05);
     target.y = clamp(target.y, 0.05, st.height - 0.05);
 
-    // 전기 이펙트는 시간 기반(dt)으로, 끊김 없이
     this._arcT -= dt;
     const regenArcs = this._arcT <= 0;
     if (regenArcs) this._arcT = 0.045;
 
     if (b.tool === 'taser') {
       if (regenArcs) {
-        const main = makeLightningPoints(muzzle, target, { seg: 12, jitter: 0.2 });
-        this.vfx.setArc('tz0', main, 0xbdf3ff, 1);
-        const pts2 = makeLightningPoints(muzzle, target, { seg: 10, jitter: 0.34 });
-        this.vfx.setArc('tz1', pts2, 0x5fb8ff, 0.65);
-        // 더미 몸을 타고 흐르는 번개 아크
-        if (aim.onDummy && this.sandbox.dummy.alive) {
+        this.vfx.setArc('tz0', makeLightningPoints(muzzle, target, { seg: 12, jitter: 0.2 }), 0xbdf3ff, 1);
+        this.vfx.setArc('tz1', makeLightningPoints(muzzle, target, { seg: 10, jitter: 0.34 }), 0x5fb8ff, 0.65);
+        if (dm) {
           const from = { x: target.x, y: target.y, z: target.z };
           const others = [];
-          for (let i = 0; i < rd.nodes.length; i++) if (i !== aim.nodeIndex) others.push(rd.nodes[i]);
+          for (let i = 0; i < dm.rd.nodes.length; i++) if (i !== aim.nodeIndex) others.push(dm.rd.nodes[i]);
           for (let k = 2; k <= 3; k++) {
-            const n = others[(Math.random() * others.length) | 0];
-            if (!n) continue;
+            const n = others[(Math.random() * others.length) | 0]; if (!n) continue;
             this.vfx.setArc('tz' + k, makeLightningPoints(from, { x: n.x, y: n.y, z: n.z }, { seg: 7, jitter: 0.28 }), k === 2 ? 0x9fe8ff : 0x6cc6ff, 0.85);
           }
         } else { this.vfx.clearArc('tz2'); this.vfx.clearArc('tz3'); }
       }
-      // 스파크 분수 + 발광
       this.vfx.burst(target, { count: 2, speed: 5.2, c0: [0.8, 0.96, 1], c1: [0.35, 0.65, 1], life: 0.36, size: 0.09, sizeEnd: 0.01, gravity: 9, drag: 1.0, bounce: 0.3, floorR: 0.03, jitter: 0.35, pool: 'sparks' });
-      if (Math.random() < dt * 40) {
-        this.vfx.sparks.spawn({ x: muzzle.x, y: muzzle.y, z: muzzle.z, vx: (Math.random() - 0.5) * 4, vy: (Math.random() - 0.2) * 3, vz: (Math.random() - 0.5) * 4, life: 0.3, s0: 0.07, s1: 0.01, c0: [0.85, 0.97, 1], c1: [0.4, 0.7, 1], gravity: 5, drag: 1.5, pool: 'sparks' });
-      }
+      if (Math.random() < dt * 40) this.vfx.sparks.spawn({ x: muzzle.x, y: muzzle.y, z: muzzle.z, vx: (Math.random() - 0.5) * 4, vy: (Math.random() - 0.2) * 3, vz: (Math.random() - 0.5) * 4, life: 0.3, s0: 0.07, s1: 0.01, c0: [0.85, 0.97, 1], c1: [0.4, 0.7, 1], gravity: 5, drag: 1.5, pool: 'sparks' });
       this.vfx.soft.spawn({ x: target.x, y: target.y, z: target.z, vx: 0, vy: 0, vz: 0, life: 0.08, s0: 1.15 + Math.random() * 0.5, s1: 0.55, c0: [0.55, 0.85, 1], c1: [0.25, 0.55, 1], gravity: 0, drag: 0, alpha: 0.8, fadeIn: 0.01, fadeOut: 0.6, pool: 'soft' });
       this._lightT -= dt;
       if (this._lightT <= 0) { this._lightT = 0.07; this.vfx.lightFlash(target, { color: 0x66c8ff, intensity: 22, dur: 0.1, distance: 8 }); this.trauma = Math.max(this.trauma, 0.13); }
-      this.sandbox.taserTick(dt, target);
+      if (dm) this.sandbox.taserTick(dm, dt, target);
     } else if (b.tool === 'freeze') {
       const pulse = 0.5 + 0.5 * Math.sin(this.time * 34);
       this.vfx.setBeam(0, muzzle, target, 0.1 + pulse * 0.03, 0x8fe6ff, 0.55);
       this.vfx.setBeam(1, muzzle, target, 0.045 + pulse * 0.015, 0xf2fbff, 0.8);
-      this.vfx.frost(target, dt, { rate: 3 + (this.sandbox.dummy.freeze > 0.5 ? 3 : 0) });
-      // 빔을 따라 흐르는 얼음 가루
-      const seg = 3;
-      for (let i = 0; i < seg; i++) {
+      if (dm) {
+        this.vfx.frost(target, dt, { rate: 3 + (dm.freeze > 0.5 ? 3 : 0) });
+        this.sandbox.freezeTick(dm, dt, target);
+      } else {
+        this.vfx.frost(target, dt, { rate: 1.5 });
+      }
+      for (let i = 0; i < 3; i++) {
         if (Math.random() > dt * 60) continue;
         const t = Math.random();
-        const c = [muzzle.x + (target.x - muzzle.x) * t, muzzle.y + (target.y - muzzle.y) * t, muzzle.z + (target.z - muzzle.z) * t];
+        const cx = muzzle.x + (target.x - muzzle.x) * t, cy = muzzle.y + (target.y - muzzle.y) * t, cz = muzzle.z + (target.z - muzzle.z) * t;
         const a = Math.random() * 6.28;
-        this.vfx.sparks.spawn({ x: c[0], y: c[1], z: c[2], vx: Math.cos(a) * 0.8 + (Math.random() - 0.5) * 2, vy: (Math.random() - 0.2) * 2, vz: Math.sin(a) * 0.8 + (Math.random() - 0.5) * 2, life: 0.4, s0: 0.07, s1: 0.02, c0: [0.85, 0.97, 1], c1: [0.4, 0.75, 1], gravity: 2.5, drag: 2, pool: 'sparks' });
+        this.vfx.sparks.spawn({ x: cx, y: cy, z: cz, vx: Math.cos(a) * 0.8 + (Math.random() - 0.5) * 2, vy: (Math.random() - 0.2) * 2, vz: Math.sin(a) * 0.8 + (Math.random() - 0.5) * 2, life: 0.4, s0: 0.07, s1: 0.02, c0: [0.85, 0.97, 1], c1: [0.4, 0.75, 1], gravity: 2.5, drag: 2, pool: 'sparks' });
       }
-      this.sandbox.freezeTick(dt, target);
     } else if (b.tool === 'flame') {
-      const dir = _v3.copy(target).sub(muzzle);
-      const dist = dir.length();
-      dir.normalize();
-      const far = { x: muzzle.x + dir.x * Math.min(dist + 0.5, 3.6), y: muzzle.y + dir.y * Math.min(dist + 0.5, 3.6), z: muzzle.z + dir.z * Math.min(dist + 0.5, 3.6) };
+      const pl = this.sandbox.player;
+      const origin = { x: pl.x, y: 1.15 + pl.y, z: pl.z };
+      let dx = aim.point.x - origin.x, dz = aim.point.z - origin.z;
+      const hl = Math.hypot(dx, dz) || 1; dx /= hl; dz /= hl;
+      const dirH = { x: dx, z: dz };
+      const jetLen = 4.4;
+      const far = { x: origin.x + dx * jetLen + (Math.random() - 0.5) * 0.3, y: origin.y - 0.1 + (Math.random() - 0.5) * 0.3, z: origin.z + dz * jetLen + (Math.random() - 0.5) * 0.3 };
       this.vfx.flameJet(muzzle, far, dt, 1);
       this._lightT -= dt;
       if (this._lightT <= 0) { this._lightT = 0.09; this.vfx.lightFlash(far, { color: 0xff8a3a, intensity: 26, dur: 0.12, distance: 10 }); this.trauma = Math.max(this.trauma, 0.15); }
-      this.sandbox.flameTick(dt, target);
-      const dm = this.sandbox.dummy;
-      if (dm.burning > 0) this.audio.crackle(dt, true);
+      this.sandbox.flameCone(origin, dirH, w, dt);
+      this.audio.crackle(dt, true);
     }
   }
 
-  // ── 즉발/투척/설치 무기 ────────────────────────────────────
-  useToolAt(aim) {
+  // ── 즉발/투척/설치/치료 무기 발사 ─────────────────────────────
+  aimDirFrom(muzzle, aim) {
+    const p = aim && aim.point ? aim.point : { x: muzzle.x, y: muzzle.y, z: muzzle.z - 5 };
+    let dx = p.x - muzzle.x, dy = p.y - muzzle.y, dz = p.z - muzzle.z;
+    const l = Math.hypot(dx, dy, dz);
+    if (l < 0.3) { dx = this.camFwd.x; dy = this.camFwd.y; dz = this.camFwd.z; const ll = Math.hypot(dx, dy, dz) || 1; return { x: dx / ll, y: dy / ll, z: dz / ll }; }
+    return { x: dx / l, y: dy / l, z: dz / l };
+  }
+
+  impactAtAim(aim, power, palette, decal) {
+    if (!aim || aim.kind === 'none') return;
+    const n = aim.normal || { x: 0, y: 1, z: 0 };
+    this.vfx.impact(aim.point, n, { power, debris: true, palette, debrisColors: [0x8b8f96, 0x5c6066] });
+    if (decal && (aim.kind === 'ground')) this.vfx.decal(aim.point, 0.22, 0.75, 14);
+    if (aim.kind === 'ground' || aim.kind === 'obstacle') {
+      this.vfx.burst(aim.point, { count: 3, speed: 1.6, c0: [0.82, 0.82, 0.85], c1: [0.58, 0.58, 0.62], life: 0.5, size: 0.24, sizeEnd: 0.7, gravity: -0.3, drag: 2.2, alpha: 0.3, pool: 'smoke', jitter: 0.15 });
+    }
+  }
+
+  disasterPoint(aim) {
+    const st = this.sandbox.stage;
+    const p = aim && aim.point ? aim.point.clone() : new THREE.Vector3(0, 1.2, 0);
+    p.x = clamp(p.x, -st.halfX + 1.2, st.halfX - 1.2);
+    p.z = clamp(p.z, -st.halfZ + 1.2, st.halfZ - 1.2);
+    p.y = clamp(p.y, 1.0, Math.min(14, st.height - 2));
+    return p;
+  }
+
+  fireTool() {
     const w = WEAPON_BY_ID[this.tool];
     if (!w || w.kind === 'grab' || w.kind === 'beam') return;
     if (this.cooldowns[w.id] > 0) return;
     this.cooldowns[w.id] = w.cooldown || 0.1;
-    const vm = this.viewModel, au = this.audio;
+    this.playerFacing = this.camFaceYaw();
+    const aim = this.aimInfo || this.computeAim();
+    const pl = this.sandbox.player;
+    const fwd = { x: Math.sin(this.playerFacing), z: Math.cos(this.playerFacing) };
+    const originH = { x: pl.x, y: 1.1 + pl.y, z: pl.z };
+    const vm = this.handTool, vmf = this.viewModel, au = this.audio, vfx = this.vfx;
+    const anim = (type, dur) => { this.playerAnim = { type, t: 0, dur }; };
     switch (w.id) {
-      case 'punch':
-        vm.trigger('swing'); vm.playArc(0xfff0d0, 0.16, false); au.swing('punch');
-        this.scheduleStrike(w, aim, () => { const pk = aim.screen ? this.pick(aim.screen.x, aim.screen.y) : aim; this.resolveMelee(w, pk); });
+      case 'punch': case 'hammer': case 'bat': case 'katana': {
+        const type = w.id;
+        anim(type, w.id === 'punch' ? 0.26 : w.id === 'katana' ? 0.24 : w.id === 'hammer' ? 0.42 : 0.34);
+        const trig = type === 'punch' ? 'swing' : type === 'hammer' ? 'chop' : type === 'katana' ? 'slash' : 'sweep';
+        vm.trigger(trig); vmf.trigger(trig);
+        const arcColor = w.id === 'katana' ? 0x9ff6ff : w.id === 'bat' ? 0xffffff : w.id === 'hammer' ? 0xffd9a0 : 0xfff0d0;
+        let spin = 1;
+        if (w.id === 'katana') { this.slashDir = -(this.slashDir || 1); spin = this.slashDir; }
+        vfx.swingArc({ x: pl.x + fwd.x * 0.55, y: 1.08 + pl.y, z: pl.z + fwd.z * 0.55 }, this.playerFacing + (w.id === 'katana' || w.id === 'bat' ? -0.45 : 0), {
+          color: arcColor, r0: w.id === 'punch' ? 0.55 : 0.8, r1: w.id === 'punch' ? 1.15 : w.id === 'hammer' ? 1.75 : 2.0,
+          dur: w.id === 'katana' ? 0.16 : 0.2, tilt: w.id === 'hammer' ? 0.95 : (w.id === 'punch' ? 0.35 : 0), spin, peak: w.id === 'katana' ? 0.95 : 0.7,
+        });
+        if (w.id === 'katana' && this.viewMode === 'first') vmf.playArc(0x9ff6ff, 0.18, false);
+        au.swing(w.id);
+        this.pendingStrikes.push({
+          t: w.contact || 0.06, fn: () => {
+            let dirH = { x: Math.sin(this.playerFacing), z: Math.cos(this.playerFacing) };
+            if (aim.dummy && aim.dummy.alive) {
+              const c = aim.dummy.rd.center();
+              const dx = c.x - originH.x, dz = c.z - originH.z; const l = Math.hypot(dx, dz) || 1;
+              if (l < w.range + 1.8) { dirH = { x: dx / l, z: dz / l }; this.playerFacing = Math.atan2(dirH.x, dirH.z); }
+            }
+            const hits = this.sandbox.meleeStrike(originH, dirH, w);
+            if (hits.length) {
+              this.hitstop = Math.max(this.hitstop, w.hitstop); this.fovKick = Math.max(this.fovKick, w.fov); this.addShake(w.shake * 0.5);
+              if (w.id === 'katana') this.addShake(0.12);
+            }
+          },
+        });
         break;
-      case 'hammer':
-        vm.trigger('chop'); vm.playArc(0xffd9a0, 0.24, true); au.swing('hammer');
-        this.scheduleStrike(w, aim, () => { const pk = aim.screen ? this.pick(aim.screen.x, aim.screen.y) : aim; this.resolveMelee(w, pk); });
+      }
+      case 'gun': {
+        anim('recoil', 0.26); vm.trigger('recoil'); vmf.trigger('recoil');
+        au.gun();
+        const muzzle = this.muzzleWorld(new THREE.Vector3());
+        const dir = this.aimDirFrom(muzzle, aim);
+        const res = this.sandbox.hitscanShot(muzzle, dir, w);
+        vfx.tracer(muzzle, res.end, 0xffe9a8, 0.07);
+        vfx.burst(muzzle, { count: 4, speed: 2.4, c0: [0.85, 0.85, 0.88], c1: [0.6, 0.6, 0.65], life: 0.5, size: 0.18, sizeEnd: 0.6, gravity: -0.6, drag: 2.4, alpha: 0.35, pool: 'smoke', jitter: 0.05 });
+        vfx.sparks.spawn({ x: muzzle.x, y: muzzle.y, z: muzzle.z, vx: 0, vy: 0, vz: 0, life: 0.06, s0: 0.6, s1: 0.2, c0: [1, 0.86, 0.5], c1: [1, 0.5, 0.15], gravity: 0, drag: 0, pool: 'soft', alpha: 0.9 });
+        vfx.debrisBurst(muzzle, { count: 1, speed: 3.2, colors: [0xd9a441], size: 0.06, life: 1.6, up: 2.2, spread: 0.4, gravity: 18, bounce: 0.45 });
+        vmf.muzzleFlash(1.25);
+        this.addShake(w.shake); this.hitstop = Math.max(this.hitstop, w.hitstop); this.fovKick = Math.max(this.fovKick, w.fov);
+        if (res.hits.length === 0) this.impactAtAim(aim, 0.55, [1, 0.85, 0.5], true);
         break;
-      case 'bat':
-        vm.trigger('sweep'); vm.playArc(0xffffff, 0.22, false); au.swing('bat');
-        this.scheduleStrike(w, aim, () => { const pk = aim.screen ? this.pick(aim.screen.x, aim.screen.y) : aim; this.resolveMelee(w, pk); });
+      }
+      case 'railgun': {
+        anim('recoil', 0.36); vm.trigger('recoil'); vmf.trigger('recoil');
+        au.gun(); au.swing('bat');
+        const muzzle = this.muzzleWorld(new THREE.Vector3());
+        const dir = this.aimDirFrom(muzzle, aim);
+        const res = this.sandbox.railgunShot(muzzle, dir, w);
+        vfx.tracer(muzzle, res.end, 0x9ffcff, 0.35);
+        vfx.tracer(muzzle, res.end, 0xffffff, 0.24);
+        this.railBeam = { from: muzzle.clone(), to: new THREE.Vector3(res.end.x, res.end.y, res.end.z), t: 0.24 };
+        vfx.flash(muzzle, { star: true, color: 0x9ffcff, from: 0.4, to: 2.4, dur: 0.2 });
+        vfx.lightFlash(muzzle, { color: 0x7df9ff, intensity: 40, dur: 0.25, distance: 16 });
+        vfx.burst(muzzle, { count: 8, speed: 5, dir, spread: 0.4, c0: [0.75, 0.98, 1], c1: [0.3, 0.7, 1], life: 0.35, size: 0.09, sizeEnd: 0.01, gravity: 2, drag: 2, pool: 'sparks' });
+        for (const h of res.hits) vfx.ring(h.point, { billboard: true, color: 0x9ffcff, from: 0.25, to: 1.8, dur: 0.3 });
+        vmf.muzzleFlash(1.5);
+        this.addShake(w.shake); this.hitstop = Math.max(this.hitstop, w.hitstop); this.fovKick = Math.max(this.fovKick, w.fov);
+        if (res.hits.length === 0) this.impactAtAim(aim, 0.75, [0.7, 0.95, 1], false);
         break;
-      case 'gun':
-        vm.trigger('recoil'); au.gun();
-        this.scheduleStrike(w, aim, () => { const pk = aim.screen ? this.pick(aim.screen.x, aim.screen.y) : aim; this.resolveGun(w, pk); });
-        break;
+      }
       case 'shuriken': {
-        vm.trigger('throw'); au.shurikenThrow();
+        anim('throw', 0.3); vm.trigger('throw'); vmf.trigger('throw'); au.shurikenThrow();
         this.throwShuriken(w, aim);
         break;
       }
       case 'bomb': {
-        vm.trigger('throw'); au.pinPull(); au.throwWhoosh();
-        this.scheduleStrike({ contact: 0.1 }, aim, () => this.throwBomb(w, aim));
+        anim('throw', 0.32); vm.trigger('throw'); vmf.trigger('throw'); au.pinPull(); au.throwWhoosh();
+        this.pendingStrikes.push({ t: 0.1, fn: () => this.throwBomb(w, aim) });
         break;
       }
       case 'dynamite': {
-        vm.trigger('place'); au.pinPull(); au.fuse(w.fuse);
-        this.scheduleStrike({ contact: 0.08 }, aim, () => this.placeDynamite(w, aim));
+        anim('place', 0.26); vm.trigger('place'); vmf.trigger('place'); au.pinPull(); au.fuse(w.fuse);
+        this.pendingStrikes.push({ t: 0.08, fn: () => this.placeDynamite(w, aim) });
         break;
       }
       case 'rocket': {
-        vm.trigger('launch'); vm.muzzleFlash(1.6); au.rocketLaunch();
-        const muzzle = vm.muzzleWorld(new THREE.Vector3());
-        this.vfx.soft.spawn({ x: muzzle.x, y: muzzle.y, z: muzzle.z, vx: 0, vy: 0, vz: 0, life: 0.18, s0: 1.2, s1: 0.4, c0: [1, 0.85, 0.5], c1: [1, 0.4, 0.1], gravity: 0, drag: 0, alpha: 0.9, pool: 'soft' });
-        this.vfx.burst(muzzle, { count: 10, speed: 3.2, spread: 1, dir: { x: 0, y: 0.1, z: 0 }, c0: [0.7, 0.7, 0.72], c1: [0.4, 0.4, 0.42], life: 0.7, size: 0.35, sizeEnd: 1.1, gravity: -0.5, drag: 2.2, alpha: 0.35, pool: 'smoke', jitter: 0.2 });
+        anim('recoil', 0.34); vm.trigger('launch'); vmf.trigger('launch'); au.rocketLaunch();
+        const muzzle = this.muzzleWorld(new THREE.Vector3());
+        vfx.flash(muzzle, { star: true, color: 0xffd9a0, from: 0.3, to: 1.4, dur: 0.14 });
+        vfx.soft.spawn({ x: muzzle.x, y: muzzle.y, z: muzzle.z, vx: 0, vy: 0, vz: 0, life: 0.18, s0: 1.2, s1: 0.4, c0: [1, 0.85, 0.5], c1: [1, 0.4, 0.1], gravity: 0, drag: 0, alpha: 0.9, pool: 'soft' });
+        vfx.burst(muzzle, { count: 10, speed: 3.2, spread: 1, dir: { x: 0, y: 0.1, z: 0 }, c0: [0.7, 0.7, 0.72], c1: [0.4, 0.4, 0.42], life: 0.7, size: 0.35, sizeEnd: 1.1, gravity: -0.5, drag: 2.2, alpha: 0.35, pool: 'smoke', jitter: 0.2 });
         this.launchRocket(w, aim, muzzle);
-        this.scheduleStrike({ contact: 0.07 }, aim, () => { this.addShake(w.shake * 0.5); this.fovKick = Math.max(this.fovKick, 1.6); });
+        vmf.muzzleFlash(1.6);
+        this.addShake(w.shake * 0.5); this.fovKick = Math.max(this.fovKick, 1.6);
         break;
       }
       case 'blackhole': {
-        vm.trigger('cast');
-        this.scheduleStrike({ contact: 0.12 }, aim, () => this.castBlackhole(w, aim));
+        anim('cast', 0.34); vm.trigger('cast'); vmf.trigger('cast');
+        const p = this.disasterPoint(aim);
+        const a = w.attract || { strength: 78, spin: 5.4, radius: 12 };
+        this.sandbox.blackholeStart({ x: p.x, y: Math.max(1.0, Math.min(p.y, 12)), z: p.z }, { duration: w.duration, strength: a.strength, spin: a.spin, radius: a.radius, damage: w.damage, impulse: w.impulse, expRadius: w.radius, source: 'blackhole' });
         break;
       }
       case 'meteor': {
-        vm.trigger('cast'); au.meteorWhistle();
-        this.scheduleStrike({ contact: 0.12 }, aim, () => this.callMeteor(w, aim));
+        anim('cast', 0.36); vm.trigger('cast'); vmf.trigger('cast'); au.meteorWhistle();
+        this.pendingStrikes.push({ t: 0.12, fn: () => this.callMeteor(w, aim) });
+        break;
+      }
+      case 'medkit': {
+        anim('heal', 0.3); vm.trigger('heal'); vmf.trigger('heal');
+        let dirH = { x: fwd.x, z: fwd.z };
+        if (aim.dummy || aim.breakable) { const dx = aim.point.x - pl.x, dz = aim.point.z - pl.z; const l = Math.hypot(dx, dz) || 1; dirH = { x: dx / l, z: dz / l }; this.playerFacing = Math.atan2(dirH.x, dirH.z); }
+        const res = this.sandbox.healAt({ x: pl.x, y: 1.1, z: pl.z }, dirH, w);
+        if (res.ok) {
+          const c = res.dm.rd.center();
+          vfx.ring({ x: c.x, y: c.y, z: c.z }, { billboard: true, color: 0x86efac, from: 0.3, to: 2.6, dur: 0.45 });
+          vfx.flash({ x: c.x, y: c.y, z: c.z }, { star: true, color: 0xbef7d0, from: 0.4, to: 2.8, dur: 0.32 });
+          vfx.burst({ x: c.x, y: c.y, z: c.z }, { count: 16, speed: 2.6, c0: [0.7, 1, 0.8], c1: [0.4, 0.9, 0.6], life: 0.8, size: 0.1, sizeEnd: 0.02, gravity: -1, drag: 1.5, pool: 'sparks' });
+          au.heal();
+        } else if (this.ui) this.ui.toast('🩹 치료할 더미가 근처에 없어요');
         break;
       }
     }
     if (this.ui) this.ui.refreshToolbar();
   }
 
-  scheduleStrike(w, aim, fn) {
-    const contact = w.contact ?? 0;
-    if (aim && aim.screen) { /* screen coords attached below */ }
-    this.pendingStrikes.push({ t: contact, fn });
-  }
-
-  // 화면 좌표를 aim 에 실어 두기 (호출 전 useToolAt 진입점에서)
-  attachScreen(aim, x, y) { aim.screen = { x, y }; }
-
-  dirFromCam(point, upBias = 0.05) {
-    const d = _v1.copy(point).sub(this.camera.position);
-    d.y = 0;
-    const l = d.length() || 1;
-    d.multiplyScalar(1 / l);
-    d.y = upBias;
-    return new THREE.Vector3(d.x, d.y, d.z).normalize();
-  }
-
-  resolveMelee(w, pk) {
-    const p = pk.point;
-    const dir = this.dirFromCam(p, w.id === 'bat' ? 0.1 : 0.06);
-    const fx = SKIN_FX[this.sandbox.skin.id] || SKIN_FX.crash;
-    const power = w.id === 'hammer' ? 1.4 : w.id === 'bat' ? 1.2 : 0.9;
-    if (w.id === 'punch') this.audio.punch();
-    else if (w.id === 'hammer') this.audio.hammer();
-    else if (w.id === 'bat') this.audio.bat();
-    if (!pk.onDummy) {
-      // 허공/표면 타격
-      this.vfx.impact(p, pk.normal || { x: 0, y: 1, z: 0 }, { power: power * 0.5, palette: [0.9, 0.9, 0.95], debris: false, debrisColors: fx.debrisColors });
-      if (pk.normal) this.vfx.burst(p, { count: 4, speed: 1.6, c0: [0.8, 0.8, 0.82], c1: [0.55, 0.55, 0.58], life: 0.5, size: 0.28, sizeEnd: 0.75, gravity: -0.4, drag: 2.2, alpha: 0.3, pool: 'smoke', jitter: 0.15 });
-      this.addShake(w.shake * 0.35);
-      return;
-    }
-    const res = this.sandbox.applyHit({
-      point: { x: p.x, y: p.y, z: p.z }, dir: { x: dir.x, y: dir.y, z: dir.z },
-      damage: w.damage, impulse: w.impulse, up: w.up, radius: w.radius, source: w.id,
-    });
-    this.addShake(w.shake * (res.crit ? 1.25 : 1));
-    this.hitstop = Math.max(this.hitstop, w.hitstop);
-    this.fovKick = Math.max(this.fovKick, w.fov);
-    if (res.dealt > 0) this.audio.punch && w.id === 'punch' && this.audio.punch();
-  }
-
-  resolveGun(w, pk) {
-    const p = pk.point;
-    const muzzle = this.viewModel.muzzleWorld(new THREE.Vector3());
-    const dir = this.dirFromCam(p, 0.03);
-    this.vfx.tracer(muzzle, p, 0xffe9a8, 0.07);
-    // 총구 연기
-    this.vfx.burst(muzzle, { count: 4, speed: 2.4, c0: [0.85, 0.85, 0.88], c1: [0.6, 0.6, 0.65], life: 0.5, size: 0.18, sizeEnd: 0.6, gravity: -0.6, drag: 2.4, alpha: 0.35, pool: 'smoke', jitter: 0.05 });
-    this.vfx.sparks.spawn({ x: muzzle.x, y: muzzle.y, z: muzzle.z, vx: 0, vy: 0, vz: 0, life: 0.06, s0: 0.6, s1: 0.2, c0: [1, 0.86, 0.5], c1: [1, 0.5, 0.15], gravity: 0, drag: 0, pool: 'soft', alpha: 0.9 });
-    this.audio.gun();
-    // 탄피
-    this.vfx.debrisBurst(muzzle, { count: 1, speed: 3.2, colors: [0xd9a441], size: 0.06, life: 1.6, up: 2.2, spread: 0.4, gravity: 18, bounce: 0.45 });
-    this.addShake(w.shake); this.hitstop = Math.max(this.hitstop, w.hitstop); this.fovKick = Math.max(this.fovKick, w.fov);
-    this.viewModel.muzzleFlash(1.25);
-    if (!pk.onDummy) {
-      this.vfx.impact(p, pk.normal || { x: 0, y: 1, z: 0 }, { power: 0.55, palette: [1, 0.85, 0.5], debris: true, debrisColors: [0x8b8f96, 0x5c6066] });
-      this.vfx.decal(p, 0.22, 0.75, 14);
-      return;
-    }
-    this.sandbox.applyHit({
-      point: { x: p.x, y: p.y, z: p.z }, dir: { x: dir.x, y: dir.y, z: dir.z },
-      damage: w.damage, impulse: w.impulse, up: w.up, radius: w.radius, source: 'gun',
-    });
-  }
-
+  // ── 투척/설치물 ─────────────────────────────────────────────
   throwShuriken(w, aim) {
-    const start = this.viewModel.muzzleWorld(new THREE.Vector3());
+    const start = this.muzzleWorld(new THREE.Vector3());
     const target = aim.point.clone();
-    if (aim.onDummy) { const n = this.sandbox.ragdoll.nodes[aim.nodeIndex]; target.set(n.x, n.y, n.z); }
+    if (aim.dummy) { const n = aim.dummy.rd.nodes[aim.nodeIndex]; target.set(n.x, n.y, n.z); }
     const dir = target.sub(start).normalize();
     const geo = new THREE.ConeGeometry(0.075, 0.34, 4);
     const mesh = new THREE.Group();
+    const mat = new THREE.MeshStandardMaterial({ color: 0xe8eef5, metalness: 0.45, roughness: 0.28 });
     for (let i = 0; i < 4; i++) {
-      const b = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0xe8eef5, metalness: 0.45, roughness: 0.28 }));
-      b.rotation.z = (i * Math.PI) / 2; b.position.set(Math.cos(i * Math.PI / 2) * 0.09, Math.sin(i * Math.PI / 2) * 0.09, 0);
+      const b = new THREE.Mesh(geo.clone(), mat);
       b.geometry.translate(0, 0.12, 0); b.rotation.set(0, 0, -(i * Math.PI) / 2);
-      b.userData.ownGeo = true;
+      b.position.set(Math.cos((i * Math.PI) / 2) * 0.09, Math.sin((i * Math.PI) / 2) * 0.09, 0);
       mesh.add(b);
     }
     const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.03, 10), new THREE.MeshStandardMaterial({ color: 0x394152, metalness: 0.7, roughness: 0.3 }));
-    hub.rotation.x = Math.PI / 2; hub.userData.ownGeo = true; mesh.add(hub);
+    hub.rotation.x = Math.PI / 2; mesh.add(hub);
     mesh.position.copy(start);
     this.scene.add(mesh);
-    this.projectiles.push({ type: 'shuriken', mesh, pos: start.clone(), vel: dir.multiplyScalar(w.speed), spin: 26, life: 2.5, w });
+    this.projectiles.push({ type: 'shuriken', mesh, pos: start.clone(), vel: dir.multiplyScalar(w.speed), spin: 26, life: w.life || 2.2, w });
   }
 
   throwBomb(w, aim) {
+    const pl = this.sandbox.player;
+    const origin = new THREE.Vector3(pl.x + Math.sin(this.playerFacing) * 0.5, pl.y + 1.5, pl.z + Math.cos(this.playerFacing) * 0.5);
     const target = aim.point.clone();
-    if (aim.onDummy) { const n = this.sandbox.ragdoll.nodes[aim.nodeIndex]; target.set(n.x, n.y + 0.1, n.z); }
+    if (aim.dummy) { const n = aim.dummy.rd.nodes[aim.nodeIndex]; target.set(n.x, n.y + 0.1, n.z); }
+    const st = this.sandbox.stage;
+    target.x = clamp(target.x, -st.halfX + 0.4, st.halfX - 0.4);
+    target.z = clamp(target.z, -st.halfZ + 0.4, st.halfZ - 0.4);
     if (target.y < 0.2) target.y = 0.2;
-    const fwd = this.camera.getWorldDirection(new THREE.Vector3());
-    const right = new THREE.Vector3().crossVectors(fwd, new THREE.Vector3(0, 1, 0)).normalize();
-    const start = this.camera.position.clone().addScaledVector(fwd, 1.0).addScaledVector(right, -0.32).addScaledVector(new THREE.Vector3(0, 1, 0), -0.28);
     const T = w.flight;
-    const g = this.sandbox.stage.gravity;
-    const vel = target.clone().sub(start).divideScalar(T);
+    const g = st.gravity;
+    const vel = target.clone().sub(origin).divideScalar(T);
     vel.y += 0.5 * g * T;
     const mesh = new THREE.Group();
     const ball = new THREE.Mesh(new THREE.SphereGeometry(0.125, 16, 14), new THREE.MeshStandardMaterial({ color: 0x34483a, metalness: 0.45, roughness: 0.4 }));
@@ -821,14 +1156,18 @@ export class Game {
     cap.position.y = 0.14; mesh.add(cap);
     const lever = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.14, 0.04), new THREE.MeshStandardMaterial({ color: 0xb9c2cc, metalness: 0.8, roughness: 0.3 }));
     lever.position.set(0.05, 0.1, 0); lever.rotation.z = -0.3; mesh.add(lever);
-    mesh.position.copy(start);
+    mesh.position.copy(origin);
     this.scene.add(mesh);
-    this.projectiles.push({ type: 'bomb', mesh, pos: start.clone(), vel, fuse: T + w.fuse, w, spin: 9, trails: 0, bounces: 0 });
+    this.projectiles.push({ type: 'bomb', mesh, pos: origin.clone(), vel, fuse: T + w.fuse, w, spin: 9, trails: 0, bounces: 0 });
   }
 
   launchRocket(w, aim, muzzle) {
     const target = aim.point.clone();
-    if (aim.onDummy) { const n = this.sandbox.ragdoll.nodes[aim.nodeIndex]; target.set(n.x, n.y, n.z); }
+    if (aim.dummy) { const n = aim.dummy.rd.nodes[aim.nodeIndex]; target.set(n.x, n.y, n.z); }
+    const st = this.sandbox.stage;
+    target.x = clamp(target.x, -st.halfX + 0.3, st.halfX - 0.3);
+    target.z = clamp(target.z, -st.halfZ + 0.3, st.halfZ - 0.3);
+    target.y = clamp(target.y, 0.15, st.height - 0.5);
     const dir = target.clone().sub(muzzle).normalize();
     const mesh = new THREE.Group();
     const body = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.42, 12), new THREE.MeshStandardMaterial({ color: 0xe8eef5, roughness: 0.4, metalness: 0.3 }));
@@ -842,13 +1181,10 @@ export class Game {
     mesh.position.copy(muzzle);
     mesh.lookAt(target);
     this.scene.add(mesh);
-    // 발사 섬광
-    this.vfx.flash(muzzle, { star: true, color: 0xffd9a0, from: 0.3, to: 1.4, dur: 0.14 });
     this.projectiles.push({ type: 'rocket', mesh, pos: muzzle.clone(), vel: dir.multiplyScalar(w.speed), target, w, life: 4.5, trails: 0 });
   }
 
   placeDynamite(w, aim) {
-    const rd = this.sandbox.ragdoll;
     const mesh = new THREE.Group();
     const stickMat = new THREE.MeshStandardMaterial({ color: 0xd62828, roughness: 0.55 });
     const bandMat = new THREE.MeshStandardMaterial({ color: 0x2b2d33, roughness: 0.6 });
@@ -857,47 +1193,41 @@ export class Game {
     }
     const band = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.115, 0.1), bandMat); band.position.set(0, 0.04, 0); mesh.add(band);
     const fuse = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.14, 6), new THREE.MeshStandardMaterial({ color: 0xc9a26b })); fuse.position.set(0, 0.22, 0); fuse.rotation.z = 0.3; mesh.add(fuse);
-    let nodeIdx = -1, ox = 0, oy = 0, oz = 0;
+    let dm = null, nodeIdx = -1, ox = 0, oy = 0, oz = 0;
     const p = aim.point.clone();
-    if (aim.onDummy && this.sandbox.dummy.alive) {
-      const n = rd.nodes[aim.nodeIndex];
-      nodeIdx = aim.nodeIndex; ox = p.x - n.x; oy = p.y - n.y; oz = p.z - n.z;
+    if (aim.dummy && aim.dummy.alive) {
+      const n = aim.dummy.rd.nodes[aim.nodeIndex];
+      dm = aim.dummy; nodeIdx = aim.nodeIndex; ox = p.x - n.x; oy = p.y - n.y; oz = p.z - n.z;
       mesh.position.set(p.x, p.y, p.z);
     } else {
+      const st = this.sandbox.stage;
+      p.x = clamp(p.x, -st.halfX + 0.3, st.halfX - 0.3); p.z = clamp(p.z, -st.halfZ + 0.3, st.halfZ - 0.3);
       p.y = Math.max(0.16, Math.min(p.y, 0.22));
       mesh.position.set(p.x, p.y, p.z);
       mesh.rotation.y = Math.random() * 3;
     }
     this.scene.add(mesh);
-    this.dynamites.push({ mesh, pos: mesh.position.clone(), nodeIdx, ox, oy, oz, fuse: w.fuse, w, exploded: false, sparkT: 0 });
-  }
-
-  castBlackhole(w, aim) {
-    const st = this.sandbox.stage;
-    const p = aim.point.clone();
-    p.x = clamp(p.x, -st.halfX + 0.6, st.halfX - 0.6);
-    p.z = clamp(p.z, -st.halfZ + 0.6, st.halfZ - 0.6);
-    p.y = clamp(p.y, 0.85, Math.max(1.4, st.height - 2.5));
-    if (this.blackhole) { this.blackhole.vortex.dispose(); this.sandbox.blackholeStop(); }
-    const vortex = this.vfx.makeVortex(p, w.duration, 1.0);
-    this.sandbox.blackholeStart({ x: p.x, y: p.y, z: p.z }, w.duration);
-    this.blackhole = { vortex, pos: p, remain: w.duration, w };
-    this.audio.setLoop('blackhole', true, 1);
-    this.addShake(0.25);
-    if (this.ui) this.ui.infoPopup(p.x, p.y + 0.9, p.z, '🌀 블랙홀!', 'info');
+    this.dynamites.push({ mesh, pos: mesh.position.clone(), dm, nodeIdx, ox, oy, oz, fuse: w.fuse, w, exploded: false, sparkT: 0 });
   }
 
   callMeteor(w, aim) {
     const st = this.sandbox.stage;
     const target = aim.point.clone();
     target.y = 0.05;
-    target.x = clamp(target.x, -st.halfX + 0.4, st.halfX - 0.4);
-    target.z = clamp(target.z, -st.halfZ + 0.4, st.halfZ - 0.4);
-    const dirToCam = this.camera.position.clone().sub(target); dirToCam.y = 0; dirToCam.normalize();
-    // 천장 안쪽에서 나타나 대각선으로 낙하 (천장에 뚫린 균열 섬광)
-    const start = new THREE.Vector3(target.x - dirToCam.x * 1.5, st.height - 1.0, target.z - dirToCam.z * 1.5);
-    const T = 0.72;
+    target.x = clamp(target.x, -st.halfX + 0.6, st.halfX - 0.6);
+    target.z = clamp(target.z, -st.halfZ + 0.6, st.halfZ - 0.6);
+    const pl = this.sandbox.player;
+    let dx = target.x - pl.x, dz = target.z - pl.z; const dl = Math.hypot(dx, dz) || 1; dx /= dl; dz /= dl;
+    const startY = Math.min(st.height - 1.2, 16);
+    const start = new THREE.Vector3(target.x + dx * 2.6, startY, target.z + dz * 2.6);
+    const T = w.fall ?? 0.72;
     const vel = target.clone().sub(start).divideScalar(T);
+    this.spawnMeteorMesh(start, vel, target, w, T + 0.6, false);
+    this.vfx.flash({ x: target.x, y: 1.2, z: target.z }, { color: 0xff9a4a, from: 0.4, to: 3.2, dur: 0.6 });
+    this.vfx.ring({ x: target.x, y: 0.05, z: target.z }, { floor: true, color: 0xff8a3a, from: 2.4, to: 0.3, dur: 0.75, ease: 1.6 });
+  }
+
+  spawnMeteorMesh(start, vel, target, w, life, rain) {
     const mesh = new THREE.Group();
     const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.82, 1), new THREE.MeshStandardMaterial({ color: 0x3a2c26, roughness: 0.85, metalness: 0.1, emissive: 0xff5a10, emissiveIntensity: 1.0 }));
     rock.castShadow = true; mesh.add(rock);
@@ -905,16 +1235,13 @@ export class Game {
     mesh.add(glow);
     mesh.position.copy(start);
     this.scene.add(mesh);
-    this.meteors.push({ mesh, pos: start.clone(), vel, target, w, life: 3, rock });
-    // 하늘 예고 빛줄기 + 천장 균열 섬광
-    this.vfx.flash({ x: target.x, y: 1.2, z: target.z }, { color: 0xff9a4a, from: 0.4, to: 3.2, dur: 0.6 });
-    this.vfx.flash(start, { star: true, color: 0xffc27a, from: 0.6, to: 4.2, dur: 0.5 });
-    this.vfx.ring({ x: start.x, y: st.height - 0.1, z: start.z }, { floor: true, color: 0xffa050, from: 0.3, to: 3.6, dur: 0.6 });
-    this.vfx.ring({ x: target.x, y: 0.05, z: target.z }, { floor: true, color: 0xff8a3a, from: 2.4, to: 0.3, dur: 0.75, ease: 1.6 });
+    this.meteors.push({ mesh, pos: start.clone(), vel, target: target.clone(), w, life, rock, rain: !!rain });
   }
 
+  // ── 폭발 ─────────────────────────────────────────────────────
   explodeAt(pos, w, source) {
-    const p = { x: pos.x, y: Math.max(0.15, pos.y), z: pos.z };
+    const st = this.sandbox.stage;
+    const p = { x: clamp(pos.x, -st.halfX + 0.3, st.halfX - 0.3), y: Math.max(0.15, pos.y), z: clamp(pos.z, -st.halfZ + 0.3, st.halfZ - 0.3) };
     this.sandbox.explode({ x: p.x, y: p.y, z: p.z, radius: w.radius, damage: w.damage, impulse: w.impulse, source });
     const size = w.expSize ?? 1.0;
     this.vfx.explosion(p, { size });
@@ -922,26 +1249,21 @@ export class Game {
     this.addShake(w.shake ?? 0.8);
     this.fovKick = Math.max(this.fovKick, w.fov ?? 2.6);
     this.hitstop = Math.max(this.hitstop, w.hitstop ?? 0.06);
-    if (w.id === 'meteor') { this.ui?.flashOverlay('255,225,170', 0.42); }
-    else if (w.id === 'blackhole') { this.ui?.flashOverlay('200,160,255', 0.3); }
+    if (w.id === 'meteor') this.ui?.flashOverlay('255,225,170', 0.42);
+    else if (w.id === 'blackhole') this.ui?.flashOverlay('200,160,255', 0.3);
     else this.ui?.flashOverlay('255,210,150', 0.24 * size);
     // 연쇄: 주변 다이너마이트 점화
     for (const d of this.dynamites) {
       if (d.exploded) continue;
-      const dist = Math.hypot(d.pos.x - p.x, d.pos.y - p.y, d.pos.z - p.z);
+      const dist = Math.hypot(d.mesh.position.x - p.x, d.mesh.position.y - p.y, d.mesh.position.z - p.z);
       if (dist < w.radius * 0.95 && d.fuse > 0.13) d.fuse = 0.12 + Math.random() * 0.09;
     }
   }
 
-  // ── 업데이트: 투사체/설치물/예약 타격 ────────────────────────
+  // ── 투사체/설치물/운석 업데이트 ──────────────────────────────
   updateProjectiles(dt) {
     const st = this.sandbox.stage;
-    // 예약 타격
-    for (let i = this.pendingStrikes.length - 1; i >= 0; i--) {
-      const s = this.pendingStrikes[i];
-      s.t -= dt;
-      if (s.t <= 0) { this.pendingStrikes.splice(i, 1); s.fn(); }
-    }
+    const dummies = this.sandbox.dummies;
     // 투사체
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const pr = this.projectiles[i];
@@ -949,94 +1271,88 @@ export class Game {
       let remove = false;
       if (pr.type === 'shuriken') {
         pr.life -= dt;
-        const stepLen = pr.vel.length() * dt;
         pr.pos.addScaledVector(pr.vel, dt);
         pr.mesh.position.copy(pr.pos);
         pr.mesh.rotation.z += pr.spin * dt * 3;
         pr.mesh.rotation.y += pr.spin * dt;
-        // 충돌 판정 (노드 구체) — 이동 구간 샘플
-        const rd = this.sandbox.ragdoll;
-        let hitNode = -1, hitPt = null;
-        for (let s = 1; s <= 2 && hitNode < 0; s++) {
+        let hit = null;
+        for (let s = 1; s <= 2 && !hit; s++) {
           const frac = s / 2;
           const sx = pr.pos.x - pr.vel.x * dt * (1 - frac), sy = pr.pos.y - pr.vel.y * dt * (1 - frac), sz = pr.pos.z - pr.vel.z * dt * (1 - frac);
-          for (let ni = 0; ni < rd.nodes.length; ni++) {
-            const n = rd.nodes[ni];
-            if (Math.hypot(sx - n.x, sy - n.y, sz - n.z) < n.r + 0.16) { hitNode = ni; hitPt = { x: sx, y: sy, z: sz }; break; }
+          for (const dm of dummies) {
+            if (!dm.alive && dm.corpseT > 2.5) continue;
+            const rd = dm.rd;
+            for (let ni = 0; ni < rd.nodes.length; ni++) {
+              const n = rd.nodes[ni];
+              if (Math.hypot(sx - n.x, sy - n.y, sz - n.z) < n.r + 0.16) { hit = { dm, ni, pt: { x: sx, y: sy, z: sz } }; break; }
+            }
+            if (hit) break;
           }
         }
-        if (hitNode >= 0) {
-          const dir = pr.vel.clone().normalize();
-          this.sandbox.applyHit({ point: hitPt, dir: { x: dir.x, y: dir.y + 0.1, z: dir.z }, damage: w.damage, impulse: w.impulse, radius: w.radius, source: 'shuriken' });
+        if (hit) {
+          if (hit.dm.alive) {
+            const dir = pr.vel.clone().normalize();
+            this.sandbox.applyHit(hit.dm, { point: hit.pt, dir: { x: dir.x, y: dir.y + 0.1, z: dir.z }, damage: w.damage, impulse: w.impulse, radius: w.radius, source: 'shuriken', fromX: pr.pos.x - dir.x * 2, fromZ: pr.pos.z - dir.z * 2 });
+          }
           this.audio.shurikenHit();
-          this.vfx.impact(hitPt, dir, { power: 0.75, debris: false, palette: [0.9, 0.95, 1] });
-          // 더미에 박히기
-          const n = rd.nodes[hitNode];
+          this.vfx.impact(hit.pt, pr.vel.clone().normalize(), { power: 0.75, debris: false, palette: [0.9, 0.95, 1] });
+          const n = hit.dm.rd.nodes[hit.ni];
           const stuckMesh = pr.mesh;
-          stuckMesh.position.copy(hitPt);
-          this.stuck.push({ mesh: stuckMesh, nodeIdx: hitNode, ox: hitPt.x - n.x, oy: hitPt.y - n.y, oz: hitPt.z - n.z });
+          stuckMesh.position.copy(hit.pt);
+          this.stuck.push({ mesh: stuckMesh, dm: hit.dm, nodeIdx: hit.ni, ox: hit.pt.x - n.x, oy: hit.pt.y - n.y, oz: hit.pt.z - n.z });
           if (this.stuck.length > 14) { const old = this.stuck.shift(); this.removeObj(old.mesh); }
           this.removeFromProjectiles(i, false);
           continue;
         }
-        // 표면 충돌
+        // 파괴 오브젝트/표면 충돌
         if (pr.pos.y < 0.06 || Math.abs(pr.pos.x) > st.halfX || Math.abs(pr.pos.z) > st.halfZ || pr.pos.y > st.height) {
           this.vfx.impact({ x: clamp(pr.pos.x, -st.halfX, st.halfX), y: Math.max(0.03, pr.pos.y), z: clamp(pr.pos.z, -st.halfZ, st.halfZ) }, { x: 0, y: 1, z: 0 }, { power: 0.6, debris: false, palette: [0.9, 0.95, 1] });
           this.audio.thud(5);
           remove = true;
         }
         if (pr.life <= 0) remove = true;
-        // 잔상
         if (Math.random() < dt * 50) this.vfx.sparks.spawn({ x: pr.pos.x, y: pr.pos.y, z: pr.pos.z, vx: (Math.random() - 0.5), vy: (Math.random() - 0.5), vz: (Math.random() - 0.5), life: 0.2, s0: 0.08, s1: 0.01, c0: [0.85, 0.92, 1], c1: [0.5, 0.65, 0.9], gravity: 0, drag: 2, pool: 'sparks' });
-        void stepLen;
       } else if (pr.type === 'bomb') {
         pr.fuse -= dt;
         pr.vel.y -= st.gravity * dt;
-        const prevY = pr.pos.y;
         pr.pos.addScaledVector(pr.vel, dt);
-        // 바닥/벽 반사
         if (pr.pos.y < 0.13) {
           pr.pos.y = 0.13;
           if (pr.vel.y < -1) { pr.vel.y = -pr.vel.y * 0.42; this.audio.thud(5 + Math.abs(pr.vel.y)); }
           else pr.vel.y = 0;
           pr.vel.x *= 0.72; pr.vel.z *= 0.72;
-          if (pr.bounces++ === 0) { this.vfx.burst(pr.pos, { count: 4, speed: 1.4, c0: [0.8, 0.8, 0.82], c1: [0.55, 0.55, 0.58], life: 0.5, size: 0.25, sizeEnd: 0.7, gravity: -0.4, drag: 2.2, alpha: 0.3, pool: 'smoke' }); }
+          if (pr.bounces++ === 0) this.vfx.burst(pr.pos, { count: 4, speed: 1.4, c0: [0.8, 0.8, 0.82], c1: [0.55, 0.55, 0.58], life: 0.5, size: 0.25, sizeEnd: 0.7, gravity: -0.4, drag: 2.2, alpha: 0.3, pool: 'smoke' });
         }
         if (Math.abs(pr.pos.x) > st.halfX - 0.14) { pr.pos.x = Math.sign(pr.pos.x) * (st.halfX - 0.14); pr.vel.x *= -0.45; }
         if (Math.abs(pr.pos.z) > st.halfZ - 0.14) { pr.pos.z = Math.sign(pr.pos.z) * (st.halfZ - 0.14); pr.vel.z *= -0.45; }
         if (pr.pos.y > st.height - 0.14) { pr.pos.y = st.height - 0.14; pr.vel.y = -Math.abs(pr.vel.y) * 0.4; }
         // 더미에 맞으면 튕김
-        const rd = this.sandbox.ragdoll;
-        for (let ni = 0; ni < rd.nodes.length; ni++) {
-          const n = rd.nodes[ni];
-          const dx = pr.pos.x - n.x, dy = pr.pos.y - n.y, dz = pr.pos.z - n.z;
-          const dd = Math.hypot(dx, dy, dz);
-          if (dd < n.r + 0.15) {
-            const push = 0.06;
-            pr.pos.x += (dx / (dd || 1)) * push; pr.pos.y += (dy / (dd || 1)) * push; pr.pos.z += (dz / (dd || 1)) * push;
-            pr.vel.x *= -0.35; pr.vel.z *= -0.35;
-            break;
+        outer: for (const dm of dummies) {
+          const rd = dm.rd;
+          for (let ni = 0; ni < rd.nodes.length; ni++) {
+            const n = rd.nodes[ni];
+            const dx = pr.pos.x - n.x, dy = pr.pos.y - n.y, dz = pr.pos.z - n.z;
+            const dd = Math.hypot(dx, dy, dz);
+            if (dd < n.r + 0.15) {
+              const push = 0.06;
+              pr.pos.x += (dx / (dd || 1)) * push; pr.pos.y += (dy / (dd || 1)) * push; pr.pos.z += (dz / (dd || 1)) * push;
+              pr.vel.x *= -0.35; pr.vel.z *= -0.35;
+              break outer;
+            }
           }
         }
         pr.mesh.position.copy(pr.pos);
         pr.mesh.rotation.x += pr.spin * dt; pr.mesh.rotation.z += pr.spin * 0.7 * dt;
         pr.trails -= dt;
         if (pr.trails <= 0) { pr.trails = 0.045; this.vfx.smoke.spawn({ x: pr.pos.x, y: pr.pos.y, z: pr.pos.z, vx: 0, vy: 0.4, vz: 0, life: 0.45, s0: 0.12, s1: 0.4, c0: [0.85, 0.85, 0.88], c1: [0.6, 0.6, 0.64], gravity: -0.3, drag: 1, alpha: 0.26, pool: 'smoke' }); }
-        // 점화 불꽃
         if (pr.fuse < 0.9 && Math.random() < dt * 40) this.vfx.sparks.spawn({ x: pr.pos.x, y: pr.pos.y + 0.14, z: pr.pos.z, vx: (Math.random() - 0.5) * 2, vy: 1.5 + Math.random() * 2, vz: (Math.random() - 0.5) * 2, life: 0.3, s0: 0.07, s1: 0.01, c0: [1, 0.9, 0.6], c1: [1, 0.4, 0.1], gravity: 8, drag: 1, pool: 'sparks' });
-        if (pr.fuse <= 0) {
-          this.explodeAt(pr.pos, w, 'bomb');
-          remove = true;
-        }
-        void prevY;
+        if (pr.fuse <= 0) { this.explodeAt(pr.pos, w, 'bomb'); remove = true; }
       } else if (pr.type === 'rocket') {
         pr.life -= dt;
-        const step = pr.vel.clone().multiplyScalar(dt);
-        pr.pos.add(step);
+        pr.pos.addScaledVector(pr.vel, dt);
         pr.mesh.position.copy(pr.pos);
         const dir = pr.vel.clone().normalize();
         pr.mesh.lookAt(pr.pos.x + dir.x, pr.pos.y + dir.y, pr.pos.z + dir.z);
-        // 연기+불꽃 궤적
         pr.trails -= dt;
         if (pr.trails <= 0) {
           pr.trails = 0.016;
@@ -1045,12 +1361,14 @@ export class Game {
           this.vfx.smoke.spawn({ x: tail.x, y: tail.y, z: tail.z, vx: (Math.random() - 0.5) * 0.6, vy: 0.4 + Math.random() * 0.5, vz: (Math.random() - 0.5) * 0.6, life: 0.9 + Math.random() * 0.6, s0: 0.2, s1: 1.05, c0: [0.88, 0.88, 0.9], c1: [0.62, 0.62, 0.66], gravity: -0.6, drag: 1.4, alpha: 0.4, pool: 'smoke' });
           this.vfx.soft.spawn({ x: tail.x, y: tail.y, z: tail.z, vx: 0, vy: 0, vz: 0, life: 0.09, s0: 0.5, s1: 0.2, c0: [1, 0.75, 0.4], c1: [1, 0.4, 0.1], gravity: 0, drag: 0, alpha: 0.8, pool: 'soft' });
         }
-        // 충돌 판정
-        const rd = this.sandbox.ragdoll;
         let hit = false;
-        for (let ni = 0; ni < rd.nodes.length; ni++) {
-          const n = rd.nodes[ni];
-          if (Math.hypot(pr.pos.x - n.x, pr.pos.y - n.y, pr.pos.z - n.z) < n.r + 0.3) { hit = true; break; }
+        for (const dm of dummies) {
+          const rd = dm.rd;
+          for (let ni = 0; ni < rd.nodes.length; ni++) {
+            const n = rd.nodes[ni];
+            if (Math.hypot(pr.pos.x - n.x, pr.pos.y - n.y, pr.pos.z - n.z) < n.r + 0.3) { hit = true; break; }
+          }
+          if (hit) break;
         }
         const passed = (pr.pos.x - pr.target.x) * dir.x + (pr.pos.y - pr.target.y) * dir.y + (pr.pos.z - pr.target.z) * dir.z;
         if (hit || passed > 0.05 || pr.pos.y < 0.12 || Math.abs(pr.pos.x) > st.halfX || Math.abs(pr.pos.z) > st.halfZ || pr.pos.y > st.height || pr.life <= 0) {
@@ -1064,8 +1382,8 @@ export class Game {
     // 다이너마이트
     for (let i = this.dynamites.length - 1; i >= 0; i--) {
       const d = this.dynamites[i];
-      if (d.nodeIdx >= 0) {
-        const n = this.sandbox.ragdoll.nodes[d.nodeIdx];
+      if (d.nodeIdx >= 0 && d.dm && d.dm.rd && d.dm.alive) {
+        const n = d.dm.rd.nodes[d.nodeIdx];
         d.mesh.position.set(n.x + d.ox, n.y + d.oy, n.z + d.oz);
       }
       d.fuse -= dt;
@@ -1085,11 +1403,10 @@ export class Game {
       }
     }
 
-    // 운석
+    // 운석 (무기 + 운석 비)
     if (this.meteors.length && !this.vfx._holdOwner) {
-      const m0 = this.meteors[0];
       this.vfx._holdOwner = this.meteors;
-      this.vfx.setHoldLight(m0.pos, 0xff8a3a, 42, 16);
+      this.vfx.setHoldLight(this.meteors[0].pos, 0xff8a3a, 42, 16);
     }
     for (let i = this.meteors.length - 1; i >= 0; i--) {
       const m = this.meteors[i];
@@ -1098,44 +1415,27 @@ export class Game {
       m.pos.addScaledVector(m.vel, dt);
       m.mesh.position.copy(m.pos);
       m.rock.rotation.x += dt * 5; m.rock.rotation.y += dt * 3.4;
-      // 화염 꼬리
       const dir = m.vel.clone().normalize();
       for (let k = 0; k < 3; k++) {
         const t = Math.random();
         const px = m.pos.x - dir.x * t * 1.5 + (Math.random() - 0.5) * 0.5, py = m.pos.y - dir.y * t * 1.5 + (Math.random() - 0.5) * 0.5, pz = m.pos.z - dir.z * t * 1.5 + (Math.random() - 0.5) * 0.5;
         this.vfx.soft.spawn({ x: px, y: py, z: pz, vx: -dir.x * 4 + (Math.random() - 0.5) * 2, vy: -dir.y * 4 + (Math.random() - 0.5) * 2, vz: -dir.z * 4 + (Math.random() - 0.5) * 2, life: 0.3 + Math.random() * 0.3, s0: 0.55, s1: 0.15, c0: [1, 0.9, 0.6], c1: [0.8, 0.2, 0.04], gravity: -2, drag: 1.6, alpha: 0.9, pool: 'soft' });
       }
-      if (Math.random() < 0.75) this.vfx.smoke.spawn({ x: m.pos.x + (Math.random() - 0.5) * 0.6, y: m.pos.y + (Math.random() - 0.5) * 0.6, z: m.pos.z + (Math.random() - 0.5) * 0.6, vx: (Math.random() - 0.5) * 1.2, vy: 0.5, vz: (Math.random() - 0.5) * 1.2, life: 1.1 + Math.random() * 0.6, s0: 0.55, s1: 2.2, c0: [0.16, 0.14, 0.13], c1: [0.42, 0.4, 0.4], gravity: -0.8, drag: 1.2, alpha: 0.5, pool: 'smoke' });
-      if (Math.random() < dt * 90) this.vfx.sparks.spawn({ x: m.pos.x + (Math.random() - 0.5) * 0.7, y: m.pos.y + (Math.random() - 0.5) * 0.7, z: m.pos.z + (Math.random() - 0.5) * 0.7, vx: (Math.random() - 0.5) * 4, vy: (Math.random() - 0.3) * 4, vz: (Math.random() - 0.5) * 4, life: 0.7, s0: 0.11, s1: 0.02, c0: [1, 0.92, 0.6], c1: [1, 0.35, 0.06], gravity: 10, drag: 0.8, bounce: 0.4, floorR: 0.03, pool: 'sparks' });
+      if (Math.random() < 0.6) this.vfx.smoke.spawn({ x: m.pos.x + (Math.random() - 0.5) * 0.6, y: m.pos.y + (Math.random() - 0.5) * 0.6, z: m.pos.z + (Math.random() - 0.5) * 0.6, vx: (Math.random() - 0.5) * 1.2, vy: 0.5, vz: (Math.random() - 0.5) * 1.2, life: 1.0 + Math.random() * 0.5, s0: 0.5, s1: 2.0, c0: [0.16, 0.14, 0.13], c1: [0.42, 0.4, 0.4], gravity: -0.8, drag: 1.2, alpha: 0.5, pool: 'smoke' });
+      if (Math.random() < dt * 80) this.vfx.sparks.spawn({ x: m.pos.x + (Math.random() - 0.5) * 0.7, y: m.pos.y + (Math.random() - 0.5) * 0.7, z: m.pos.z + (Math.random() - 0.5) * 0.7, vx: (Math.random() - 0.5) * 4, vy: (Math.random() - 0.3) * 4, vz: (Math.random() - 0.5) * 4, life: 0.7, s0: 0.11, s1: 0.02, c0: [1, 0.92, 0.6], c1: [1, 0.35, 0.06], gravity: 10, drag: 0.8, bounce: 0.4, floorR: 0.03, pool: 'sparks' });
       if (m.pos.y <= 0.35 || m.life <= 0) {
         const p = { x: m.pos.x, y: 0.2, z: m.pos.z };
+        const rain = m.rain;
         this.removeObj(m.mesh);
         this.meteors.splice(i, 1);
         if (!this.meteors.length && this.vfx._holdOwner === this.meteors) { this.vfx._holdOwner = null; this.vfx.clearHoldLight(this.meteors); }
-        this.explodeAt(p, m.w, 'meteor');
-        // 추가 충격파 + 큰 파편
-        this.vfx.ring({ x: p.x, y: 0.05, z: p.z }, { floor: true, color: 0xffe2a8, from: 0.5, to: 6.5, dur: 0.75, ease: 2.2 });
-        this.vfx.ring({ x: p.x, y: 0.06, z: p.z }, { floor: true, color: 0xffffff, from: 0.3, to: 4.4, dur: 0.5, ease: 2.4 });
-        this.vfx.debrisBurst(p, { count: 16, speed: 11, colors: [0x3a2c26, 0x5a4034, 0x2a2420], size: 0.22, life: 3.2, up: 7, spread: 1.1, gravity: st.gravity, bounce: 0.4 });
-        this.slowmo = Math.max(this.slowmo, 0.35);
-      }
-    }
-
-    // 블랙홀
-    if (this.blackhole) {
-      const bh = this.blackhole;
-      bh.remain -= dt;
-      // 주변 물체·파편 끌어당김
-      const a = bh.pos;
-      this.vfx.sparks.list.forEach((p) => {});
-      if (bh.remain <= 0) {
-        this.sandbox.blackholeStop();
-        this.explodeAt(a, bh.w, 'blackhole');
-        this.audio.setLoop('blackhole', false);
-        this.vfx.ring({ x: a.x, y: Math.max(0.05, a.y), z: a.z }, { billboard: true, color: 0xd4b4ff, from: 0.4, to: 6.0, dur: 0.6, ease: 2.4 });
-        this.slowmo = Math.max(this.slowmo, 0.3);
-        bh.vortex.dispose();
-        this.blackhole = null;
+        if (!rain) {
+          this.explodeAt(p, m.w, 'meteor');
+          this.vfx.ring({ x: p.x, y: 0.05, z: p.z }, { floor: true, color: 0xffe2a8, from: 0.5, to: 6.5, dur: 0.75, ease: 2.2 });
+          this.vfx.ring({ x: p.x, y: 0.06, z: p.z }, { floor: true, color: 0xffffff, from: 0.3, to: 4.4, dur: 0.5, ease: 2.4 });
+          this.vfx.debrisBurst(p, { count: 16, speed: 11, colors: [0x3a2c26, 0x5a4034, 0x2a2420], size: 0.22, life: 3.2, up: 7, spread: 1.1, gravity: st.gravity, bounce: 0.4 });
+          this.slowmo = Math.max(this.slowmo, 0.35);
+        }
       }
     }
   }
@@ -1146,46 +1446,75 @@ export class Game {
     this.projectiles.splice(i, 1);
   }
 
-  // ── 샌드박스 이벤트 → 연출 ──────────────────────────────────
+  // ── 샌드박스 이벤트 → 연출 ───────────────────────────────────
   handleEvents(evs) {
-    const ui = this.ui, vfx = this.vfx, au = this.audio;
-    const skinId = this.sandbox.skin.id;
-    const fx = SKIN_FX[skinId] || SKIN_FX.crash;
-    const st = this.sandbox.stage;
+    const ui = this.ui, vfx = this.vfx, au = this.audio, st = this.sandbox.stage;
+    const pl = this.sandbox.player;
     for (const ev of evs) {
       switch (ev.type) {
+        case 'spawn': {
+          const view = new DummyView(this.scene, ev.skinId);
+          this.dummyViews.set(ev.id, view);
+          if (ev.drop) {
+            vfx.ring({ x: ev.x, y: 0.05, z: ev.z }, { floor: true, color: 0x9be8ff, from: 0.2, to: 2.6, dur: 0.55 });
+            vfx.burst({ x: ev.x, y: 0.6, z: ev.z }, { count: 14, speed: 2.8, c0: [1, 0.95, 0.7], c1: [0.5, 0.8, 1], life: 0.8, size: 0.09, sizeEnd: 0.02, gravity: 2.5, drag: 1.8, pool: 'sparks', jitter: 0.5 });
+            au.respawnDrop();
+          }
+          this.dirty = true;
+          break;
+        }
+        case 'remove': {
+          const view = this.dummyViews.get(ev.id);
+          if (view) { view.dispose(); this.dummyViews.delete(ev.id); }
+          for (let i = this.stuck.length - 1; i >= 0; i--) {
+            if (this.stuck[i].dm && this.stuck[i].dm.id === ev.id) { this.removeObj(this.stuck[i].mesh); this.stuck.splice(i, 1); }
+          }
+          if (this.grab && this.grab.dm && this.grab.dm.id === ev.id) this.endGrab(false);
+          break;
+        }
         case 'hit': {
+          const fx = SKIN_FX[ev.skinId] || SKIN_FX.crash;
           const src = ev.source;
-          const power = src === 'hammer' ? 1.45 : src === 'bat' ? 1.25 : src === 'gun' ? 1.1 : src === 'shuriken' ? 0.8 : src === 'collision' ? 0.65 : src === 'shatter' ? 1.5 : 0.95;
-          if (!['burn', 'dot', 'taser', 'flame', 'freeze'].includes(src)) {
+          const power = src === 'hammer' ? 1.45 : src === 'bat' ? 1.25 : src === 'gun' ? 1.1 : src === 'railgun' ? 1.7 : src === 'shuriken' ? 0.8 : src === 'katana' ? 1.15 : src === 'collision' ? 0.65 : src === 'shatter' ? 1.5 : src === 'shove' ? 0.45 : 0.95;
+          if (!['burn', 'dot', 'taser', 'flame', 'freeze', 'shove'].includes(src)) {
             vfx.impact({ x: ev.x, y: ev.y, z: ev.z }, { x: ev.dx, y: ev.dy + 0.25, z: ev.dz }, { power, palette: fx.palette, debrisColors: fx.debrisColors });
           }
-          if (src !== 'burn' && src !== 'flame' && src !== 'taser' && src !== 'freeze' && src !== 'dot') {
+          if (!['burn', 'flame', 'taser', 'freeze', 'dot', 'shove'].includes(src)) {
             ui.damage(ev.x, ev.y + 0.18, ev.z, ev.dealt, { crit: ev.crit, part: ev.part, source: src });
             if (ev.crit) { this.hitstop = Math.max(this.hitstop, 0.05); this.addShake(0.25); }
             if (src === 'collision') au.thud(12 + ev.dealt);
           } else if (ev.dealt >= 1.5) {
             ui.damage(ev.x, ev.y + 0.25, ev.z, ev.dealt, { crit: false, part: ev.part, source: src });
           }
+          if (src === 'punch') au.punch();
+          else if (src === 'hammer') au.hammer();
+          else if (src === 'bat') au.bat();
+          else if (src === 'shuriken') au.shurikenHit();
+          else if (src === 'katana') au.bat();
+          else if (src === 'shove') au.thud(8);
+          break;
+        }
+        case 'injury': {
+          const label = PART_LABEL[ev.part] || '부위';
+          if (ev.state === 'fractured') { ui.infoPopup(ev.x, ev.y + 0.35, ev.z, `🦴 ${label} 골절!`, 'inj'); au.hammer(); }
+          else if (ev.state === 'destroyed') { ui.infoPopup(ev.x, ev.y + 0.35, ev.z, `💥 ${label} 파괴!`, 'break'); }
+          else if (ev.state === 'bruised') { ui.infoPopup(ev.x, ev.y + 0.3, ev.z, `${label} 타박`, 'info'); }
           break;
         }
         case 'break': {
-          const n = this.sandbox.ragdoll.nodes.find((x) => x.group === ev.part) || { x: ev.x, y: ev.y, z: ev.z };
+          const fx = SKIN_FX[ev.skinId] || SKIN_FX.crash;
           vfx.debrisBurst({ x: ev.x, y: ev.y, z: ev.z }, { count: 10, speed: 6.5, colors: fx.debrisColors, size: 0.15, life: 2.8, up: 4, spread: 1 });
           vfx.ring({ x: ev.x, y: ev.y, z: ev.z }, { billboard: true, color: 0xff9a6a, from: 0.2, to: 1.8, dur: 0.38 });
           vfx.flash({ x: ev.x, y: ev.y, z: ev.z }, { star: true, color: 0xffc49a, from: 0.3, to: 2.0, dur: 0.22 });
-          ui.infoPopup(ev.x, ev.y + 0.35, ev.z, `💥 ${PART_LABEL[ev.part] || '부위'} 파괴!`, 'break');
           au.hammer();
           this.addShake(0.45); this.hitstop = Math.max(this.hitstop, 0.05);
-          void n;
           break;
         }
         case 'ko': {
           this.slowmo = Math.max(this.slowmo, 0.9);
           this.hitstop = Math.max(this.hitstop, 0.1);
-          const c = { x: ev.x, y: Math.max(0.7, ev.y), z: ev.z };
-          const rc = this.sandbox.ragdoll.center();
-          const pos = { x: rc.x, y: Math.max(0.7, rc.y), z: rc.z };
+          const fx = SKIN_FX[ev.skinId] || SKIN_FX.crash;
+          const pos = { x: ev.x, y: Math.max(0.7, ev.y), z: ev.z };
           vfx.explosion(pos, { size: 1.05, ringColor: 0xffe2a8, starColor: 0xfff0c8 });
           vfx.ring(pos, { billboard: true, color: 0xffffff, from: 0.4, to: 5.5, dur: 0.5 });
           vfx.coinBurst(pos, { count: 16, gravity: st.gravity });
@@ -1196,12 +1525,6 @@ export class Game {
           ui.flashOverlay('255,235,200', 0.5);
           this.addShake(1.0);
           this.fovKick = Math.max(this.fovKick, 5);
-          ui.damage(c.x, c.y + 0.4, c.z, 0, {});
-          void c;
-          break;
-        }
-        case 'respawn': {
-          this.onRespawn(ev);
           break;
         }
         case 'collision': {
@@ -1214,15 +1537,8 @@ export class Game {
               vfx.ring(p, { billboard: false, normal: { x: ev.nx, y: ev.ny, z: ev.nz }, color: 0xffffff, from: 0.15, to: 0.9 + Math.min(1.2, sp * 0.05), dur: 0.3 });
               vfx.sparks.spawn({ x: p.x, y: p.y, z: p.z, vx: (Math.random() - 0.5) * 3, vy: 1 + Math.random() * 2, vz: (Math.random() - 0.5) * 3, life: 0.4, s0: 0.08, s1: 0.01, c0: [1, 0.95, 0.75], c1: [1, 0.5, 0.15], gravity: 8, drag: 1.2, pool: 'sparks' });
             }
-            if (this.awaitLanding && sp > 4 && ev.ny > 0.5) {
-              this.awaitLanding = false;
-              const ctr = this.sandbox.ragdoll.center();
-              vfx.ring({ x: ctr.x, y: 0.05, z: ctr.z }, { floor: true, color: 0xfff0c8, from: 0.2, to: 2.4, dur: 0.45 });
-              for (let k = 0; k < 10; k++) {
-                const a = (k / 10) * Math.PI * 2;
-                vfx.smoke.spawn({ x: ctr.x + Math.cos(a) * 0.2, y: 0.12, z: ctr.z + Math.sin(a) * 0.2, vx: Math.cos(a) * 2.2, vy: 0.4, vz: Math.sin(a) * 2.2, life: 0.7, s0: 0.25, s1: 1.15, c0: [0.85, 0.85, 0.88], c1: [0.6, 0.6, 0.64], gravity: 0, drag: 2.4, alpha: 0.36, pool: 'smoke' });
-              }
-              this.addShake(0.2);
+            if (ev.obstacle === 'tree' && sp > 5) {
+              vfx.debrisBurst(p, { count: 4, speed: 3, colors: [0x4f9a3a, 0x6cbf4e, 0x3f8a34], size: 0.1, life: 1.6, up: 2.5, spread: 1.2, gravity: 6, bounce: 0.2 });
             }
           }
           if (ev.frozen) au.coin(3);
@@ -1230,12 +1546,11 @@ export class Game {
         }
         case 'frozen': {
           au.frozenComplete();
-          const c = this.sandbox.ragdoll.center();
-          vfx.ring({ x: c.x, y: c.y, z: c.z }, { billboard: true, color: 0xbdefff, from: 0.3, to: 2.6, dur: 0.45 });
-          vfx.flash({ x: c.x, y: c.y, z: c.z }, { color: 0xaee8ff, from: 0.4, to: 2.6, dur: 0.35 });
-          vfx.burst({ x: c.x, y: c.y, z: c.z }, { count: 20, speed: 4, c0: [0.9, 0.98, 1], c1: [0.5, 0.8, 1], life: 0.7, size: 0.1, sizeEnd: 0.02, gravity: 4, drag: 2, pool: 'sparks' });
-          ui.flashOverlay('150,220,255', 0.28);
-          ui.infoPopup(c.x, c.y + 0.75, c.z, '🧊 꽁꽁!', 'info');
+          const c = { x: ev.x, y: ev.y, z: ev.z };
+          vfx.ring(c, { billboard: true, color: 0xbdefff, from: 0.3, to: 2.6, dur: 0.45 });
+          vfx.flash(c, { color: 0xaee8ff, from: 0.4, to: 2.6, dur: 0.35 });
+          vfx.burst(c, { count: 20, speed: 4, c0: [0.9, 0.98, 1], c1: [0.5, 0.8, 1], life: 0.7, size: 0.1, sizeEnd: 0.02, gravity: 4, drag: 2, pool: 'sparks' });
+          ui.flashOverlay('150,220,255', 0.24);
           break;
         }
         case 'shatter': {
@@ -1251,13 +1566,12 @@ export class Game {
           break;
         }
         case 'thaw': {
-          const c = this.sandbox.ragdoll.center();
-          vfx.burst({ x: c.x, y: c.y, z: c.z }, { count: 12, speed: 2.2, c0: [0.85, 0.95, 1], c1: [0.7, 0.8, 0.9], life: 0.9, size: 0.4, sizeEnd: 1.3, gravity: -0.6, drag: 2, alpha: 0.3, pool: 'smoke' });
+          const c = { x: ev.x, y: ev.y, z: ev.z };
+          vfx.burst(c, { count: 12, speed: 2.2, c0: [0.85, 0.95, 1], c1: [0.7, 0.8, 0.9], life: 0.9, size: 0.4, sizeEnd: 1.3, gravity: -0.6, drag: 2, alpha: 0.3, pool: 'smoke' });
           au.frozenComplete();
           break;
         }
         case 'zap': {
-          // 전기 아크는 빔 업데이트에서 그리고, 여기선 스파크만
           vfx.burst({ x: ev.x, y: ev.y, z: ev.z }, { count: 2, speed: 4, c0: [0.8, 0.96, 1], c1: [0.35, 0.65, 1], life: 0.3, size: 0.08, sizeEnd: 0.01, gravity: 8, drag: 1, pool: 'sparks' });
           break;
         }
@@ -1271,34 +1585,288 @@ export class Game {
           this.dirty = true;
           break;
         }
-        case 'combo': {
-          au.comboUp(ev.combo);
+        case 'combo': au.comboUp(ev.combo); break;
+        case 'say': ui.speech(ev.x, ev.y, ev.z, ev.text, ev.kind); break;
+        case 'faint': ui.infoPopup(ev.x, ev.y + 0.35, ev.z, '💫 기절!', 'inj'); au.thud(10); break;
+        case 'revive': {
+          const p = { x: ev.x, y: 1.0, z: ev.z };
+          vfx.ring(p, { floor: true, color: 0x86efac, from: 0.3, to: 2.6, dur: 0.5 });
+          vfx.ring(p, { billboard: true, color: 0xbef7d0, from: 0.2, to: 1.8, dur: 0.4 });
+          vfx.flash(p, { star: true, color: 0xbef7d0, from: 0.4, to: 2.4, dur: 0.3 });
+          vfx.burst(p, { count: 14, speed: 2.4, c0: [0.7, 1, 0.8], c1: [0.4, 0.9, 0.6], life: 0.8, size: 0.1, sizeEnd: 0.02, gravity: -1, drag: 1.5, pool: 'sparks' });
+          au.heal();
+          ui.infoPopup(p.x, 1.7, p.z, ev.full ? '🩹 부활!' : '🩹 치료 완료!', 'heal');
           break;
         }
-        case 'blast': break;
-        case 'comboEnd': break;
+        case 'breakableHit': {
+          vfx.impact({ x: ev.x, y: ev.y, z: ev.z }, { x: -ev.dx, y: 0.2, z: -ev.dz }, { power: 0.8, palette: [0.95, 0.8, 0.5], debris: true, debrisColors: BREAK_COLORS[ev.type] || [0xb9834a] });
+          au.thud(8);
+          break;
+        }
+        case 'breakableBreak': {
+          this.stageInfo?.setBreakable?.(ev.id, true);
+          const cols = BREAK_COLORS[ev.btype] || [0xb9834a, 0x8a5a34, 0x6b4425];
+          const p = { x: ev.x, y: ev.y, z: ev.z };
+          vfx.debrisBurst(p, { count: ev.pieces || 12, speed: 6.8, colors: cols, size: 0.2, life: 3.2, up: 4.8, spread: 1.1, dir: { x: ev.dx * 0.5, y: 0.3, z: ev.dz * 0.5 } });
+          vfx.burst(p, { count: 10, speed: 2.2, c0: [0.85, 0.82, 0.78], c1: [0.62, 0.6, 0.58], life: 0.9, size: 0.4, sizeEnd: 1.3, gravity: -0.5, drag: 2, alpha: 0.4, pool: 'smoke', jitter: 0.4 });
+          vfx.ring(p, { billboard: true, color: 0xffe2b0, from: 0.3, to: 2.4, dur: 0.32 });
+          vfx.flash(p, { star: true, color: 0xffe2b0, from: 0.4, to: 2.6, dur: 0.25 });
+          au.hammer(); au.thud(10);
+          const dp = Math.hypot(ev.x - pl.x, ev.z - pl.z);
+          if (dp < 14) this.addShake(0.15 + 0.5 * (1 - dp / 14));
+          this.hitstop = Math.max(this.hitstop, 0.035);
+          const nm = { crateTower: '📦 상자 탑', scarecrow: '🧙 허수아비', sign: '🪧 안내판', bench: '🪑 벤치', fence: '🚧 울타리' }[ev.btype] || '오브젝트';
+          ui.infoPopup(p.x, p.y + 1.0, p.z, `💥 ${nm} 파괴!`, 'break');
+          break;
+        }
+        case 'meteorFall': {
+          this.pendingMeteorsVisual.push({ t: Math.max(0, ev.delay - ev.dur), x: ev.x, z: ev.z, dur: ev.dur });
+          break;
+        }
+        case 'meteorImpact': {
+          const p = { x: ev.x, y: 0.2, z: ev.z };
+          const size = ev.size || 1.35;
+          vfx.explosion(p, { size });
+          vfx.ring({ x: p.x, y: 0.05, z: p.z }, { floor: true, color: 0xffe2a8, from: 0.5, to: 6.0, dur: 0.7, ease: 2.2 });
+          vfx.debrisBurst(p, { count: 12, speed: 9.5, colors: [0x3a2c26, 0x5a4034, 0x2a2420], size: 0.2, life: 2.8, up: 6.5, spread: 1.1, gravity: st.gravity, bounce: 0.4 });
+          au.explosion(size);
+          const dp = Math.hypot(ev.x - pl.x, ev.z - pl.z);
+          this.addShake(clamp(1.15 - dp / 42, 0.22, 1));
+          this.slowmo = Math.max(this.slowmo, 0.2);
+          ui.flashOverlay('255,225,170', 0.28);
+          break;
+        }
+        case 'tornadoStart': {
+          this.startTornadoFx(ev.x, ev.z, ev.radius, ev.duration);
+          ui.toast('🌪️ 토네이도!!');
+          this.addShake(0.5);
+          break;
+        }
+        case 'tornadoEnd': this.disposeTornadoFx(); break;
+        case 'blackholeStart': {
+          if (this.blackhole) { this.blackhole.vortex.dispose(); this.blackhole = null; }
+          const vortex = vfx.makeVortex({ x: ev.x, y: ev.y, z: ev.z }, ev.duration, ev.big ? 2.35 : 1.0);
+          this.blackhole = { vortex, pos: { x: ev.x, y: ev.y, z: ev.z }, big: ev.big };
+          au.setLoop('blackhole', true, 1);
+          this.addShake(ev.big ? 0.6 : 0.25);
+          ui.infoPopup(ev.x, ev.y + (ev.big ? 2.8 : 0.9), ev.z, ev.big ? '🕳️ 초대형 블랙홀!!' : '🌀 블랙홀!', 'info');
+          break;
+        }
+        case 'blackholeBurst': {
+          if (this.blackhole) { this.blackhole.vortex.dispose(); this.blackhole = null; }
+          const p = { x: ev.x, y: Math.max(0.5, ev.y), z: ev.z };
+          const size = ev.size || 1.15;
+          vfx.explosion(p, { size });
+          vfx.ring(p, { billboard: true, color: 0xd4b4ff, from: 0.4, to: ev.big ? 9 : 6.0, dur: 0.6, ease: 2.4 });
+          vfx.ring({ x: p.x, y: 0.05, z: p.z }, { floor: true, color: 0xc8b0ff, from: 1.0, to: ev.big ? 15 : 6.5, dur: 0.75, ease: 2.2 });
+          au.explosion(size);
+          au.setLoop('blackhole', false);
+          this.slowmo = Math.max(this.slowmo, ev.big ? 0.5 : 0.3);
+          this.hitstop = Math.max(this.hitstop, 0.06);
+          this.addShake(ev.big ? 1.0 : 0.7);
+          ui.flashOverlay('200,160,255', ev.big ? 0.45 : 0.3);
+          break;
+        }
+        case 'resetAll': {
+          for (const [, view] of this.dummyViews) view.dispose();
+          this.dummyViews.clear();
+          for (const b of this.sandbox.breakables) this.stageInfo?.setBreakable?.(b.id, false);
+          this.clearTransient();
+          break;
+        }
+        case 'blast': case 'comboEnd': case 'flee': case 'wakeup': case 'reviveAll': case 'skin': case 'stage': break;
       }
     }
   }
 
-  onRespawn(ev) {
-    // 새 더미 뷰 생성 + 등장 연출
-    if (this.dummyView) this.dummyView.dispose();
-    this.dummyView = new DummyView(this.scene, this.sandbox.skin.id);
-    this.clearStuck();
-    const st = this.sandbox.stage;
-    const vfx = this.vfx;
-    const rd = this.sandbox.ragdoll;
-    const c = rd.center();
-    vfx.ring({ x: c.x, y: 0.05, z: c.z }, { floor: true, color: 0x9be8ff, from: 0.2, to: 2.8, dur: 0.6 });
-    vfx.ring({ x: c.x, y: st.height - 0.5, z: c.z }, { floor: true, color: 0xffe9a8, from: 0.2, to: 1.6, dur: 0.5 });
-    vfx.flash({ x: c.x, y: Math.max(0.4, c.y), z: c.z }, { color: 0xcff3ff, from: 0.5, to: 3.2, dur: 0.5 });
-    vfx.burst({ x: c.x, y: Math.max(0.3, c.y), z: c.z }, { count: 26, speed: 3.4, c0: [1, 0.95, 0.7], c1: [0.5, 0.8, 1], life: 0.9, size: 0.1, sizeEnd: 0.02, gravity: 2.5, drag: 1.8, pool: 'sparks', jitter: 0.6 });
-    this.audio.respawnDrop();
-    this.awaitLanding = true;
-    // 등장 직후 잠깐 반짝임
-    this.dummyView.applyTint({ flash: 0.6, freeze: 0, frozen: false, burn: 0 });
-    if (this.ui) { this.ui.refreshAll(); }
+  // ── 토네이도 시각 효과 ────────────────────────────────────────
+  startTornadoFx(x, z, radius, duration) {
+    this.disposeTornadoFx();
+    const g = new THREE.Group(); g.position.set(x, 0, z);
+    const shells = [];
+    const cols = [0xe8eef4, 0xc2d0dc, 0xa7b9c9, 0xd5dfe8];
+    for (let i = 0; i < 4; i++) {
+      const h = 3.4 + i * 1.4;
+      const geo = new THREE.CylinderGeometry(radius * (0.38 + i * 0.16), 0.55 + i * 0.55, h, 20, 1, true);
+      const mat = new THREE.MeshBasicMaterial({ color: cols[i], transparent: true, opacity: 0.34 - i * 0.045, side: THREE.DoubleSide, depthWrite: false });
+      const m = new THREE.Mesh(geo, mat); m.position.y = 1.7 + i * 1.9; m.renderOrder = 10; g.add(m); shells.push(m);
+    }
+    const base = new THREE.Mesh(new THREE.RingGeometry(radius * 0.55, radius * 1.22, 36), new THREE.MeshBasicMaterial({ color: 0xe9f0f6, transparent: true, opacity: 0.26, side: THREE.DoubleSide, depthWrite: false }));
+    base.rotation.x = -Math.PI / 2; base.position.y = 0.06; g.add(base);
+    this.scene.add(g);
+    this.tornado = { g, shells, base, radius, t: 0, dur: duration, x, z, spawnT: 0 };
+  }
+  disposeTornadoFx() {
+    if (!this.tornado) return;
+    const g = this.tornado.g;
+    this.scene.remove(g);
+    g.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
+    this.tornado = null;
+  }
+  updateTornadoFx(realDt) {
+    const T = this.tornado; if (!T) return;
+    T.t += realDt;
+    const f = this.sandbox.fields[0];
+    if (f) { T.x = f.x; T.z = f.z; T.g.position.x = f.x; T.g.position.z = f.z; }
+    for (let i = 0; i < T.shells.length; i++) {
+      T.shells[i].rotation.y += realDt * (3.2 + i * 1.15);
+      const s = 1 + Math.sin(this.time * 5 + i) * 0.05;
+      T.shells[i].scale.set(s, 1, s);
+    }
+    T.base.rotation.z += realDt * 2.6;
+    T.spawnT -= realDt;
+    if (T.spawnT <= 0) {
+      T.spawnT = 0.04;
+      const a0 = Math.random() * Math.PI * 2, rad = T.radius * (0.2 + Math.random() * 0.85);
+      const px = T.x + Math.cos(a0) * rad, pz = T.z + Math.sin(a0) * rad;
+      const isLeaf = Math.random() < 0.4;
+      if (isLeaf) {
+        this.vfx.sparks.spawn({ x: px, y: 0.3 + Math.random() * 5.5, z: pz, vx: -Math.sin(a0) * 9 + Math.cos(a0) * 3, vy: 3.5 + Math.random() * 4, vz: Math.cos(a0) * 9 + Math.sin(a0) * 3, life: 0.9 + Math.random() * 0.5, s0: 0.16, s1: 0.03, c0: [0.5, 0.82, 0.35], c1: [0.32, 0.58, 0.22], gravity: -1.5, drag: 0.4, pool: 'sparks' });
+      } else {
+        this.vfx.smoke.spawn({ x: px, y: 0.2 + Math.random() * 4.5, z: pz, vx: -Math.sin(a0) * 8 + Math.cos(a0) * 2.5, vy: 2.5 + Math.random() * 3, vz: Math.cos(a0) * 8 + Math.sin(a0) * 2.5, life: 0.9 + Math.random() * 0.5, s0: 0.3, s1: 1.1, c0: [0.86, 0.88, 0.9], c1: [0.7, 0.72, 0.75], gravity: -1.2, drag: 0.5, alpha: 0.4, pool: 'smoke' });
+      }
+    }
+    if (T.t >= T.dur) this.disposeTornadoFx();
+  }
+
+  // ── 플레이어 포즈 / 손 무기 ───────────────────────────────────
+  attackPose(type, k) {
+    const ease = (x) => (x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2);
+    const hit = (a = 0.12, b = 0.5) => (k < a ? 0 : k < b ? ease((k - a) / (b - a)) : 1 - ease((k - b) / (1 - b)));
+    switch (type) {
+      case 'punch': { const e = hit(0.08, 0.42); return { armR: { swing: lerp(0.2, 1.5, e), spread: lerp(0.35, 0.08, e), bend: lerp(1.4, 0.04, e) }, lean: 0.14 * e }; }
+      case 'hammer': {
+        let s; if (k < 0.42) s = lerp(0.3, -2.3, ease(k / 0.42)); else s = lerp(-2.3, 1.0, ease(Math.min(1, (k - 0.42) / 0.5)));
+        const b = k < 0.42 ? 0.9 : 0.25;
+        return { armL: { swing: s, spread: 0.22, bend: b }, armR: { swing: s, spread: 0.22, bend: b }, lean: k < 0.42 ? -0.06 : 0.28 };
+      }
+      case 'bat': { const sw = k < 0.35 ? ease(k / 0.35) : 1 - ease((k - 0.35) / 0.65); return { armR: { swing: 1.25, spread: lerp(1.35, -0.75, sw), bend: 0.18 }, armL: { swing: 0.4, spread: 0.7, bend: 0.5 }, lean: 0.06 }; }
+      case 'katana': { const sw = k < 0.3 ? ease(k / 0.3) : 1 - ease((k - 0.3) / 0.7); const d = this.slashDir || 1; return { armR: { swing: 1.15, spread: lerp(1.45 * d, -0.85 * d, sw), bend: 0.16 }, armL: { swing: 0.3, spread: 0.55, bend: 0.5 }, lean: 0.08 }; }
+      case 'recoil': { const r = Math.pow(1 - k, 2.2); return { armL: { swing: 1.35 - r * 0.25, spread: 0.2, bend: 0.5 }, armR: { swing: 1.3 - r * 0.25, spread: 0.1, bend: 0.42 }, lean: -0.1 * r }; }
+      case 'hold': { const e = hit(0.1, 0.5); return { armL: { swing: lerp(0.3, 1.2, e), spread: 0.2, bend: 0.45 }, armR: { swing: lerp(0.3, 1.25, e), spread: 0.14, bend: 0.38 }, lean: 0.05 }; }
+      case 'throw': { let s; if (k < 0.35) s = lerp(0.4, -2.1, ease(k / 0.35)); else s = lerp(-2.1, 1.45, ease(Math.min(1, (k - 0.35) / 0.45))); return { armR: { swing: s, spread: 0.3, bend: k < 0.35 ? 0.9 : 0.15 }, armL: { swing: 0.9, spread: 0.3, bend: 0.5 }, lean: k < 0.35 ? -0.08 : 0.2 }; }
+      case 'place': { const e = hit(0.15, 0.5); return { armR: { swing: lerp(0.4, 0.55, e), spread: 0.2, bend: 0.25 }, armL: { swing: lerp(0.4, 0.55, e), spread: 0.2, bend: 0.25 }, lean: 0.42 * e }; }
+      case 'cast': { const e = hit(0.12, 0.45); return { armR: { swing: lerp(0.5, 1.75, e), spread: 0.28, bend: 0.12 }, armL: { swing: lerp(0.4, 1.55, e), spread: 0.3, bend: 0.2 }, lean: -0.05 + 0.1 * e }; }
+      case 'heal': { const e = hit(0.12, 0.5); return { armR: { swing: lerp(0.6, 1.15, e), spread: 0.2, bend: 0.85 }, armL: { swing: lerp(0.5, 1.05, e), spread: 0.28, bend: 0.8 }, lean: 0.08 * e }; }
+      case 'push': { const e = hit(0.06, 0.36); return { armL: { swing: lerp(0.5, 1.5, e), spread: 0.12, bend: lerp(0.9, 0.05, e) }, armR: { swing: lerp(0.5, 1.5, e), spread: 0.12, bend: lerp(0.9, 0.05, e) }, lean: 0.16 * e }; }
+      case 'reach': { const e = hit(0.08, 0.44); return { armR: { swing: lerp(0.3, 1.4, e), spread: lerp(0.35, 0.12, e), bend: lerp(0.8, 0.12, e) }, lean: 0.08 * e }; }
+      default: return {};
+    }
+  }
+
+  updatePlayerVisual(realDt) {
+    const pl = this.sandbox.player;
+    // 모델이 표시하는 경우 포즈 리그가 곧 물리 위치 → 플레이어 위치를 리그에 반영
+    const sp = pl.speed;
+    const moving = sp > 0.25;
+    if (moving) {
+      const target = Math.atan2(pl.vx, pl.vz);
+      this.playerFacing = lerpAngle(this.playerFacing, target, Math.min(1, realDt * 10));
+    }
+    this.walkPhase += realDt * (moving ? lerp(7.2, 11.0, clamp(sp / 5.2, 0, 1)) : 1.4);
+    const walk = moving ? clamp(sp / 2.6, 0, 1) : 0;
+    const run = moving ? clamp((sp - 2.6) / 2.6, 0, 1) : 0;
+    this._airSmooth += ((pl.onGround ? 0 : 1) - this._airSmooth) * Math.min(1, realDt * 12);
+    let armL, armR, leanAdd = 0;
+    if (this.playerAnim) {
+      const A = this.playerAnim; A.t += realDt;
+      const k = clamp(A.t / A.dur, 0, 1);
+      if (A.t >= A.dur) this.playerAnim = null;
+      const ov = this.attackPose(A.type, k);
+      armL = ov.armL; armR = ov.armR; leanAdd = ov.lean || 0;
+    } else if (this.grab) {
+      armR = { swing: 1.35, spread: 0.2, bend: 0.2 };
+    } else if (this.beam) {
+      armL = { swing: 1.2, spread: 0.18, bend: 0.42 }; armR = { swing: 1.25, spread: 0.12, bend: 0.36 };
+    }
+    writeHumanPose(this.playerRd, {
+      x: pl.x, y: pl.y, z: pl.z, yaw: this.playerFacing, phase: this.walkPhase, time: this.time,
+      walk, run, air: this._airSmooth, look: 0, armL, armR, leanAdd,
+    });
+  }
+
+  updateHandTool(realDt) {
+    const show = this.viewMode === 'third';
+    this.handTool.root.visible = show;
+    this.playerView.root.visible = show;
+    this.viewModel.root.visible = !show;
+    if (show) { this.viewModel.arc.visible = false; this.viewModel.muzzleSprite.visible = false; }
+    this.handTool.update(realDt);
+    if (!show) return;
+    // 플레이어 뷰 동기화(포즈 리그 → 모델)
+    this.playerView.sync(this.playerRd);
+    this.playerView.setFace('normal');
+    const hand = this.playerRd.node('handR');
+    const fwdX = Math.sin(this.playerFacing), fwdZ = Math.cos(this.playerFacing);
+    const pitch = Math.asin(clamp(this.camFwd.y, -0.75, 0.75));
+    const cp = Math.cos(pitch);
+    const ax = fwdX * cp, ay = Math.sin(pitch), az = fwdZ * cp;
+    const px = hand.x + fwdX * 0.1, py = hand.y + 0.02, pz = hand.z + fwdZ * 0.1;
+    this.handTool.root.position.set(px, py, pz);
+    this.handTool.root.up.set(0, 1, 0);
+    this.handTool.root.lookAt(px - ax, py - ay, pz - az); // 모델의 -Z(앞)가 조준 방향
+    this.handTool.root.updateMatrixWorld(true);
+  }
+
+  muzzleWorld(out = new THREE.Vector3()) {
+    if (this.viewMode === 'first') {
+      this.camera.updateMatrixWorld(true);
+      return this.viewModel.muzzleWorld(out);
+    }
+    this.handTool.root.updateMatrixWorld(true);
+    return this.handTool.muzzleWorld(out);
+  }
+
+  // ── 더미 뷰 동기화 & 상태 이펙트 ──────────────────────────────
+  syncDummyViews(dt) {
+    let anyBurning = false;
+    for (const dm of this.sandbox.dummies) {
+      const view = this.dummyViews.get(dm.id);
+      if (!view) continue;
+      view.sync(dm.rd);
+      let face = 'normal';
+      if (!dm.alive) face = 'ko';
+      else if (dm.faint > 0 || dm.frozen || dm.convulse > 0 || dm.burning > 0 || dm.hp / dm.maxHp < 0.5 || dm.partState.head === 'fractured') face = 'dizzy';
+      view.setFace(face);
+      view.applyTint({ flash: dm.hitFlash, freeze: dm.freeze, frozen: dm.frozen, burn: dm.burning > 0 ? 0.85 : 0 });
+      if (!dm.alive) continue;
+      const cc = dm.rd.center();
+      if (dm.burning > 0) {
+        anyBurning = true;
+        this.vfx.burning({ x: cc.x, y: cc.y + 0.15, z: cc.z }, dt, 1.1);
+      }
+      if (dm.frozen) {
+        if (Math.random() < dt * 12) this.vfx.frost({ x: cc.x, y: cc.y, z: cc.z }, dt, { rate: 1 });
+        if (Math.random() < dt * 8) this.vfx.sparks.spawn({ x: cc.x + (Math.random() - 0.5) * 0.7, y: cc.y + (Math.random() - 0.5) * 0.8, z: cc.z + (Math.random() - 0.5) * 0.7, vx: 0, vy: 0.3, vz: 0, life: 0.6, s0: 0.1, s1: 0.01, c0: [0.9, 0.98, 1], c1: [0.5, 0.8, 1], gravity: 0, drag: 1, pool: 'sparks' });
+      }
+      if (dm.skinId === 'gold') {
+        this._sparkleT -= dt;
+        if (this._sparkleT <= 0) {
+          this._sparkleT = 0.12;
+          const n = dm.rd.nodes[(Math.random() * dm.rd.nodes.length) | 0];
+          this.vfx.sparks.spawn({ x: n.x + (Math.random() - 0.5) * 0.3, y: n.y + (Math.random() - 0.5) * 0.3, z: n.z + (Math.random() - 0.5) * 0.3, vx: 0, vy: 0.5, vz: 0, life: 0.5, s0: 0.14, s1: 0.01, c0: [1, 0.95, 0.6], c1: [1, 0.8, 0.2], gravity: 0, drag: 1, pool: 'sparks' });
+        }
+      }
+      if (dm.skinId === 'robot' && dm.hurtTimer > 0 && Math.random() < dt * 24) {
+        const n = dm.rd.nodes[(Math.random() * dm.rd.nodes.length) | 0];
+        this.vfx.sparks.spawn({ x: n.x, y: n.y, z: n.z, vx: (Math.random() - 0.5) * 4, vy: 1 + Math.random() * 2, vz: (Math.random() - 0.5) * 4, life: 0.4, s0: 0.08, s1: 0.01, c0: [0.7, 0.95, 1], c1: [0.3, 0.6, 1], gravity: 10, drag: 1, bounce: 0.3, floorR: 0.03, pool: 'sparks' });
+      }
+    }
+    if (anyBurning) this.audio.crackle(dt, true);
+    // 박힌 수리검 추적
+    for (const s of this.stuck) {
+      const n = s.dm && s.dm.rd ? s.dm.rd.nodes[s.nodeIdx] : null;
+      if (n) s.mesh.position.set(n.x + s.ox, n.y + s.oy, n.z + s.oz);
+    }
+  }
+
+  updateFxTimers(realDt) {
+    if (this.railBeam) {
+      this.railBeam.t -= realDt;
+      const k = Math.max(0, this.railBeam.t / 0.24);
+      if (k <= 0) { this.railBeam = null; this.vfx.setBeam(2, null, null, 0, 0xffffff, 0); }
+      else this.vfx.setBeam(2, this.railBeam.from, this.railBeam.to, 0.085 * k + 0.02, 0xaefcff, 0.85 * k);
+    }
   }
 
   // ── 메인 루프 ──────────────────────────────────────────────
@@ -1310,6 +1878,11 @@ export class Game {
       const now = performance.now();
       let realDt = (now - this.prevT) / 1000;
       this.prevT = now;
+      this.rawDt = realDt;
+      this._maxRawDt = Math.max(this._maxRawDt || 0, realDt);
+      this._dtLog = this._dtLog || [];
+      this._dtLog.push([+this.time.toFixed(2), +realDt.toFixed(2)]);
+      if (this._dtLog.length > 60) this._dtLog.shift();
       if (realDt > 0.05) realDt = 0.05;
       if (realDt <= 0) realDt = 1 / 60;
       this.update(realDt);
@@ -1317,106 +1890,125 @@ export class Game {
     this._raf = requestAnimationFrame(tick);
   }
 
+  applyMoveInput() {
+    let ix = 0, iy = 0;
+    const k = this.keys;
+    if (k.has('KeyW') || k.has('ArrowUp')) iy += 1;
+    if (k.has('KeyS') || k.has('ArrowDown')) iy -= 1;
+    if (k.has('KeyD') || k.has('ArrowRight')) ix += 1;
+    if (k.has('KeyA') || k.has('ArrowLeft')) ix -= 1;
+    ix += this.joy.x; iy += -this.joy.y;
+    const l = Math.hypot(ix, iy);
+    if (l > 1) { ix /= l; iy /= l; }
+    const yaw = this.cam.yaw;
+    const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+    const rx = Math.cos(yaw), rz = -Math.sin(yaw);
+    const wx = fx * iy + rx * ix, wz = fz * iy + rz * ix;
+    this.sandbox.setMoveInput(wx, wz);
+  }
+
   update(realDt) {
-    // 히트스톱 / 슬로우모션
     let timeScale = 1;
     if (this.hitstop > 0) { this.hitstop -= realDt; timeScale = 0.04; }
     else if (this.slowmo > 0) { this.slowmo -= realDt; timeScale = 0.32; }
     const dt = realDt * timeScale;
     this.time += realDt;
 
-    // 쿨다운
     for (const id in this.cooldowns) if (this.cooldowns[id] > 0) this.cooldowns[id] -= realDt;
-
-    // 색감/셰이크 감쇠
     this.trauma = Math.max(0, this.trauma - realDt * 1.7);
     this.fovKick += (0 - this.fovKick) * Math.min(1, realDt * 11);
 
-    // 조준/빔
-    if (this.beam) this.updateBeams(realDt, dt);
-
-    // 잡기
-    this.sandbox.autoGetUp = !this.grab;
-    if (this.grab) this.applyGrab(realDt);
-    this.sandbox.ragdoll.look = lerp(this.sandbox.ragdoll.look, this.lookT, Math.min(1, realDt * 8));
-
-    // 물리
-    const dmBefore = this.sandbox.dummy;
-    this.sandbox.step(dt);
-
-    // 투사체/설치물
-    this.updateProjectiles(dt);
-
-    // 이벤트
-    const evs = this.sandbox.drainEvents();
-    if (evs.length) { for (const e of evs) { (window.__evLog || (window.__evLog = [])).push(e.type + (e.source ? ':' + e.source : '')); if (window.__evLog.length > 80) window.__evLog.shift(); } this.handleEvents(evs); }
-
-    // 더미 3D 동기화
-    const dm = this.sandbox.dummy, rd = this.sandbox.ragdoll;
-    if (this.dummyView) {
-      this.dummyView.sync(rd);
-      let face = 'normal';
-      if (!dm.alive) face = 'ko';
-      else if (dm.frozen || dm.convulse > 0 || dm.burning > 0 || dm.hp / dm.maxHp < 0.5) face = 'dizzy';
-      this.dummyView.setFace(face);
-      this.dummyView.applyTint({
-        flash: dm.hitFlash, freeze: dm.freeze, frozen: dm.frozen,
-        burn: dm.burning > 0 ? 0.85 : 0,
-      });
+    // 예약 타격(근접/투척/설치 타이밍)
+    for (let i = this.pendingStrikes.length - 1; i >= 0; i--) {
+      const s = this.pendingStrikes[i];
+      s.t -= realDt;
+      if (s.t <= 0) { this.pendingStrikes.splice(i, 1); s.fn(); }
     }
-    // 불타는 더미 이펙트
-    if (dm.burning > 0 && dm.alive) {
-      const cc = rd.center();
-      this.vfx.burning({ x: cc.x, y: cc.y + 0.15, z: cc.z }, dt, 1.3);
-      this.audio.crackle(dt, true);
-    }
-    // 얼어붙은 더미 반짝임
-    if (dm.frozen && dm.alive) {
-      const cc = rd.center();
-      if (Math.random() < dt * 16) this.vfx.frost({ x: cc.x, y: cc.y, z: cc.z }, dt, { rate: 1 });
-      if (Math.random() < dt * 10) this.vfx.sparks.spawn({ x: cc.x + (Math.random() - 0.5) * 0.7, y: cc.y + (Math.random() - 0.5) * 0.8, z: cc.z + (Math.random() - 0.5) * 0.7, vx: 0, vy: 0.3, vz: 0, life: 0.6, s0: 0.1, s1: 0.01, c0: [0.9, 0.98, 1], c1: [0.5, 0.8, 1], gravity: 0, drag: 1, pool: 'sparks' });
-    }
-    // 골드 더미 반짝임
-    if (dm.alive && this.sandbox.skin.id === 'gold') {
-      this._sparkleT -= dt;
-      if (this._sparkleT <= 0) {
-        this._sparkleT = 0.09;
-        const n = rd.nodes[(Math.random() * rd.nodes.length) | 0];
-        this.vfx.sparks.spawn({ x: n.x + (Math.random() - 0.5) * 0.3, y: n.y + (Math.random() - 0.5) * 0.3, z: n.z + (Math.random() - 0.5) * 0.3, vx: 0, vy: 0.5, vz: 0, life: 0.5, s0: 0.14, s1: 0.01, c0: [1, 0.95, 0.6], c1: [1, 0.8, 0.2], gravity: 0, drag: 1, pool: 'sparks' });
+    // 예약 운석 비 시각
+    for (let i = this.pendingMeteorsVisual.length - 1; i >= 0; i--) {
+      const m = this.pendingMeteorsVisual[i];
+      m.t -= realDt;
+      if (m.t <= 0) {
+        this.pendingMeteorsVisual.splice(i, 1);
+        const st = this.sandbox.stage;
+        const target = new THREE.Vector3(m.x, 0.05, m.z);
+        const startY = Math.min(st.height - 1.2, 16);
+        const start = new THREE.Vector3(m.x + 1.6, startY, m.z + 1.6);
+        const vel = target.clone().sub(start).divideScalar(m.dur);
+        this.spawnMeteorMesh(start, vel, target, WEAPON_BY_ID.meteor, m.dur + 0.5, true);
+        this.vfx.ring({ x: m.x, y: 0.05, z: m.z }, { floor: true, color: 0xff8a3a, from: 2.6, to: 0.3, dur: m.dur, ease: 1.6 });
       }
     }
-    // 로봇 스파크
-    if (dm.alive && this.sandbox.skin.id === 'robot' && dm.hurtTimer > 0 && Math.random() < dt * 30) {
-      const n = rd.nodes[(Math.random() * rd.nodes.length) | 0];
-      this.vfx.sparks.spawn({ x: n.x, y: n.y, z: n.z, vx: (Math.random() - 0.5) * 4, vy: 1 + Math.random() * 2, vz: (Math.random() - 0.5) * 4, life: 0.4, s0: 0.08, s1: 0.01, c0: [0.7, 0.95, 1], c1: [0.3, 0.6, 1], gravity: 10, drag: 1, bounce: 0.3, floorR: 0.03, pool: 'sparks' });
-    }
-    // 박힌 수리검 추적
-    for (const s of this.stuck) {
-      const n = rd.nodes[s.nodeIdx];
-      s.mesh.position.set(n.x + s.ox, n.y + s.oy, n.z + s.oz);
+
+    // 입력 → 이동
+    this.applyMoveInput();
+
+    // 물리 & AI
+    this.sandbox.step(dt);
+    const evs = this.sandbox.drainEvents();
+    if (evs.length) {
+      for (const e of evs) { (window.__evLog || (window.__evLog = [])).push(e.type + (e.source ? ':' + e.source : '')); if (window.__evLog.length > 100) window.__evLog.shift(); }
+      this.handleEvents(evs);
     }
 
-    // 스테이지 애니메이션
-    if (this.stageInfo?.update) this.stageInfo.update(dt, this.time);
-    // VFX
-    this.vfx.update(dt);
-    // 카메라 & 뷰모델
+    // 카메라 & 조준
     this.updateCamera(realDt);
+    this.aimInfo = this.computeAim();
+    if (this.crosshair) this.crosshair.classList.toggle('on-target', !!(this.aimInfo.dummy || this.aimInfo.breakable));
+
+    // 공격 유지(빔 · 잡기 · 연타)
+    if (this.beam) this.updateBeam(dt);
+    if (this.grab) this.applyGrab(realDt);
+    if (this.attackHeld) {
+      const w = WEAPON_BY_ID[this.tool];
+      if (w && w.kind !== 'beam' && w.kind !== 'grab' && this.cooldowns[w.id] <= 0) this.fireTool();
+    }
+
+    // 투사체/설치물/운석
+    this.updateProjectiles(dt);
+
+    // 플레이어 포즈 & 손 무기 & 뷰모델
+    this.updatePlayerVisual(realDt);
+    this.updateHandTool(realDt);
     this.viewModel.update(realDt, { firing: !!this.beam, dragging: !!this.grab });
-    // UI
+
+    // 더미 뷰 + FX
+    this.syncDummyViews(dt);
+    this.updateFxTimers(realDt);
+    this.updateTornadoFx(realDt);
+
+    // 그림자 태양이 플레이어를 따라가게
+    const pl = this.sandbox.player;
+    this.sun.position.set(pl.x + this._sunBase.x, this._sunBase.y, pl.z + this._sunBase.z);
+    this.sun.target.position.set(pl.x, 0, pl.z);
+    this.sun.target.updateMatrixWorld();
+
+    if (this.stageInfo?.update) this.stageInfo.update(dt, this.time);
+    this.vfx.update(dt);
     if (this.ui) this.ui.update(realDt);
-    // 주기 저장
+
     this._saveT += realDt;
     if (this._saveT > 2.0) { this._saveT = 0; if (this.dirty || this.save.coins !== (this._lastSavedCoins ?? this.save.coins)) { this._lastSavedCoins = this.save.coins; this.persist(); } }
 
-    // 렌더
+    // 적응형 해상도: 프레임이 오래 걸리면 렌더 해상도를 낮추고, 여유가 생기면 되돌림
+    if (this._frames > 6) {
+      this._dynAcc = (this._dynAcc || 0) + Math.min(0.5, this.rawDt || 0);
+      this._dynN = (this._dynN || 0) + 1;
+      if (this._dynAcc >= 0.9) {
+        const avg = this._dynAcc / this._dynN; this._dynAcc = 0; this._dynN = 0;
+        if (avg > 0.06 && this.renderScale > 0.5) { this.renderScale = Math.max(0.5, this.renderScale - 0.2); this.resize(); }
+        else if (avg < 0.026 && this.renderScale < 1) { this.renderScale = Math.min(1, this.renderScale + 0.1); this.resize(); }
+      }
+    }
+
     this.renderer.render(this.scene, this.camera);
     this._frames++;
     if (this._frames === 3 && this.ui) {
       const ld = document.getElementById('loading'); if (ld) ld.classList.add('done');
       if (!this.save.seenHint) {
         this.save.seenHint = true;
-        this.ui.hint('도구를 골라 더미를 탭! 「잡기」로 끌어 던지거나, 두 손가락으로 카메라 회전', 6);
+        const touch = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+        this.ui.hint(touch ? '왼쪽 조이스틱 이동 · 드래그 시점 · 🟠 버튼 공격!' : 'WASD 이동 · Space 점프 · 드래그 시점 · 클릭 공격 · V 바디 스캔 · ⚡ 재해 이벤트!', 7);
         this.persist();
       }
     }

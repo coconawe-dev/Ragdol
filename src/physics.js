@@ -1,7 +1,7 @@
 // physics.js — 순수 JS Verlet 래그돌 물리 (three.js 의존 없음)
 // 관절 16개(머리·목·몸통·골반·어깨·팔꿈치·손·엉덩이·무릎·발) + 거리 제약 + 바닥/벽/천장 충돌
 
-export const STEP_DT = 1 / 120; // 고정 서브스텝
+export const STEP_DT = 1 / 120; // 고정 서브스텝 (1초에 120회, 장애물 충돌은 서브스텝마다 해소)
 
 export function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
 export function lerp(a, b, t) { return a + (b - a) * t; }
@@ -17,14 +17,15 @@ export function mulberry32(seed) {
 }
 
 // 서 있는 자세 (발바닥 y=0, 정면 +Z)
+// 로컬 좌표계: +Z=얼굴/앞, +Y=위, +X=캐릭터의 왼쪽 (오른손·오른발은 -X 쪽)
 export const STAND_POSE = {
-  footL: [-0.17, 0.095, 0.02], footR: [0.17, 0.095, 0.02],
-  kneeL: [-0.17, 0.53, 0.015], kneeR: [0.17, 0.53, 0.015],
-  hipL: [-0.145, 0.94, 0.0], hipR: [0.145, 0.94, 0.0],
+  footL: [0.17, 0.095, 0.02], footR: [-0.17, 0.095, 0.02],
+  kneeL: [0.17, 0.53, 0.015], kneeR: [-0.17, 0.53, 0.015],
+  hipL: [0.145, 0.94, 0.0], hipR: [-0.145, 0.94, 0.0],
   pelvis: [0, 0.98, 0.0], chest: [0, 1.37, 0.0], neck: [0, 1.545, 0.0], head: [0, 1.73, 0.0],
-  shoulderL: [-0.31, 1.45, 0.0], shoulderR: [0.31, 1.45, 0.0],
-  elbowL: [-0.45, 1.14, 0.06], elbowR: [0.45, 1.14, 0.06],
-  handL: [-0.48, 0.85, 0.13], handR: [0.48, 0.85, 0.13],
+  shoulderL: [0.31, 1.45, 0.0], shoulderR: [-0.31, 1.45, 0.0],
+  elbowL: [0.45, 1.14, 0.06], elbowR: [-0.45, 1.14, 0.06],
+  handL: [0.48, 0.85, 0.13], handR: [-0.48, 0.85, 0.13],
 };
 
 export const NODE_DEFS = [
@@ -91,6 +92,7 @@ export class Ragdoll {
     this.halfX = opts.halfX ?? 5.2;
     this.halfZ = opts.halfZ ?? 5.2;
     this.height = opts.height ?? 6.4;
+    this.obstacles = opts.obstacles || []; // { x, z, r, h, kind }
     this.floorY = 0;
 
     this.nodes = NODE_DEFS.map(([name, group, mass, r]) => ({
@@ -146,6 +148,14 @@ export class Ragdoll {
     this.halfX = stage.halfX;
     this.halfZ = stage.halfZ;
     this.height = stage.height;
+    if (stage.obstacles) this.obstacles = stage.obstacles;
+  }
+
+  // 포즈 애니메이션(걷기·기어가기·플레이어) 상태 — 물리 시뮬레이션 없이 외부에서 노드를 채운다
+  setKinematic() {
+    this.state = 'kin';
+    this.stillTime = 0;
+    this.grabbed = -1; this.grabTarget = null;
   }
 
   reset(x = 0, z = 0, dropY = 0, drop = false) {
@@ -247,7 +257,7 @@ export class Ragdoll {
 
   wake() {
     if (this.frozen) return;
-    if (this.state === 'stand' || this.state === 'rest' || this.state === 'getup') {
+    if (this.state === 'stand' || this.state === 'rest' || this.state === 'getup' || this.state === 'kin') {
       this.state = 'limbo';
       this.stillTime = 0;
       this.getupT = 0;
@@ -259,7 +269,7 @@ export class Ragdoll {
     if (!BREAKABLE_GROUPS.includes(group) || this.broken[group]) return false;
     this.broken[group] = true;
     for (const c of this.constraints) if (c.group === group) c.enabled = false;
-    if (this.state === 'stand' || this.state === 'getup' || this.state === 'rest') this.state = 'limbo';
+    if (this.state === 'stand' || this.state === 'getup' || this.state === 'rest' || this.state === 'kin') this.state = 'limbo';
     return true;
   }
 
@@ -279,7 +289,7 @@ export class Ragdoll {
     for (const n of this.nodes) { v.x += n.x - n.px; v.y += n.y - n.py; v.z += n.z - n.pz; }
     const k = 1 / this.nodes.length / STEP_DT;
     this.rigid = { cx: c.x, cy: c.y, cz: c.z, offs, vx: v.x * k, vy: v.y * k, vz: v.z * k };
-    if (this.state === 'stand' || this.state === 'getup') this.state = 'limbo';
+    if (this.state !== 'limbo') this.state = 'limbo';
   }
 
   unfreezeRigid() {
@@ -293,6 +303,7 @@ export class Ragdoll {
     this.time += dt;
     this.impacts.length = 0;
     if (this.frozen) { this.stepRigid(dt); return; }
+    if (this.state === 'kin') return; // 포즈 상태(외부에서 노드 갱신)
     if (this.state === 'getup') { this.stepGetUp(dt); return; }
 
     const G = this.gravity;
@@ -481,6 +492,37 @@ export class Ragdoll {
         const vx = (n.x - n.px) / dt; n.px = n.x - vx * (1 - fric * 0.024) * dt;
       }
     }
+    // 장애물(분수·나무·벤치·가로등 등) 원기둥 충돌
+    const obs = this.obstacles;
+    if (obs && obs.length) {
+      for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i];
+        if (n.invMass === 0) continue;
+        const r = n.r;
+        for (let k = 0; k < obs.length; k++) {
+          const o = obs[k];
+          if (n.y - r > o.h) continue;
+          const dx = n.x - o.x, dz = n.z - o.z;
+          const rr = o.r + r * 0.85;
+          if (Math.abs(dx) > rr || Math.abs(dz) > rr) continue;
+          const d2 = dx * dx + dz * dz;
+          if (d2 >= rr * rr) continue;
+          const d = Math.sqrt(d2) || 1e-4;
+          const nx = dx / d, nz = dz / d;
+          const vx = (n.x - n.px) / dt, vz = (n.z - n.pz) / dt;
+          const vn = vx * nx + vz * nz; // 바깥쪽이 +
+          n.x = o.x + nx * rr; n.z = o.z + nz * rr;
+          if (vn < -3.2) {
+            this.impacts.push({ node: i, x: o.x + nx * o.r, y: n.y, z: o.z + nz * o.r, nx, ny: 0, nz, speed: -vn, vx, vz, obstacle: o.kind || 'obstacle' });
+            const tvx = vx - vn * nx, tvz = vz - vn * nz;
+            const nvx = tvx * 0.86 + (-vn * rest) * nx, nvz = tvz * 0.86 + (-vn * rest) * nz;
+            n.px = n.x - nvx * dt; n.pz = n.z - nvz * dt;
+          } else if (vn < 0) {
+            n.px = n.x - (vx - vn * nx) * dt; n.pz = n.z - (vz - vn * nz) * dt;
+          }
+        }
+      }
+    }
   }
 
   beginGetUp() {
@@ -489,8 +531,23 @@ export class Ragdoll {
     for (const i of FOOT_IDX) { fx += this.nodes[i].x; fz += this.nodes[i].z; }
     fx *= 0.5; fz *= 0.5;
     const m = 0.55;
-    this.baseX = clamp(fx, -this.halfX + m, this.halfX - m);
-    this.baseZ = clamp(fz, -this.halfZ + m, this.halfZ - m);
+    let bx = clamp(fx, -this.halfX + m, this.halfX - m);
+    let bz = clamp(fz, -this.halfZ + m, this.halfZ - m);
+    // 장애물 안에서 일어나지 않도록 밖으로
+    const obs = this.obstacles;
+    if (obs && obs.length) {
+      for (let it = 0; it < 2; it++) {
+        for (const o of obs) {
+          const dx = bx - o.x, dz = bz - o.z, rr = o.r + 0.55;
+          const d = Math.hypot(dx, dz);
+          if (d < rr) { bx = o.x + (dx / (d || 1)) * rr; bz = o.z + (dz / (d || 1)) * rr; }
+        }
+      }
+      bx = clamp(bx, -this.halfX + m, this.halfX - m);
+      bz = clamp(bz, -this.halfZ + m, this.halfZ - m);
+    }
+    this.baseX = bx;
+    this.baseZ = bz;
     this.state = 'getup';
     this.getupT = 0;
   }

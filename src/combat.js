@@ -1,220 +1,450 @@
-// combat.js — three.js 없이 돌아가는 전투/경제 시뮬레이션 (게임과 테스트가 함께 사용)
+// combat.js — three.js 없이 돌아가는 공원 샌드박스 시뮬레이션 (게임과 테스트가 함께 사용)
+// 다수 AI 더미(걷기·절뚝임·기어가기·도망·기절·래그돌) + 플레이어 이동/점프 + 부위별 부상 + 파괴 오브젝트 + 재해
 import {
-  SKINS, STAGES, WEAPON_BY_ID, WEAPONS, PART_HP, ZONE_MULT, COMBO_WINDOW,
+  SKINS, STAGES, WEAPON_BY_ID, WEAPONS, PART_HP, INJURY, ZONE_MULT, COMBO_WINDOW,
+  PLAYER, DISASTERS, DISASTER_LOCK, SAY_LINES,
   coinGain, koReward, comboMult, defaultSave, sanitizeSave,
 } from './config.js';
-import { Ragdoll, STEP_DT, clamp, mulberry32 } from './physics.js';
+import { Ragdoll, STEP_DT, clamp, mulberry32, lerp } from './physics.js';
+import { getLayout, resolveCircle } from './layout.js';
+import { writeHumanPose, writeCrawlPose, lerpAngle } from './humanoid.js';
 
-export const RESPAWN_DELAY = 2.3; // KO 후 자동 새 더미 투입까지(초)
+export const RESPAWN_DELAY = 2.6;  // KO 후 같은 자리에 새 더미가 나타나기까지(초)
+export const CORPSE_TIME = 6.0;    // KO 시체가 남아 있는 시간(초)
+
+const _tmpDir = { x: 0, y: 0, z: 0 };
+function norm3(x, y, z) { const l = Math.hypot(x, y, z) || 1; return { x: x / l, y: y / l, z: z / l }; }
 
 export class Sandbox {
   constructor(opts = {}) {
     this.save = opts.save ? sanitizeSave(opts.save) : defaultSave();
-    this.rng = mulberry32(opts.seed ?? 20261224);
-    this.stage = STAGES[opts.stage ?? this.save.stage] || STAGES.lab;
+    this.rng = mulberry32(opts.seed ?? 20261225);
+    this.stage = STAGES[opts.stage ?? this.save.stage] || STAGES.park;
+    this.layout = getLayout(this.stage.id);
+    this.obstacles = this.layout.obstacles;
     this.skin = SKINS[opts.skin ?? this.save.skin] || SKINS.crash;
     this.autoRespawn = opts.autoRespawn !== false;
+    this.autoGetUp = true;
     this.events = [];
     this.acc = 0;
-    this.autoGetUp = true;
-    this.dummy = null;
-    this._makeDummy(false);
-  }
-
-  _makeDummy(drop) {
-    const skin = this.skin;
-    this.ragdoll = new Ragdoll({
-      gravity: this.stage.gravity, bounce: this.stage.bounce, friction: this.stage.friction,
-      halfX: this.stage.halfX, halfZ: this.stage.halfZ, height: this.stage.height,
-      x: 0, z: 0,
-    });
-    this.dummy = {
-      alive: true, hp: skin.hp, maxHp: skin.hp, skin,
-      partDmg: { head: 0, armL: 0, armR: 0, legL: 0, legR: 0 },
-      freeze: 0, freezeHold: 0, frozen: false, frozenTime: 0,
-      burning: 0, convulse: 0, shake: 0,
-      koTimer: 0, hitFlash: 0, spawnAnim: 0, grace: 0,
-      lastImpact: new Float64Array(16).fill(-10),
-      hurtTimer: 0,
-      dropIn: !!drop,
+    this.time = 0;
+    this.combo = 0; this.comboTimer = 0; this.bestCombo = 0; this.kills = this.save.kills || 0;
+    this.dummies = []; this._nextId = 1;
+    this.grabbedId = -1;
+    const ps = this.layout.playerStart || { x: 0, z: 0 };
+    this.player = {
+      x: ps.x, z: ps.z, y: 0, vy: 0, vx: 0, vz: 0, speed: 0, facing: Math.PI,
+      onGround: true, jumpQueued: false, radius: PLAYER.radius,
     };
-    this.combo = 0; this.comboTimer = 0; this.bestCombo = 0; this.kills = this.save.kills;
-    if (drop) {
-      this.ragdoll.autoGetUp = true;
-      this._dropIn();
-    } else {
-      this.ragdoll.reset(0, 0, 0, false);
-    }
-    this.ragdoll.setWorld(this.stage);
+    this.moveInput = { x: 0, z: 0 };
+    this.breakables = this.layout.breakables.map((b) => ({ ...b, alive: true }));
+    this.fields = []; // 토네이도 { type, x, z, radius, pull, spin, lift, age, dur, seed }
+    this._bh = null;  // 블랙홀
+    this.pendingMeteors = [];
+    this.disasterCd = { tornado: 0, meteor: 0, blackhole: 0 };
+    this.disasterLock = 0;
+    this._spawnInitial();
   }
 
-  _dropIn() {
-    const rd = this.ragdoll;
-    rd.reset(0, 0, 0, false);
-    const lift = Math.min(2.8, this.stage.height - 3.0);
-    for (const n of rd.nodes) {
-      const p = { x: n.x, y: n.y + lift, z: n.z };
-      n.x = p.x; n.y = p.y; n.z = p.z;
-      n.px = p.x + (this.rng() - 0.5) * 0.01;
-      n.py = p.y + 0.0035;
-      n.pz = p.z;
+  // ── 무대(월드) 설정 ─────────────────────────────────────────
+  _world() {
+    const st = this.stage;
+    return {
+      gravity: st.gravity, bounce: st.bounce, friction: st.friction,
+      halfX: st.halfX, halfZ: st.halfZ, height: st.height, obstacles: this.obstacles,
+    };
+  }
+  dummyCount() { return this.stage.dummyCount ?? 6; }
+  aliveCount() { let n = 0; for (const d of this.dummies) if (d.alive) n++; return n; }
+
+  _freshDummy(x, z, opts = {}) {
+    const skin = this.skin;
+    const rd = new Ragdoll({ ...this._world(), x, z });
+    rd.setWorld(this._world());
+    rd.setKinematic();
+    const seed = this.rng() * 10;
+    const dm = {
+      id: this._nextId++, alive: true, hp: skin.hp, maxHp: skin.hp, skin, skinId: skin.id, rd,
+      partDmg: { head: 0, body: 0, armL: 0, armR: 0, legL: 0, legR: 0 },
+      partState: { head: 'normal', body: 'normal', armL: 'normal', armR: 'normal', legL: 'normal', legR: 'normal' },
+      freeze: 0, freezeHold: 0, frozen: false, frozenTime: 0, burning: 0, convulse: 0, shake: 0,
+      faint: 0, koTimer: 0, corpseT: 0, hitFlash: 0, spawnAnim: opts.drop ? 1 : 0, grace: opts.grace ?? 0.9,
+      hurtTimer: 0, dropIn: !!opts.drop, wasRagdoll: false, fleeAfterGetup: false, threatX: 0, threatZ: 0,
+      lastImpact: new Float64Array(16).fill(-10), lastAnyImpact: -10,
+      ai: {
+        state: 'idle', tx: x, tz: z, waitT: 0.25 + this.rng() * 1.6, phase: this.rng() * 6.28,
+        facing: this.rng() * 6.28, x, z, moveAmt: 0, runAmt: 0, look: 0, fleeT: 0,
+        threatX: 0, threatZ: 0, sayCd: 0.4 + this.rng(), seed, stuckT: 0, wasRagdoll: false,
+      },
+    };
+    writeHumanPose(rd, { x, z, yaw: dm.ai.facing, phase: dm.ai.phase, time: 0 });
+    if (this._bh) rd.attractors.push(this._bh.at);
+    if (opts.drop) {
+      const lift = Math.min(2.6, this.stage.height - 3.0);
+      for (const n of rd.nodes) { n.y += lift; n.px = n.x; n.py = n.y + 0.0035; n.pz = n.z; }
+      rd.state = 'limbo'; rd.stillTime = 0; rd.autoGetUp = true;
+      dm.grace = Math.max(dm.grace, 1.3);
     }
-    rd.state = 'limbo'; rd.stillTime = 0; rd.autoGetUp = true;
-    this.dummy.spawnAnim = 1.0;
-    this.dummy.dropIn = true;
-    this.dummy.grace = 1.3;
+    return dm;
   }
 
-  // ── 더미/스테이지 교체 ────────────────────────────────────
+  _spawnInitial() {
+    const n = this.dummyCount();
+    const pts = this.layout.spawns;
+    const pl = this.player;
+    // 플레이어에서 먼 순서로 고르되 골고루 퍼지게
+    const order = pts.map((p, i) => ({ p, i, d: Math.hypot(p.x - pl.x, p.z - pl.z) })).sort((a, b) => b.d - a.d);
+    const chosen = [];
+    const shuffled = order.slice(0, Math.max(n + 4, Math.ceil(order.length * 0.6)));
+    for (const o of shuffled) { if (chosen.length >= n) break; chosen.push(o.p); }
+    while (chosen.length < n) { const p = pts[chosen.length % pts.length]; chosen.push({ x: p.x + (this.rng() - 0.5) * 2, z: p.z + (this.rng() - 0.5) * 2 }); }
+    for (const p of chosen) {
+      const res = resolveCircle(p.x, p.z, 0.6, this.obstacles, this.stage.halfX - 1, this.stage.halfZ - 1);
+      const dm = this._freshDummy(res.x, res.z, { grace: 1.0 });
+      this.dummies.push(dm);
+      this.events.push({ type: 'spawn', id: dm.id, x: res.x, z: res.z, skinId: dm.skinId, drop: false, initial: true });
+    }
+  }
+
+  // ── 전체 리셋 / 스킨·맵 전환 ─────────────────────────────────
+  resetAll(opts = {}) {
+    const drop = opts.drop !== false;
+    for (const dm of this.dummies) this.events.push({ type: 'remove', id: dm.id, x: dm.rd.center().x, z: dm.rd.center().z });
+    this.dummies.length = 0;
+    // 블랙홀·토네이도·예약 운석 정리
+    if (this._bh) this.blackholeStop();
+    this.fields.length = 0; this.pendingMeteors.length = 0;
+    this._bh = null;
+    for (const b of this.breakables) { b.alive = true; b.hp = b.maxHp; }
+    this.combo = 0; this.comboTimer = 0;
+    this.grabbedId = -1;
+    const ps = this.layout.playerStart || { x: 0, z: 0 };
+    Object.assign(this.player, { x: ps.x, z: ps.z, y: 0, vx: 0, vz: 0, vy: 0, speed: 0, onGround: true, jumpQueued: false, facing: Math.PI });
+    this.moveInput.x = 0; this.moveInput.z = 0;
+    this.events.push({ type: 'resetAll', x: ps.x, z: ps.z, drop });
+    // 새 더미들 (떨어져 등장)
+    const n = this.dummyCount();
+    const pts = this.layout.spawns;
+    for (let i = 0; i < n; i++) {
+      const p = pts[i % pts.length];
+      const jx = p.x + (this.rng() - 0.5) * 1.2, jz = p.z + (this.rng() - 0.5) * 1.2;
+      const res = resolveCircle(jx, jz, 0.6, this.obstacles, this.stage.halfX - 1, this.stage.halfZ - 1);
+      const dm = this._freshDummy(res.x, res.z, { drop: true });
+      this.dummies.push(dm);
+      this.events.push({ type: 'spawn', id: dm.id, x: res.x, z: res.z, skinId: dm.skinId, drop: true });
+    }
+  }
+
   setSkin(skinId) {
     if (!SKINS[skinId]) return false;
     this.skin = SKINS[skinId];
-    this._makeDummy(true);
-    this.events.push({ type: 'respawn', skin: skinId, drop: true });
+    this.resetAll({ drop: true });
+    this.events.push({ type: 'skin', skin: skinId });
     return true;
   }
 
   setStage(stageId) {
     if (!STAGES[stageId]) return false;
     this.stage = STAGES[stageId];
-    this.ragdoll.setWorld(this.stage);
-    // 새 방 중앙으로 새 더미 투입
-    this._makeDummy(true);
-    this.events.push({ type: 'respawn', skin: this.skin.id, drop: true, stage: stageId });
+    this.layout = getLayout(stageId);
+    this.obstacles = this.layout.obstacles;
+    this.resetAll({ drop: true });
+    this.events.push({ type: 'stage', stage: stageId });
     return true;
   }
 
-  resetDummy(drop = true) {
-    this._makeDummy(drop);
-    this.events.push({ type: 'respawn', skin: this.skin.id, drop });
-  }
+  // ── 플레이어 입력 ────────────────────────────────────────────
+  setMoveInput(x, z) { this.moveInput.x = x; this.moveInput.z = z; }
+  requestJump() { this.player.jumpQueued = true; }
 
-  // 새 더미를 다른 위치/높이에서 떨어뜨리기 (연출용)
-  spawnDummy(drop = true, lift = null) {
-    this._makeDummy(false);
-    if (drop) {
-      const rd = this.ragdoll;
-      const h = lift ?? Math.min(2.8, this.stage.height - 3.0);
-      for (const n of rd.nodes) { n.y += h; n.py = n.y + 0.0035; }
-      rd.state = 'limbo'; rd.stillTime = 0; rd.autoGetUp = true;
-      this.dummy.spawnAnim = 1.0; this.dummy.dropIn = true; this.dummy.grace = 1.3;
+  _updatePlayer(dt) {
+    const pl = this.player, P = PLAYER;
+    let ix = this.moveInput.x, iz = this.moveInput.z;
+    const l = Math.hypot(ix, iz);
+    if (l > 1) { ix /= l; iz /= l; }
+    const has = l > 0.02;
+    const tvx = has ? ix * P.speed : 0, tvz = has ? iz * P.speed : 0;
+    const acc = pl.onGround ? P.accel : P.airAccel;
+    const dvx = tvx - pl.vx, dvz = tvz - pl.vz;
+    const dl = Math.hypot(dvx, dvz), step = acc * dt;
+    if (dl <= step || dl < 1e-6) { pl.vx = tvx; pl.vz = tvz; }
+    else { pl.vx += (dvx / dl) * step; pl.vz += (dvz / dl) * step; }
+    if (pl.onGround && pl.jumpQueued) { pl.vy = P.jumpVel; pl.onGround = false; }
+    pl.jumpQueued = false;
+    if (!pl.onGround || pl.y > 0) {
+      pl.vy -= P.gravity * dt;
+      pl.y += pl.vy * dt;
+      if (pl.y <= 0) { pl.y = 0; pl.vy = 0; pl.onGround = true; }
     }
-    this.events.push({ type: 'respawn', skin: this.skin.id, drop });
-  }
-
-  // ── 프레임 업데이트 ───────────────────────────────────────
-  step(dt) {
-    dt = Math.min(dt, 0.05);
-    this.acc += dt;
-    let steps = 0;
-    while (this.acc >= STEP_DT && steps < 8) {
-      this.acc -= STEP_DT;
-      steps++;
-      this._substep(STEP_DT);
+    const nx = pl.x + pl.vx * dt, nz = pl.z + pl.vz * dt;
+    const res = resolveCircle(nx, nz, P.radius, this.obstacles, this.stage.halfX - 0.5, this.stage.halfZ - 0.5);
+    if (dt > 0) {
+      const mvx = (res.x - pl.x) / dt, mvz = (res.z - pl.z) / dt;
+      if (Math.abs(mvx) < Math.abs(pl.vx) - 0.01) pl.vx = mvx;
+      if (Math.abs(mvz) < Math.abs(pl.vz) - 0.01) pl.vz = mvz;
     }
-    if (steps === 8) this.acc = 0;
-    this._status(dt);
+    pl.x = res.x; pl.z = res.z;
+    pl.speed = Math.hypot(pl.vx, pl.vz);
   }
 
-  _substep(dt) {
-    const rd = this.ragdoll, dm = this.dummy;
-    if (dm.alive) rd.autoGetUp = this.autoGetUp && !dm.frozen && dm.freeze < 0.25 && dm.burning <= 0 && dm.convulse <= 0;
-    else rd.autoGetUp = false;
-    rd.step(dt);
-    // 충돌 이벤트 처리 (벽/바닥 충돌 데미지, 얼음 깨짐)
-    if (rd.impacts.length) {
-      for (const im of rd.impacts) {
-        dm.shake = Math.max(dm.shake, Math.min(1, im.speed / 14));
-        this.events.push({ type: 'collision', x: im.x, y: im.y, z: im.z, nx: im.nx, ny: im.ny, nz: im.nz, speed: im.speed, node: im.node, frozen: !!im.frozen });
-        if (im.speed > 6.5) {
-          if (dm.frozen && im.speed > 8.5) {
-            this._shatter({ x: im.x, y: im.y, z: im.z }, { nx: im.nx, ny: im.ny, nz: im.nz }, 'wall');
-            continue;
-          }
-          if (dm.alive && dm.grace <= 0) {
-            const lastNode = dm.lastImpact[im.node] ?? -10;
-            if (rd.time - lastNode > 0.28 && rd.time - (dm.lastAnyImpact ?? -10) > 0.12) {
-              dm.lastImpact[im.node] = rd.time;
-              dm.lastAnyImpact = rd.time;
-              const dmg = Math.min(16, (im.speed - 6.5) * 0.9);
-              if (dmg >= 1) {
-                const p = { x: im.x, y: im.y + 0.05, z: im.z };
-                this.applyHit({
-                  point: p,
-                  dir: { x: -im.nx, y: 0.05, z: -im.nz },
-                  damage: dmg, impulse: 0, up: 0, radius: 0.35,
-                  source: 'collision', silentImpulse: true, noCrit: true,
-                });
-              }
-            }
-          }
+  // ── 부상 시스템 ──────────────────────────────────────────────
+  partMax(dm, part) {
+    const base = PART_HP[part] || 50;
+    const scale = Math.max(0.6, dm.maxHp / 100);
+    const skinMul = dm.skinId === 'robot' ? 1.7 : dm.skinId === 'wood' ? 1.15 : 1;
+    return base * scale * skinMul;
+  }
+
+  partStatus(dm, part) {
+    if (part !== 'body' && dm.rd.broken[part]) return 'destroyed';
+    const r = (dm.partDmg[part] || 0) / this.partMax(dm, part);
+    if (part === 'body') return r >= INJURY.fracture ? 'fractured' : r >= INJURY.bruise ? 'bruised' : 'normal';
+    if (r >= INJURY.destroyed) return 'destroyed';
+    if (r >= INJURY.fracture) return 'fractured';
+    if (r >= INJURY.bruise) return 'bruised';
+    return 'normal';
+  }
+
+  _refreshPartState(dm, part, node, opts = {}) {
+    let nw = this.partStatus(dm, part);
+    if (part === 'head' && dm.rd.broken.head) nw = 'destroyed';
+    const prev = dm.partState[part];
+    if (nw === prev) return false;
+    dm.partState[part] = nw;
+    const c = dm.rd.center();
+    this.events.push({
+      type: 'injury', id: dm.id, part, prev, state: nw,
+      x: node ? node.x : c.x, y: (node ? node.y : c.y) + 0.25, z: node ? node.z : c.z,
+    });
+    if (!opts.silent && nw === 'fractured') {
+      const kind = part.startsWith('leg') ? 'leg' : part.startsWith('arm') ? 'arm' : 'head';
+      this._say(dm, kind, undefined, true);
+      if (part === 'head' && dm.alive && !dm.frozen) this._faint(dm, 2.3 + this.rng() * 1.0);
+    }
+    return true;
+  }
+
+  _faint(dm, secs) {
+    if (!dm.alive || dm.frozen) return;
+    const c = dm.rd.center();
+    if (dm.faint <= 0) {
+      dm.faint = secs;
+      this.events.push({ type: 'faint', id: dm.id, x: c.x, y: c.y + 0.6, z: c.z });
+      this._say(dm, 'faint', undefined, true);
+    } else dm.faint = Math.max(dm.faint, secs);
+    dm.rd.wake();
+  }
+
+  resetPartDmg(dm) {
+    for (const k of Object.keys(dm.partDmg)) dm.partDmg[k] = 0;
+    for (const k of Object.keys(dm.partState)) dm.partState[k] = 'normal';
+  }
+
+  // ── 말풍선 / 도망 ────────────────────────────────────────────
+  _say(dm, kind, textOverride, force = false) {
+    if (!force && dm.ai.sayCd > 0) return;
+    const lines = SAY_LINES[kind];
+    if (!lines || !lines.length) return;
+    const text = textOverride || lines[(this.rng() * lines.length) | 0];
+    dm.ai.sayCd = 1.7 + this.rng() * 1.7;
+    const c = dm.rd.center();
+    this.events.push({ type: 'say', id: dm.id, text, kind, x: c.x, y: c.y + 0.95, z: c.z });
+  }
+
+  flee(dm, tx, tz, opts = {}) {
+    if (!dm.alive || dm.frozen) return;
+    dm.threatX = tx; dm.threatZ = tz;
+    const rd = dm.rd;
+    if (rd.state !== 'kin' && rd.state !== 'stand') { dm.fleeAfterGetup = true; return; }
+    if (dm.faint > 0) { dm.fleeAfterGetup = true; return; }
+    const ai = dm.ai;
+    const was = ai.state;
+    ai.threatX = tx; ai.threatZ = tz;
+    ai.state = 'flee';
+    ai.fleeT = Math.max(ai.fleeT, 2.6 + this.rng() * 2.0);
+    if (was !== 'flee' && !opts.silent) this._say(dm, 'flee');
+    this.events.push({ type: 'flee', id: dm.id });
+  }
+
+  _alertNear(x, z, radius, silentChance = 0.5) {
+    for (const dm of this.dummies) {
+      if (!dm.alive || dm.frozen) continue;
+      const d = Math.hypot(dm.ai.x - x, dm.ai.z - z);
+      if (d < radius) this.flee(dm, x, z, { silent: this.rng() < silentChance });
+    }
+  }
+
+  // ── AI 이동 ──────────────────────────────────────────────────
+  _pickWaypoint(dm) {
+    const ai = dm.ai;
+    const wps = this.layout.waypoints;
+    const maxR = ai.state === 'walk' ? (dm.partState.legL === 'fractured' && dm.partState.legR === 'fractured' ? 7 : 14) : 14;
+    let best = null, bestScore = -1;
+    for (let k = 0; k < 10; k++) {
+      const p = wps[(this.rng() * wps.length) | 0];
+      if (!p) continue;
+      const d = Math.hypot(p.x - ai.x, p.z - ai.z);
+      if (d < 2.4 || d > maxR) continue;
+      const score = this.rng();
+      if (score > bestScore) { bestScore = score; best = p; }
+    }
+    if (!best) best = wps[(this.rng() * wps.length) | 0] || { x: 0, z: 0 };
+    ai.tx = best.x; ai.tz = best.z; ai.stuckT = 0;
+  }
+
+  _moveAI(dm, dirX, dirZ, speed, dt) {
+    const ai = dm.ai;
+    const lim = 1.2;
+    const halfX = this.stage.halfX - lim, halfZ = this.stage.halfZ - lim;
+    let mx = dirX, mz = dirZ;
+    // 장애물 회피 스티어링
+    for (let i = 0; i < this.obstacles.length; i++) {
+      const o = this.obstacles[i];
+      const ox = ai.x - o.x, oz = ai.z - o.z;
+      const rr = o.r + 1.25;
+      if (Math.abs(ox) > rr || Math.abs(oz) > rr) continue;
+      const d = Math.hypot(ox, oz);
+      if (d < rr && d > 1e-3) {
+        const w = (rr - d) / rr;
+        mx += (ox / d) * w * 2.0; mz += (oz / d) * w * 2.0;
+      }
+    }
+    // 다른 더미와 겹치지 않게
+    for (const od of this.dummies) {
+      if (od === dm || !od.alive || od.rd.state !== 'kin') continue;
+      const dx = ai.x - od.ai.x, dz = ai.z - od.ai.z;
+      if (Math.abs(dx) > 1.1 || Math.abs(dz) > 1.1) continue;
+      const d = Math.hypot(dx, dz);
+      if (d < 1.05 && d > 1e-3) { mx += (dx / d) * (1.05 - d) * 1.8; mz += (dz / d) * (1.05 - d) * 1.8; }
+    }
+    // 경계 근처면 안쪽으로
+    if (ai.x > halfX - 1.2) mx -= (ai.x - (halfX - 1.2)) * 1.2;
+    if (ai.x < -halfX + 1.2) mx -= (ai.x + (halfX - 1.2)) * 1.2;
+    if (ai.z > halfZ - 1.2) mz -= (ai.z - (halfZ - 1.2)) * 1.2;
+    if (ai.z < -halfZ + 1.2) mz -= (ai.z + (halfZ - 1.2)) * 1.2;
+    const l = Math.hypot(mx, mz) || 1; mx /= l; mz /= l;
+    const nx = ai.x + mx * speed * dt, nz = ai.z + mz * speed * dt;
+    const res = resolveCircle(nx, nz, 0.42, this.obstacles, this.stage.halfX - 0.8, this.stage.halfZ - 0.8);
+    const movedX = res.x - ai.x, movedZ = res.z - ai.z;
+    const moved = Math.hypot(movedX, movedZ);
+    ai.x = res.x; ai.z = res.z;
+    if (moved > 1e-5) ai.facing = lerpAngle(ai.facing, Math.atan2(movedX, movedZ), Math.min(1, dt * 8));
+    return moved;
+  }
+
+  _updateAI(dt) {
+    const pl = this.player;
+    for (const dm of this.dummies) {
+      const ai = dm.ai, rd = dm.rd;
+      if (ai.sayCd > 0) ai.sayCd -= dt;
+      if (!dm.alive) continue;
+      if (dm.frozen) continue;
+      if (rd.state === 'stand') {
+        // 일어나기 완료 → 포즈(kin) 상태로 전환
+        ai.x = rd.baseX; ai.z = rd.baseZ; ai.facing = 0;
+        rd.setKinematic();
+        if (dm.wasRagdoll) {
+          dm.wasRagdoll = false;
+          if (this.rng() < 0.6) this._say(dm, 'wake');
+        }
+        // 맞아서 쓰러졌다 일어났으면 놀라서 도망
+        if (dm.fleeAfterGetup && dm.faint <= 0) {
+          dm.fleeAfterGetup = false;
+          this.flee(dm, dm.threatX, dm.threatZ, { silent: false });
         }
       }
+      if (rd.state !== 'kin') continue;
+
+      const st = dm.partState;
+      const legBadL = st.legL === 'fractured' || st.legL === 'destroyed';
+      const legBadR = st.legR === 'fractured' || st.legR === 'destroyed';
+      const badLegs = (legBadL ? 1 : 0) + (legBadR ? 1 : 0);
+      const crawl = badLegs >= 2 || (st.legL === 'destroyed' && st.legR !== 'normal') || (st.legR === 'destroyed' && st.legL !== 'normal');
+      let limpSide = 0, limpAmt = 0;
+      if (!crawl) {
+        if (badLegs === 1) { limpSide = legBadL ? -1 : 1; limpAmt = 1; }
+        else if (st.legL === 'bruised') { limpSide = -1; limpAmt = 0.45; }
+        else if (st.legR === 'bruised') { limpSide = 1; limpAmt = 0.45; }
+      }
+      const limping = limpAmt > 0.5;
+      const armBadL = st.armL === 'fractured' || st.armL === 'destroyed';
+      const armBadR = st.armR === 'fractured' || st.armR === 'destroyed';
+      const headBad = st.head === 'fractured';
+
+      // 화염: 불붙으면 허우적 도망
+      if (dm.burning > 0 && ai.state !== 'flee') {
+        ai.state = 'flee'; ai.fleeT = Math.max(ai.fleeT, 1.2);
+        ai.threatX = pl.x; ai.threatZ = pl.z;
+        this._say(dm, 'burn', undefined, true);
+      }
+
+      if (ai.state === 'flee') {
+        ai.fleeT -= dt;
+        let dx = ai.x - ai.threatX, dz = ai.z - ai.threatZ;
+        let d = Math.hypot(dx, dz);
+        if (d < 0.25) { const a = this.rng() * 6.28; dx = Math.sin(a); dz = Math.cos(a); d = 1; }
+        let dirX = dx / d, dirZ = dz / d;
+        // 허둥지둥 좌우로 살짝 휘청
+        const wob = Math.sin(this.time * 3.1 + ai.seed) * 0.35;
+        const cs = Math.cos(wob), sn = Math.sin(wob);
+        const rx = dirX * cs - dirZ * sn, rz = dirX * sn + dirZ * cs;
+        const baseRun = crawl ? 0.85 : limping ? 2.35 : 4.7;
+        const sp = baseRun * (headBad ? 0.88 : 1);
+        const moved = this._moveAI(dm, rx, rz, sp, dt);
+        if (moved < sp * dt * 0.25 && d < 6) {
+          // 막히면 살짝 옆으로
+          ai.threatX += (this.rng() - 0.5) * 2.5; ai.threatZ += (this.rng() - 0.5) * 2.5;
+        }
+        ai.moveAmt = 1; ai.runAmt = crawl ? 0.25 : limping ? 0.55 : 1;
+        ai.look = 0;
+        if (ai.sayCd <= 0 && this.rng() < dt * 0.4) this._say(dm, 'flee');
+        if (ai.fleeT <= 0) { ai.state = 'idle'; ai.waitT = 0.4 + this.rng() * 0.9; }
+      } else if (ai.state === 'walk') {
+        const dx = ai.tx - ai.x, dz = ai.tz - ai.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist < 0.55) { ai.state = 'idle'; ai.waitT = 1.0 + this.rng() * 2.4; ai.moveAmt = 0; ai.runAmt = 0; }
+        else {
+          const dirX = dx / dist, dirZ = dz / dist;
+          const walkSp = (crawl ? 0.68 : limping ? 1.05 : 1.55) * (headBad ? 0.86 : 1);
+          const moved = this._moveAI(dm, dirX, dirZ, walkSp, dt);
+          ai.stuckT += moved < walkSp * dt * 0.3 ? dt : -dt * 2;
+          if (ai.stuckT > 0.9) { this._pickWaypoint(dm); ai.stuckT = 0; }
+          ai.moveAmt = 1; ai.runAmt = crawl ? 0.12 : limping ? 0.25 : 0.15;
+          ai.look = lerp(ai.look, 0, Math.min(1, dt * 4));
+        }
+      } else {
+        ai.waitT -= dt; ai.moveAmt = 0; ai.runAmt = 0;
+        ai.look = Math.sin(this.time * 1.5 + ai.seed) * 0.75;
+        if (ai.waitT <= 0) { this._pickWaypoint(dm); ai.state = 'walk'; }
+      }
+
+      // 플레이어가 바짝 다가오면 살짝 놀라 도망
+      if (ai.state !== 'flee' && dm.burning <= 0) {
+        const pd = Math.hypot(ai.x - pl.x, ai.z - pl.z);
+        if (pd < 1.55) { this.flee(dm, pl.x, pl.z); }
+      }
+
+      // ── 포즈 ──
+      const moving = ai.moveAmt > 0;
+      ai.phase += dt * (moving ? lerp(7.2, 11.5, ai.runAmt || 0) : 1.5) * (crawl ? 0.85 : 1);
+      if (crawl) {
+        writeCrawlPose(rd, { x: ai.x, z: ai.z, yaw: ai.facing, phase: ai.phase, time: this.time, look: ai.look * 0.5, armL: armBadL, armR: armBadR });
+      } else {
+        writeHumanPose(rd, {
+          x: ai.x, z: ai.z, yaw: ai.facing, phase: ai.phase, time: this.time,
+          walk: ai.moveAmt, run: ai.runAmt || 0, look: ai.look,
+          limpSide, limpAmt,
+          panic: ai.state === 'flee' && !crawl,
+          armL: armBadL ? 'limp' : undefined,
+          armR: armBadR ? 'limp' : undefined,
+        });
+      }
     }
   }
 
-  _status(dt) {
-    const dm = this.dummy, rd = this.ragdoll;
-    if (dm.hitFlash > 0) dm.hitFlash = Math.max(0, dm.hitFlash - dt * 5);
-    if (dm.shake > 0) dm.shake = Math.max(0, dm.shake - dt * 2.4);
-    if (dm.spawnAnim > 0) dm.spawnAnim = Math.max(0, dm.spawnAnim - dt * 1.6);
-    if (dm.convulse > 0) dm.convulse = Math.max(0, dm.convulse - dt);
-    if (dm.hurtTimer > 0) dm.hurtTimer = Math.max(0, dm.hurtTimer - dt);
-    if (dm.grace > 0) dm.grace = Math.max(0, dm.grace - dt);
-
-    // 콤보 타이머
-    if (this.comboTimer > 0) {
-      this.comboTimer -= dt;
-      if (this.comboTimer <= 0) { this.combo = 0; this.comboTimer = 0; this.events.push({ type: 'comboEnd' }); }
-    }
-
-    if (dm.alive) {
-      // 얼기 진행/해동
-      if (dm.freezeHold > 0) {
-        dm.freezeHold -= dt;
-      } else if (!dm.frozen && dm.freeze > 0) {
-        dm.freeze = Math.max(0, dm.freeze - dt * 0.28);
-      } else if (dm.frozen) {
-        dm.frozenTime += dt;
-        if (dm.frozenTime > 6.0) {
-          dm.frozen = false; dm.freeze = 0.25; dm.frozenTime = 0;
-          rd.unfreezeRigid(); rd.frozenShake = 0;
-          this.events.push({ type: 'thaw' });
-        }
-      }
-      if (dm.frozen) rd.frozenShake = Math.max(0, 1 - dm.frozenTime * 0.25) + (dm.shake || 0);
-      // 반쯤 얼었을 때 둔화
-      if (!dm.frozen && dm.freeze > 0.15) {
-        const k = 1 - Math.min(0.75, dm.freeze * 0.75) * 0.25;
-        for (const n of rd.nodes) { n.px += (n.x - n.px) * (1 - k) * 2.2; n.pz += (n.z - n.pz) * (1 - k) * 2.2; n.py += (n.y - n.py) * (1 - k) * 2.2; }
-      }
-      // 불타는 중 (도트 + 허우적)
-      if (dm.burning > 0) {
-        dm.burning -= dt;
-        dm.burnTick = (dm.burnTick || 0) + dt;
-        if (dm.burnTick >= 0.25) {
-          dm.burnTick -= 0.25;
-          const dps = (WEAPON_BY_ID.flame.burnDps * 0.25) * (dm.skin.id === 'wood' ? 1.6 : 1.0);
-          this._damageDirect(dps, 'body', { source: 'burn', noCombo: true });
-        }
-        // 불붙어 허우적: 위로 살짝 뜨고 무작위로 뒤척
-        if (rd.state === 'stand') rd.wake();
-        rd.addVelocity((this.rng() - 0.5) * 1.2 * dt * 4, 2.2 * dt * 4, (this.rng() - 0.5) * 1.2 * dt * 4);
-        dm.shake = Math.max(dm.shake, 0.35);
-      }
-      // 전기 경련 중 미세 떨림
-      if (dm.convulse > 0 && rd.state === 'stand') rd.wake();
-    } else if (dm.koTimer > 0) {
-      dm.koTimer -= dt;
-      if (dm.koTimer <= 0 && this.autoRespawn) {
-        this.spawnDummy(true);
-      }
-    }
-  }
-
-  // ── 데미지 계산 ───────────────────────────────────────────
-  nearestNode(point) {
-    const rd = this.ragdoll;
+  // ── 데미지 / 타격 ────────────────────────────────────────────
+  nearestNode(dm, point) {
+    const rd = dm.rd;
     let bi = 0, bd = 1e9;
     for (let i = 0; i < rd.nodes.length; i++) {
       const n = rd.nodes[i];
@@ -224,13 +454,13 @@ export class Sandbox {
     return { i: bi, d: Math.max(0, bd), node: rd.nodes[bi] };
   }
 
-  distTo(point) { return this.nearestNode(point).d; }
-
-  partHp(part) {
-    const base = PART_HP[part] || 50;
-    const scale = Math.max(0.6, this.dummy.maxHp / 100);
-    const skinMul = this.dummy.skin.id === 'robot' ? 1.7 : this.dummy.skin.id === 'wood' ? 1.15 : 1;
-    return base * scale * skinMul;
+  nearestDummyTo(point, maxDist = 99) {
+    let best = null, bd = maxDist;
+    for (const dm of this.dummies) {
+      const near = this.nearestNode(dm, point);
+      if (near.d < bd) { bd = near.d; best = dm; }
+    }
+    return best;
   }
 
   _addCombo() {
@@ -250,9 +480,8 @@ export class Sandbox {
     return amount;
   }
 
-  // 직접 HP 데미지 (도트 등, 부위/콤보 없음)
-  _damageDirect(amount, part, opts = {}) {
-    const dm = this.dummy;
+  // 직접 HP 데미지 (도트·빔 등)
+  _damageDirect(dm, amount, part, opts = {}) {
     if (!dm.alive || !(amount > 0)) return 0;
     const dealt = Math.min(dm.hp, amount);
     dm.hp = Math.max(0, dm.hp - dealt);
@@ -260,46 +489,57 @@ export class Sandbox {
     dm.hurtTimer = 0.5;
     const coins = this._gainCoins(coinGain(dealt, opts.noCombo ? 1 : this.combo, dm.skin.coinMult), null, null, null);
     if (!opts.noCombo) this._addCombo();
-    const c = this.ragdoll.center();
-    if (dealt > 0.4) this.events.push({ type: 'dot', amount: dealt, x: c.x, y: c.y + 0.6, z: c.z, source: opts.source });
-    if (dm.hp <= 0) this._kill({ x: c.x, y: c.y, z: c.z }, opts.source);
+    if (opts.addPartDmg && part && dm.partDmg[part] !== undefined) {
+      dm.partDmg[part] += amount;
+      if (part !== 'body' && !dm.rd.broken[part] && dm.partDmg[part] >= this.partMax(dm, part)) {
+        if (dm.rd.breakGroup(part)) {
+          this.events.push({ type: 'break', id: dm.id, part, x: dm.rd.center().x, y: dm.rd.center().y, z: dm.rd.center().z, coins: 0 });
+        }
+      }
+      this._refreshPartState(dm, part);
+    }
+    const c = dm.rd.center();
+    if (dealt > 0.4) this.events.push({ type: 'dot', id: dm.id, amount: dealt, x: c.x, y: c.y + 0.6, z: c.z, source: opts.source });
+    if (dm.hp <= 0) this._kill(dm, { x: c.x, y: c.y, z: c.z }, opts.source);
     return dealt;
   }
 
-  applyHit(hit) {
-    const rd = this.ragdoll, dm = this.dummy;
+  applyHit(dm, hit) {
+    const rd = dm.rd;
     const point = hit.point;
     const dir = hit.dir || { x: 0, y: 1, z: 0 };
-    let dl = Math.hypot(dir.x, dir.y, dir.z) || 1;
+    const dl = Math.hypot(dir.x, dir.y, dir.z) || 1;
     const d = { x: dir.x / dl, y: dir.y / dl, z: dir.z / dl };
     const imp = hit.impulse || 0;
     const up = hit.up || 0;
 
-    // 임펄스 적용 (죽은 더미/얼어붙은 더미에도 전달 가능)
     let impulseApplied = 0;
     if (!hit.silentImpulse && (imp > 0 || up > 0)) {
       if (dm.frozen) {
-        // 얼어붙은 더미는 강체를 민다
-        if (imp > 0) {
+        if (imp > 0 && rd.rigid) {
           const dv = imp / 6.5;
           rd.rigid.vx += d.x * dv; rd.rigid.vy += d.y * dv + up / 6.5; rd.rigid.vz += d.z * dv;
         }
       } else {
+        const wasKin = rd.state === 'kin' || rd.state === 'stand';
         impulseApplied = rd.impulseAt(point, d.x * imp, d.y * imp + up, d.z * imp, hit.radius ?? 0.55, true);
+        if (wasKin && dm.alive) {
+          dm.wasRagdoll = true;
+          dm.ai.moveAmt = 0;
+          dm.ai.state = 'idle'; dm.ai.fleeT = 0;
+        }
       }
     }
-    if (!dm.alive) {
-      return { dealt: 0, ko: false, dead: true, coins: 0, impulseApplied };
-    }
+    if (!dm.alive) return { dealt: 0, ko: false, dead: true, coins: 0, impulseApplied };
 
-    const near = this.nearestNode(point);
+    const near = this.nearestNode(dm, point);
     const part = hit.part || near.node.group;
     const zone = ZONE_MULT[part] ?? 1;
-    let dmg = hit.damage || 0;
+    const dmg = hit.damage || 0;
 
     // 얼어붙은 더미 → 깨짐!
     if (dm.frozen && !hit.noShatter && (dmg >= 6 || imp >= 6 || up >= 6)) {
-      return this._shatter(point, d, hit.source || 'shatter', dmg, part, hit);
+      return this._shatter(dm, point, d, hit.source || 'shatter', dmg, part, hit);
     }
 
     let crit = false;
@@ -310,22 +550,30 @@ export class Sandbox {
     let dealt = dmg * zone * (crit ? 1.5 : 1);
     const wasAlive = dm.alive;
     dealt = Math.min(dm.hp, dealt);
-    if (dealt <= 0 && !hit.noCombo) return { dealt: 0, ko: false, coins: 0, impulseApplied };
+    if (dealt <= 0 && !hit.noCombo && dmg <= 0) return { dealt: 0, ko: false, coins: 0, impulseApplied };
 
     dm.hp = Math.max(0, dm.hp - dealt);
     dm.hitFlash = Math.min(0.8, 0.32 + dealt / 75);
     dm.hurtTimer = 0.55;
     dm.shake = Math.max(dm.shake, Math.min(1, (dmg + imp * 0.4) / 60));
     this.save.totalDamage += dealt;
+    // 타격을 맞으면 즉시 래그돌로 전환
+    if (dmg > 0 && (rd.state === 'kin' || rd.state === 'stand') && !rd.frozen) {
+      rd.wake(); dm.wasRagdoll = true;
+      dm.ai.moveAmt = 0; dm.ai.state = 'idle'; dm.ai.fleeT = 0;
+    }
 
-    // 부위 파손
+    // 부위 피해 누적 → 부상 단계 / 부위 분리
     let broke = null;
-    const group = near.node.group;
-    if (group !== 'body' && PART_HP[group] !== undefined) {
-      // 부위 데미지는 부위 배율 적용 전 원 데미지 기준
-      dm.partDmg[group] = (dm.partDmg[group] || 0) + dmg;
-      if (!rd.broken[group] && dm.partDmg[group] >= this.partHp(group)) {
-        if (rd.breakGroup(group)) broke = group;
+    if (dmg > 0) {
+      dm.partDmg[part] = (dm.partDmg[part] || 0) + dmg;
+      if (part !== 'body' && !rd.broken[part] && dm.partDmg[part] >= this.partMax(dm, part)) {
+        if (rd.breakGroup(part)) broke = part;
+      }
+      this._refreshPartState(dm, part, near.node);
+      if (broke) {
+        dm.partState[part] = 'destroyed';
+        this.events.push({ type: 'injury', id: dm.id, part, prev: 'fractured', state: 'destroyed', x: near.node.x, y: near.node.y + 0.25, z: near.node.z });
       }
     }
 
@@ -336,28 +584,41 @@ export class Sandbox {
       if (broke) coins += Math.round(12 * dm.skin.coinMult);
       this._gainCoins(coins, point.x, point.y, point.z);
 
-      const ev = {
-        type: 'hit', x: point.x, y: point.y, z: point.z,
-        dx: d.x, dy: d.y, dz: d.z,
-        dealt, damage: dmg, crit, part, group, broke, coins, source: hit.source || 'hit',
-        impulse: imp, combo: this.combo, comboMult: comboMultNow,
+      this.events.push({
+        type: 'hit', id: dm.id, skinId: dm.skinId, x: point.x, y: point.y, z: point.z,
+        dx: d.x, dy: d.y, dz: d.z, dealt, damage: dmg, crit, part, group: part, broke, coins,
+        source: hit.source || 'hit', impulse: imp, combo: this.combo, comboMult: comboMultNow,
         hp: dm.hp, maxHp: dm.maxHp,
-      };
-      this.events.push(ev);
-      if (broke) this.events.push({ type: 'break', part: broke, x: near.node.x, y: near.node.y, z: near.node.z, coins: Math.round(12 * dm.skin.coinMult) });
+      });
+      if (broke) this.events.push({ type: 'break', id: dm.id, skinId: dm.skinId, part: broke, x: near.node.x, y: near.node.y, z: near.node.z, coins: Math.round(12 * dm.skin.coinMult) });
 
       let ko = false;
-      if (dm.hp <= 0 && wasAlive) {
-        if (broke && group === 'head') this._addCombo();
-        ko = this._kill(point, hit.source || 'hit', dmg);
+      if ((dm.hp <= 0 || broke === 'head') && wasAlive) {
+        if (broke && part === 'head') this._addCombo();
+        ko = this._kill(dm, point, hit.source || 'hit', dmg);
+      } else {
+        // 맞은 순간 짧은 비명 말풍선 (골절·기절·연소 등 이미 외친 경우는 sayCd로 걸러짐)
+        if (dm.alive && !dm.frozen && this.rng() < 0.55) this._say(dm, 'pain');
+        // 머리 강타 → 잠시 기절
+        if (part === 'head' && dmg >= 15 && dm.alive && !dm.frozen) this._faint(dm, 2.4 + this.rng() * 1.4);
+        // 살아있으면 도망 준비
+        if (dm.alive) {
+          dm.fleeAfterGetup = true;
+          dm.threatX = hit.fromX ?? this.player.x;
+          dm.threatZ = hit.fromZ ?? this.player.z;
+        }
       }
+      // 주변 더미 놀라 도망
+      this._alertNear(point.x, point.z, hit.alertRadius ?? 5.5, 0.55);
       return { dealt, crit, part, broke, ko, coins, impulseApplied, combo: this.combo };
     }
+    // 순수 넉백(데미지 0)
+    if (hit.alertRadius) this._alertNear(point.x, point.z, hit.alertRadius, 0.6);
     return { dealt: 0, ko: false, coins: 0, impulseApplied };
   }
 
-  _shatter(point, dir, source, baseDmg = 0, part = 'body', hit = {}) {
-    const rd = this.ragdoll, dm = this.dummy;
+  _shatter(dm, point, dir, source, baseDmg = 0, part = 'body', hit = {}) {
+    const rd = dm.rd;
     rd.unfreezeRigid(); rd.frozenShake = 0;
     dm.frozen = false; dm.freeze = 0; dm.frozenTime = 0;
     if (!dm.alive) return { dealt: 0, ko: false, coins: 0, shatter: true };
@@ -368,84 +629,247 @@ export class Sandbox {
     dm.hitFlash = 1;
     this._addCombo();
     const coins = this._gainCoins(coinGain(dealt, this.combo, dm.skin.coinMult) + Math.round(25 * dm.skin.coinMult), point.x, point.y, point.z);
-    // 얼음 조각: 팔다리 분리
-    for (const g of ['armL', 'armR']) rd.breakGroup(g);
-    if (dealt > 0 && dm.hp > dm.maxHp * 0.4) rd.breakGroup(this.rng() < 0.5 ? 'legL' : 'legR');
+    const brokenNow = [];
+    for (const g of ['armL', 'armR']) if (rd.breakGroup(g)) brokenNow.push(g);
+    if (dealt > 0 && dm.hp > dm.maxHp * 0.4) { const g = this.rng() < 0.5 ? 'legL' : 'legR'; if (rd.breakGroup(g)) brokenNow.push(g); }
+    for (const g of brokenNow) {
+      dm.partDmg[g] = Math.max(dm.partDmg[g], this.partMax(dm, g));
+      dm.partState[g] = 'destroyed';
+      this.events.push({ type: 'injury', id: dm.id, part: g, prev: 'fractured', state: 'destroyed', x: point.x, y: point.y + 0.2, z: point.z });
+    }
+    dm.wasRagdoll = true;
     this.events.push({
-      type: 'shatter', x: point.x, y: point.y, z: point.z, dx: dir.x, dy: dir.y, dz: dir.z,
+      type: 'shatter', id: dm.id, skinId: dm.skinId, x: point.x, y: point.y, z: point.z, dx: dir.x, dy: dir.y, dz: dir.z,
       dealt, coins, combo: this.combo, source,
     });
     let ko = false;
-    if (dm.hp <= 0) ko = this._kill(point, 'shatter');
-    return { dealt, ko, coins, shatter: true, combo: this.combo };
+    if (dm.hp <= 0) ko = this._kill(dm, point, 'shatter');
+    else { dm.fleeAfterGetup = true; dm.threatX = this.player.x; dm.threatZ = this.player.z; }
+    return { dealt, ko, coins, shatter: true, combo: this.combo, impulseApplied: 0 };
   }
 
-  _kill(point, source, overkill = 0) {
-    const rd = this.ragdoll, dm = this.dummy;
+  _kill(dm, point, source, overkill = 0) {
+    const rd = dm.rd;
     if (!dm.alive) return false;
     dm.alive = false;
     dm.hp = 0;
-    dm.frozen = false; dm.burning = 0; dm.freeze = 0;
+    dm.frozen = false; dm.burning = 0; dm.freeze = 0; dm.faint = 0;
     rd.unfreezeRigid();
     rd.autoGetUp = false;
     rd.breakAll();
-    // 시체가 살짝 튀어오르도록 분리된 조각들에 약한 위쪽 속도
+    for (const g of ['head', 'armL', 'armR', 'legL', 'legR']) {
+      dm.partDmg[g] = Math.max(dm.partDmg[g], this.partMax(dm, g));
+      dm.partState[g] = 'destroyed';
+    }
+    if (this.grabbedId === dm.id) this.grabbedId = -1;
     for (const n of rd.nodes) { n.py += (0.8 + this.rng() * 1.2) * STEP_DT; }
     const reward = koReward(dm.skin);
     this.save.kills = (this.save.kills || 0) + 1;
     this.kills = this.save.kills;
     this._gainCoins(reward, point.x, point.y + 0.3, point.z);
     this.comboTimer = COMBO_WINDOW;
-    const center = { x: point.x, y: point.y, z: point.z };
     dm.koTimer = this.autoRespawn ? RESPAWN_DELAY : 0;
+    dm.corpseT = 0;
     this.events.push({
-      type: 'ko', x: center.x, y: center.y, z: center.z,
+      type: 'ko', id: dm.id, skinId: dm.skinId, x: point.x, y: point.y, z: point.z,
       reward, combo: this.combo, comboMult: comboMult(this.combo), source,
-      x0: center.x, y0: center.y, z0: center.z,
     });
     return true;
   }
 
-  // ── 범위 폭발 ─────────────────────────────────────────────
-  explode(opts) {
-    const c = opts;
-    const rd = this.ragdoll, dm = this.dummy;
-    const radius = opts.radius || 2.6;
-    const near = this.nearestNode({ x: c.x, y: c.y, z: c.z });
-    const dist = near.d; // 표면까지 거리
-    const falloff = clamp(1 - dist / (radius * 1.12), 0, 1);
-    let res = { dealt: 0, ko: false, coins: 0, falloff };
-    if (falloff <= 0.02) return res;
-    const f = Math.pow(falloff, 0.8);
-    const ctr = rd.center();
-    let dx = ctr.x - c.x, dy = ctr.y - c.y + 0.45, dz = ctr.z - c.z;
-    const dl = Math.hypot(dx, dy, dz) || 1;
-    dx /= dl; dy /= dl; dz /= dl;
-    const p = { x: near.node.x, y: near.node.y, z: near.node.z };
-    const dmg = Math.max(3, (opts.damage || 40) * (0.25 + 0.75 * f));
-    const imp = (opts.impulse || 20) * (0.35 + 0.65 * f);
-    const up = (opts.impulse || 20) * 0.3 * f;
-    res = this.applyHit({
-      point: p, dir: { x: dx, y: dy, z: dz }, damage: dmg, impulse: imp, up,
-      radius: Math.max(0.6, radius * 0.45), source: opts.source || 'explosion', noCrit: false,
-    });
-    res.falloff = f;
-    res.dist = dist;
-    this.events.push({ type: 'blast', x: c.x, y: c.y, z: c.z, radius: radius * 1.12, falloff: f, dealt: res.dealt });
-    return res;
+  // ── 파괴 가능 오브젝트 ───────────────────────────────────────
+  damageBreakable(b, dmg, dx = 0, dz = 0, source = 'hit') {
+    if (!b.alive || !(dmg > 0)) return false;
+    b.hp = Math.max(0, b.hp - dmg);
+    const l = Math.hypot(dx, dz) || 1;
+    this.events.push({ type: 'breakableHit', id: b.id, type: b.type, x: b.x, y: b.height * 0.6, z: b.z, dx: dx / l, dz: dz / l, hp: b.hp, maxHp: b.maxHp, damage: dmg, source });
+    if (b.hp <= 0) {
+      b.alive = false;
+      this._gainCoins(4, b.x, b.height, b.z);
+      this.events.push({ type: 'breakableBreak', id: b.id, btype: b.type, x: b.x, y: b.height * 0.5, z: b.z, dx: dx / l, dz: dz / l, pieces: b.pieces, source });
+      return true;
+    }
+    return false;
   }
 
-  // ── 지속 무기 틱 ───────────────────────────────────────────
-  taserTick(dt, point) {
-    const dm = this.dummy, rd = this.ragdoll;
-    const near = this.nearestNode(point);
+  // ── 범위 폭발 ────────────────────────────────────────────────
+  explode(opts) {
+    const c = opts;
+    const radius = opts.radius || 2.6;
+    let totalDealt = 0, anyKo = false, hits = 0, broke = 0, coins = 0;
+    for (const dm of this.dummies) {
+      const near = this.nearestNode(dm, { x: c.x, y: c.y, z: c.z });
+      const dist = near.d;
+      const falloff = clamp(1 - dist / (radius * 1.12), 0, 1);
+      if (falloff <= 0.02) continue;
+      const f = Math.pow(falloff, 0.8);
+      const ctr = dm.rd.center();
+      let dx = ctr.x - c.x, dy = ctr.y - c.y + 0.45, dz = ctr.z - c.z;
+      const dl = Math.hypot(dx, dy, dz) || 1;
+      dx /= dl; dy /= dl; dz /= dl;
+      const p = { x: near.node.x, y: near.node.y, z: near.node.z };
+      const dmg = Math.max(3, (opts.damage || 40) * (0.25 + 0.75 * f));
+      const imp = (opts.impulse || 20) * (0.35 + 0.65 * f);
+      const up = (opts.impulse || 20) * 0.3 * f;
+      const res = this.applyHit(dm, {
+        point: p, dir: { x: dx, y: dy, z: dz }, damage: dmg, impulse: imp, up,
+        radius: Math.max(0.6, radius * 0.45), source: opts.source || 'explosion', noCrit: false,
+        fromX: c.x, fromZ: c.z, alertRadius: 0,
+      });
+      totalDealt += res.dealt || 0; anyKo = anyKo || res.ko; hits++;
+      coins += res.coins || 0;
+    }
+    // 파괴 가능 오브젝트
+    for (const b of this.breakables) {
+      if (!b.alive) continue;
+      const d = Math.hypot(b.x - c.x, b.z - (c.z)) - b.radius * 0.4;
+      if (d > radius) continue;
+      const f = clamp(1 - d / radius, 0, 1);
+      const dmg = (opts.damage || 40) * (0.55 + 0.45 * f);
+      if (this.damageBreakable(b, dmg, b.x - c.x, b.z - c.z, opts.source || 'explosion')) broke++;
+    }
+    // 주변 더미·사람들 놀라 도망
+    this._alertNear(c.x, c.z, radius + 4.5, 0.55);
+    const ev = { type: 'blast', x: c.x, y: c.y, z: c.z, radius: radius * 1.12, dealt: totalDealt, hits, ko: anyKo, broke, source: opts.source };
+    this.events.push(ev);
+    return { dealt: totalDealt, ko: anyKo, coins, hits, broke };
+  }
+
+  // ── 근접 부채꼴 타격 ──────────────────────────────────────────
+  meleeStrike(origin, dir, w, opts = {}) {
+    const range = w.range ?? 2.3;
+    const cosCone = Math.cos(w.cone ?? 0.85);
+    const dl = Math.hypot(dir.x, dir.z) || 1;
+    const dx0 = dir.x / dl, dz0 = dir.z / dl;
+    const cands = [];
+    for (const dm of this.dummies) {
+      if (!dm.alive && !opts.hitDead) continue;
+      const near = this.nearestNode(dm, origin);
+      const nx = near.node.x - origin.x, ny = near.node.y - origin.y, nz = near.node.z - origin.z;
+      const dist3 = Math.hypot(nx, ny, nz) - near.node.r;
+      const hl = Math.hypot(nx, nz) || 1;
+      const dot = (nx * dx0 + nz * dz0) / hl;
+      if (dist3 > range || dot < cosCone) continue;
+      cands.push({ dm, near, dist: Math.max(0, dist3), dot, part: near.node.group });
+    }
+    cands.sort((a, b) => a.dist - b.dist);
+    const maxT = w.maxTargets ?? 3;
+    const results = [];
+    if (w.damage !== undefined) {
+      for (let i = 0; i < Math.min(maxT, cands.length); i++) {
+        const c = cands[i];
+        const res = this.applyHit(c.dm, {
+          point: { x: c.near.node.x, y: c.near.node.y, z: c.near.node.z },
+          dir: { x: dir.x, y: (dir.y || 0) + 0.06, z: dir.z },
+          damage: w.damage, impulse: w.impulse, up: w.up || 0, radius: w.radius, source: w.source || w.id,
+          fromX: origin.x, fromZ: origin.z,
+        });
+        results.push({ dm: c.dm, res, point: { x: c.near.node.x, y: c.near.node.y, z: c.near.node.z }, part: c.part });
+      }
+    }
+    // 파괴 가능 오브젝트
+    for (const b of this.breakables) {
+      if (!b.alive) continue;
+      const bx = b.x - origin.x, bz = b.z - origin.z;
+      const hl = Math.hypot(bx, bz) || 1;
+      const dot = (bx * dx0 + bz * dz0) / hl;
+      if (hl - b.radius > range + 0.4 || dot < cosCone) continue;
+      const dmg = (w.damage ?? 10) * 0.9;
+      if (this.damageBreakable(b, dmg, dx0, dz0, w.source || w.id)) results.push({ breakable: b, broke: true });
+      else results.push({ breakable: b, broke: false, point: { x: b.x, y: b.height * 0.6, z: b.z } });
+      break;
+    }
+    return results;
+  }
+
+  // ── 레이캐스트(더미 노드 구체) ───────────────────────────────
+  raycastDummies(origin, dir, maxDist = 60, expand = 1.3, opts = {}) {
+    const out = [];
+    for (const dm of this.dummies) {
+      if (!dm.alive && !opts.includeDead) continue;
+      const rd = dm.rd;
+      let best = null;
+      for (let i = 0; i < rd.nodes.length; i++) {
+        const n = rd.nodes[i];
+        const r = n.r * expand;
+        const ox = origin.x - n.x, oy = origin.y - n.y, oz = origin.z - n.z;
+        const b = ox * dir.x + oy * dir.y + oz * dir.z;
+        const cc = ox * ox + oy * oy + oz * oz - r * r;
+        const disc = b * b - cc;
+        if (disc < 0) continue;
+        const sq = Math.sqrt(disc);
+        let t = -b - sq; if (t < 0.02) t = -b + sq;
+        if (t < 0.02 || t > maxDist) continue;
+        if (!best || t < best.t) {
+          best = { t, nodeIndex: i, point: { x: origin.x + dir.x * t, y: origin.y + dir.y * t, z: origin.z + dir.z * t } };
+        }
+      }
+      if (best) out.push({ dm, ...best });
+    }
+    out.sort((a, b) => a.t - b.t);
+    return out;
+  }
+
+  // 샷건/권총: 첫 타격 더미
+  hitscanShot(origin, dir, w) {
+    const range = w.range ?? 42;
+    const hits = this.raycastDummies(origin, dir, range, 1.28);
+    const endDefault = { x: origin.x + dir.x * Math.min(range, 30), y: origin.y + dir.y * Math.min(range, 30), z: origin.z + dir.z * Math.min(range, 30) };
+    if (!hits.length) return { hits: [], end: endDefault, res: null };
+    const h = hits[0];
+    const res = this.applyHit(h.dm, {
+      point: h.point, dir: { x: dir.x, y: dir.y + 0.03, z: dir.z },
+      damage: w.damage, impulse: w.impulse, up: w.up || 0, radius: w.radius, source: w.id,
+      fromX: origin.x, fromZ: origin.z,
+    });
+    return { hits: [{ ...h, res }], end: h.point, res };
+  }
+
+  // 레일건: 직선 관통
+  railgunShot(origin, dir, w) {
+    const range = w.range ?? 60;
+    const pr = w.pierceRadius ?? 0.55;
+    const perDummy = [];
+    for (const dm of this.dummies) {
+      if (!dm.alive) continue;
+      const rd = dm.rd; let best = null;
+      for (let i = 0; i < rd.nodes.length; i++) {
+        const n = rd.nodes[i];
+        const ox = n.x - origin.x, oy = n.y - origin.y, oz = n.z - origin.z;
+        const t = ox * dir.x + oy * dir.y + oz * dir.z;
+        if (t < 0.05 || t > range) continue;
+        const px = ox - dir.x * t, py = oy - dir.y * t, pz = oz - dir.z * t;
+        const perp = Math.hypot(px, py, pz);
+        if (perp <= n.r + pr) { if (!best || t < best.t) best = { t, nodeIndex: i, point: { x: n.x, y: n.y, z: n.z } }; }
+      }
+      if (best) perDummy.push({ dm, ...best });
+    }
+    perDummy.sort((a, b) => a.t - b.t);
+    const maxP = w.maxPierce ?? 4;
+    const hits = [];
+    for (let i = 0; i < Math.min(maxP, perDummy.length); i++) {
+      const h = perDummy[i];
+      const res = this.applyHit(h.dm, {
+        point: h.point, dir: { x: dir.x, y: dir.y + 0.02, z: dir.z },
+        damage: w.damage, impulse: w.impulse, up: w.up || 0, radius: w.radius, source: w.id,
+        fromX: origin.x, fromZ: origin.z,
+      });
+      hits.push({ ...h, res });
+    }
+    const endT = hits.length ? hits[hits.length - 1].t : Math.min(range, 45);
+    return { hits, end: { x: origin.x + dir.x * endT, y: origin.y + dir.y * endT, z: origin.z + dir.z * endT }, res: hits[0]?.res || null };
+  }
+
+  // ── 지속 무기 ────────────────────────────────────────────────
+  taserTick(dm, dt, point) {
+    const rd = dm.rd;
+    const near = this.nearestNode(dm, point);
     if (near.d > 1.25) { dm.taserOn = false; return 0; }
     dm.taserOn = true;
     if (!dm.alive) return 0;
     const w = WEAPON_BY_ID.taser;
     dm.convulse = 0.22;
-    if (rd.state === 'stand' || rd.state === 'rest') rd.wake();
-    // 부르르 경련 임펄스
+    if (rd.state === 'stand' || rd.state === 'rest' || rd.state === 'kin') { rd.wake(); dm.wasRagdoll = true; }
     const jit = 0.9 * dt * 120;
     const n = near.node;
     const j = () => (this.rng() - 0.5);
@@ -457,16 +881,16 @@ export class Sandbox {
     this._zapAcc = (this._zapAcc || 0) + dt;
     if (this._zapAcc > 0.09) {
       this._zapAcc = 0;
-      this.events.push({ type: 'zap', x: n.x, y: n.y, z: n.z, node: near.i });
+      this.events.push({ type: 'zap', id: dm.id, x: n.x, y: n.y, z: n.z, node: near.i });
     }
-    const dps = (w.dps || 20) * (dm.skin.id === 'robot' ? 1.25 : 1);
+    const dps = (w.dps || 20) * (dm.skinId === 'robot' ? 1.25 : 1);
     if (dm.frozen) return 0;
-    return this._damageDirect(dps * dt, near.node.group, { source: 'taser' });
+    return this._damageDirect(dm, dps * dt, near.node.group, { source: 'taser', addPartDmg: true });
   }
 
-  freezeTick(dt, point) {
-    const dm = this.dummy, rd = this.ragdoll;
-    const near = this.nearestNode(point);
+  freezeTick(dm, dt, point) {
+    const rd = dm.rd;
+    const near = this.nearestNode(dm, point);
     if (near.d > 1.25) { dm.freezeOn = false; return 0; }
     dm.freezeOn = true;
     if (!dm.alive) return 0;
@@ -475,12 +899,13 @@ export class Sandbox {
     if (!dm.frozen) {
       dm.freeze = Math.min(1, dm.freeze + (w.freezeRate || 0.6) * dt);
       dm.freezeHold = 0.3;
-      if (rd.state === 'stand') rd.wake();
-      dealt += this._damageDirect((w.dps || 4) * dt, near.node.group, { source: 'freeze' });
-      if (dm.freeze >= 1) {
+      // 아직 얼기 전에는 서 있는 자세(kin) 그대로 얼어붙도록 래그돌로 깨우지 않는다 (빔이 조준을 잃지 않게)
+      dealt += this._damageDirect(dm, (w.dps || 4) * dt, near.node.group, { source: 'freeze', addPartDmg: true });
+      if (dm.freeze >= 1 && dm.alive) {
         dm.frozen = true; dm.frozenTime = 0; dm.burning = 0;
         rd.freezeRigid();
-        this.events.push({ type: 'frozen', x: rd.center().x, y: rd.center().y, z: rd.center().z });
+        const c = rd.center();
+        this.events.push({ type: 'frozen', id: dm.id, x: c.x, y: c.y, z: c.z });
       }
     } else {
       dm.freezeHold = 0.3;
@@ -488,112 +913,567 @@ export class Sandbox {
     return dealt;
   }
 
-  flameTick(dt, point) {
-    const dm = this.dummy, rd = this.ragdoll;
-    const near = this.nearestNode(point);
+  flameTick(dm, dt, point) {
+    const rd = dm.rd;
+    const near = this.nearestNode(dm, point);
     if (near.d > 2.0) { dm.flameOn = false; return 0; }
     dm.flameOn = true;
     if (!dm.alive) return 0;
     const w = WEAPON_BY_ID.flame;
-    if (dm.frozen) {
-      // 얼어붙은 더미를 태우면 서서히 해동
-      dm.frozenTime += dt * 2;
-      return 0;
-    }
+    if (dm.frozen) { dm.frozenTime += dt * 2; return 0; }
     dm.burning = Math.max(dm.burning, w.burnTime || 3.2);
-    if (rd.state === 'stand') rd.wake();
-    // 불길에 밀려 살짝 뒤로
-    rd.addVelocity(-near.node.x * 0, 0.8 * dt * 8, 0);
-    const dps = (w.dps || 30) * (dm.skin.id === 'wood' ? 1.45 : 1);
-    return this._damageDirect(dps * dt, near.node.group, { source: 'flame' });
+    if (rd.state === 'kin' || rd.state === 'stand') { rd.wake(); dm.wasRagdoll = true; }
+    rd.addVelocity(0, 0.8 * dt * 8, 0);
+    const dps = (w.dps || 30) * (dm.skinId === 'wood' ? 1.45 : 1);
+    return this._damageDirect(dm, dps * dt, near.node.group, { source: 'flame', addPartDmg: true });
   }
 
-  // ── 블랙홀 ─────────────────────────────────────────────────
-  blackholeStart(point, duration) {
-    const rd = this.ragdoll;
-    const at = { x: point.x, y: point.y, z: point.z, strength: 78, spin: 5.4, radius: 11.5, kind: 'bh' };
-    rd.attractors.push(at);
-    this._bh = { at, remain: duration, x: point.x, y: point.y, z: point.z };
-    if (rd.state === 'stand' || rd.state === 'rest') rd.wake();
+  flameCone(origin, dir, w, dt) {
+    const range = w.range ?? 5.2;
+    const cosC = Math.cos(w.cone ?? 0.42);
+    const dl = Math.hypot(dir.x, dir.z) || 1;
+    const dx0 = dir.x / dl, dz0 = dir.z / dl;
+    let dealt = 0;
+    for (const dm of this.dummies) {
+      if (!dm.alive) continue;
+      const c = dm.rd.center();
+      const dx = c.x - origin.x, dz = c.z - origin.z;
+      const horiz = Math.hypot(dx, dz);
+      const d = Math.hypot(dx, c.y - (origin.y ?? 1)) - 0.4;
+      if (d > range) continue;
+      if (horiz > 0.6) {
+        const dot = (dx * dx0 + dz * dz0) / horiz;
+        if (dot < cosC) continue;
+      }
+      const near = this.nearestNode(dm, { x: origin.x + dx0 * Math.min(horiz, range), y: origin.y ?? 1.1, z: origin.z + dz0 * Math.min(horiz, range) });
+      dealt += this.flameTick(dm, dt, { x: near.node.x, y: near.node.y, z: near.node.z });
+    }
+    return dealt;
   }
+
+  // ── 블랙홀 ───────────────────────────────────────────────────
+  blackholeStart(point, opts = {}) {
+    if (this._bh) this.blackholeStop();
+    const o = {
+      duration: 3.0, strength: 78, spin: 5.4, radius: 12, damage: 55, impulse: 38,
+      expRadius: 3.8, source: 'blackhole', big: false, ...opts,
+    };
+    const at = { x: point.x, y: point.y, z: point.z, strength: o.strength, spin: o.spin, radius: o.radius, kind: 'bh' };
+    for (const dm of this.dummies) {
+      if (!dm.rd.attractors.includes(at)) dm.rd.attractors.push(at);
+      if (dm.alive && !dm.frozen) { if (dm.rd.state === 'kin' || dm.rd.state === 'stand' || dm.rd.state === 'rest') { dm.rd.wake(); dm.wasRagdoll = true; } }
+    }
+    this._bh = { at, ...o, remain: o.duration, x: point.x, y: point.y, z: point.z };
+    this.events.push({ type: 'blackholeStart', x: point.x, y: point.y, z: point.z, duration: o.duration, big: o.big, radius: o.radius });
+    if (o.big) {
+      for (const dm of this.dummies) {
+        if (dm.alive && Math.hypot(dm.ai.x - point.x, dm.ai.z - point.z) < o.radius) this._say(dm, 'tornado', undefined, true);
+      }
+    }
+    return this._bh;
+  }
+
   blackholeStop() {
-    const rd = this.ragdoll;
     if (!this._bh) return null;
     const at = this._bh.at;
-    const i = rd.attractors.indexOf(at);
-    if (i >= 0) rd.attractors.splice(i, 1);
+    for (const dm of this.dummies) {
+      const i = dm.rd.attractors.indexOf(at);
+      if (i >= 0) dm.rd.attractors.splice(i, 1);
+    }
     const p = { x: this._bh.x, y: this._bh.y, z: this._bh.z };
     this._bh = null;
     return p;
   }
 
-  // ── 헤드리스 무기 적용 (테스트/시뮬레이션용) ────────────────
-  // 게임의 실제 무기 연출과 동일한 수치로 aim 지점에 즉시 발동한다.
-  applyWeapon(id, aim) {
+  // ── 재해 이벤트 ──────────────────────────────────────────────
+  disaster(type) {
+    const d = DISASTERS[type];
+    if (!d) return { ok: false, reason: 'unknown' };
+    if (this.disasterLock > 0 || this.disasterCd[type] > 0) return { ok: false, reason: 'cooldown', cd: Math.max(this.disasterLock, this.disasterCd[type] || 0) };
+    const H = this.stage.halfX;
+    if (type === 'tornado') {
+      // 살아있는 더미 한가운데에 회오리 생성 → 바로 휘말리기 시작하고 주변을 쫓아다닌다
+      const alive = this.dummies.filter((dm) => dm.alive);
+      let cx = 0, cz = 0;
+      if (alive.length) {
+        const pick = alive[(this.rng() * alive.length) | 0];
+        cx = pick.ai.x; cz = pick.ai.z;
+      }
+      cx = clamp(cx, -this.stage.halfX * 0.45, this.stage.halfX * 0.45);
+      cz = clamp(cz, -this.stage.halfZ * 0.45, this.stage.halfZ * 0.45);
+      this.fields.push({ type: 'tornado', x: cx, z: cz, radius: d.radius, pull: d.pull, spin: d.spin, lift: d.lift, age: 0, dur: d.duration, seed: this.rng() * 6 });
+      this.events.push({ type: 'tornadoStart', x: cx, z: cz, radius: d.radius, duration: d.duration });
+      for (const dm of this.dummies) {
+        if (dm.alive && Math.hypot(dm.ai.x - cx, dm.ai.z - cz) < d.radius * 1.4) this._say(dm, 'tornado', undefined, true);
+      }
+      this.disasterCd.tornado = d.cooldown; this.disasterLock = DISASTER_LOCK;
+    } else if (type === 'meteor') {
+      const w = WEAPON_BY_ID.meteor;
+      const alive = this.dummies.filter((dm) => dm.alive);
+      for (let i = 0; i < d.count; i++) {
+        let bx, bz;
+        if (alive.length && i < alive.length + 2) {
+          const dm = alive[i % alive.length];
+          bx = dm.ai.x + (this.rng() - 0.5) * 3.4; bz = dm.ai.z + (this.rng() - 0.5) * 3.4;
+        } else {
+          bx = (this.rng() * 2 - 1) * (H * 0.62); bz = (this.rng() * 2 - 1) * (H * 0.62);
+        }
+        bx = clamp(bx, -this.stage.halfX + 2, this.stage.halfX - 2);
+        bz = clamp(bz, -this.stage.halfZ + 2, this.stage.halfZ - 2);
+        const delay = 0.95 + i * 0.34;
+        this.pendingMeteors.push({ t: delay, x: bx, z: bz, w, source: 'meteorRain' });
+        this.events.push({ type: 'meteorFall', x: bx, z: bz, delay, dur: w.fall ?? 0.72, index: i });
+      }
+      for (const dm of alive) { if (this.rng() < 0.6) this._say(dm, 'meteor', undefined, true); }
+      this.disasterCd.meteor = d.cooldown; this.disasterLock = DISASTER_LOCK;
+    } else if (type === 'blackhole') {
+      this.blackholeStart({ x: 0, y: 1.9, z: 0 }, {
+        duration: d.duration, strength: d.strength, radius: d.radius, spin: d.spin, pullAccel: d.pullAccel ?? 26,
+        damage: d.damage, impulse: d.impulse, expRadius: d.expRadius, source: 'disasterBlackhole', big: true,
+      });
+      this.disasterCd.blackhole = d.cooldown; this.disasterLock = DISASTER_LOCK;
+    }
+    return { ok: true, type };
+  }
+
+  // ── 구급상자 / 부활 ──────────────────────────────────────────
+  reviveDummy(dm) {
+    if (!dm) return false;
+    const world = this._world();
+    if (!dm.alive) {
+      const c = dm.rd.center();
+      const res = resolveCircle(c.x, c.z, 0.5, this.obstacles, this.stage.halfX - 0.8, this.stage.halfZ - 0.8);
+      dm.alive = true; dm.hp = dm.maxHp; dm.koTimer = 0; dm.corpseT = 0;
+      dm.rd.setWorld(world);
+      dm.rd.reset(res.x, res.z, 0, false);
+      dm.rd.setKinematic();
+      this.resetPartDmg(dm);
+      Object.assign(dm.ai, { x: res.x, z: res.z, facing: 0, state: 'idle', waitT: 0.5 + this.rng() * 0.5, moveAmt: 0, runAmt: 0, fleeT: 0, stuckT: 0 });
+      Object.assign(dm, { faint: 0, burning: 0, frozen: false, freeze: 0, freezeHold: 0, frozenTime: 0, convulse: 0, wasRagdoll: false, fleeAfterGetup: false, grace: 1.1, hitFlash: 0.8, shake: 0 });
+      dm.lastImpact.fill(-10); dm.lastAnyImpact = -10;
+      writeHumanPose(dm.rd, { x: res.x, z: res.z, yaw: dm.ai.facing, phase: 0, time: this.time });
+      if (this._bh) dm.rd.attractors.push(this._bh.at);
+      // KO로 분리됐던 부위 복구
+      dm.rd.broken = {};
+      for (const cst of dm.rd.constraints) cst.enabled = true;
+      this.events.push({ type: 'revive', id: dm.id, x: res.x, z: res.z, full: true });
+      return true;
+    }
+    // 살아있음: 체력·부상 회복 + 끊긴 부위 재접합
+    dm.hp = dm.maxHp;
+    this.resetPartDmg(dm);
+    dm.brokenBefore = { ...dm.rd.broken };
+    dm.rd.broken = {};
+    for (const cst of dm.rd.constraints) cst.enabled = true;
+    dm.faint = 0; dm.burning = 0; dm.convulse = 0;
+    if (dm.frozen) { dm.rd.unfreezeRigid(); dm.rd.frozenShake = 0; dm.frozen = false; dm.freeze = 0; dm.frozenTime = 0; }
+    if (dm.rd.state === 'rest' || dm.rd.state === 'limbo') { dm.rd.autoGetUp = true; dm.wasRagdoll = true; }
+    else if (dm.rd.state === 'kin') { dm.wasRagdoll = false; }
+    dm.fleeAfterGetup = false;
+    dm.grace = 1.0;
+    this.events.push({ type: 'revive', id: dm.id, x: dm.ai.x, z: dm.ai.z, full: false });
+    return true;
+  }
+
+  reviveAll() {
+    let n = 0;
+    for (const dm of this.dummies) { if (this.reviveDummy(dm)) n++; }
+    this.events.push({ type: 'reviveAll', count: n });
+    return n;
+  }
+
+  healAt(origin, dir, w = WEAPON_BY_ID.medkit) {
+    const range = w.range ?? 3.4;
+    const cosC = Math.cos(w.cone ?? 0.9);
+    const dl = Math.hypot(dir.x, dir.z) || 1;
+    const dx0 = dir.x / dl, dz0 = dir.z / dl;
+    let best = null, bd = 1e9;
+    for (const dm of this.dummies) {
+      const c = dm.alive ? dm.rd.center() : dm.rd.center();
+      const dx = c.x - origin.x, dz = c.z - origin.z;
+      const hl = Math.hypot(dx, dz);
+      const lim = dm.alive ? range : range + 1.4;
+      if (hl - 0.5 > lim) continue;
+      if (hl > 0.9 && (dx * dx0 + dz * dz0) / hl < cosC) continue;
+      // 다쳤거나 쓰러진 더미 우선
+      const need = (!dm.alive ? 0 : (dm.hp < dm.maxHp || dm.faint > 0 || dm.frozen || dm.burning > 0 || Object.values(dm.partState).some((s) => s !== 'normal'))) ? -2 : 0;
+      const score = hl + need;
+      if (score < bd) { bd = score; best = dm; }
+    }
+    if (!best) return { ok: false };
+    this.reviveDummy(best);
+    return { ok: true, dm: best };
+  }
+
+  // ── 헤드리스 무기 사용 (테스트/시뮬레이션용 — 게임과 같은 핵심 로직 호출) ──
+  useWeapon(id, aim) {
     const w = WEAPON_BY_ID[id];
     if (!w) return { dealt: 0 };
-    const p = { x: aim?.x ?? 0, y: aim?.y ?? 1.2, z: aim?.z ?? 0 };
-    const ctr = this.ragdoll.center();
-    const dirTo = (from) => {
-      const dx = from.x - p.x, dy = from.y - p.y, dz = from.z - p.z;
-      const l = Math.hypot(dx, dy, dz) || 1;
-      return { x: dx / l, y: dy / l + 0.12, z: dz / l };
-    };
+    const pl = this.player;
+    const origin = { x: pl.x, y: 1.15 + pl.y, z: pl.z };
+    const target = { x: aim?.x ?? pl.x, y: aim?.y ?? 1.0, z: aim?.z ?? pl.z + 2 };
+    const hx = target.x - origin.x, hz = target.z - origin.z;
+    const hl = Math.hypot(hx, hz) || 1;
+    const dirH = { x: hx / hl, z: hz / hl };
+    const dir3 = norm3(target.x - origin.x, target.y - origin.y, target.z - origin.z);
+    const hpBefore = () => this.dummies.reduce((s, d) => s + (d.alive ? d.hp : 0), 0);
+    const h0 = hpBefore();
     switch (w.kind) {
-      case 'grab': {
-        this.ragdoll.impulseAt(p, 0, 8, 0, 0.8, true);
+      case 'grab':
         return { dealt: 0 };
+      case 'instant': {
+        if (w.id === 'gun') { const r = this.hitscanShot(origin, dir3, w); return { dealt: h0 - hpBefore(), hits: r.hits.length, res: r.res }; }
+        if (w.id === 'railgun') { const r = this.railgunShot(origin, dir3, w); return { dealt: h0 - hpBefore(), hits: r.hits.length }; }
+        const hits = this.meleeStrike(origin, dirH, w);
+        return { dealt: h0 - hpBefore(), hits: hits.length, results: hits };
       }
-      case 'instant':
       case 'projectile': {
-        if (id === 'shuriken' || id === 'gun') {
-          const n = this.nearestNode(p).node;
-          const d = dirTo({ x: n.x, y: n.y, z: n.z });
-          return this.applyHit({ point: p, dir: d, damage: w.damage, impulse: w.impulse, up: w.up || 0, radius: w.radius, source: id });
+        if (w.id === 'shuriken') {
+          const r = this.raycastDummies(origin, dir3, (w.speed || 40) * (w.life || 2), 1.25);
+          const h = r[0];
+          if (!h) return { dealt: 0, hits: 0 };
+          const res = this.applyHit(h.dm, { point: h.point, dir: { x: dir3.x, y: dir3.y + 0.1, z: dir3.z }, damage: w.damage, impulse: w.impulse, radius: w.radius, source: 'shuriken', fromX: origin.x, fromZ: origin.z });
+          return { dealt: h0 - hpBefore(), hits: 1, res };
         }
-        return this.applyHit({
-          point: p, dir: dirTo(ctr), damage: w.damage, impulse: w.impulse, up: w.up || 0,
-          radius: w.radius, source: id,
-        });
+        const res = this.explode({ x: target.x, y: Math.max(0.2, target.y), z: target.z, radius: w.radius, damage: w.damage, impulse: w.impulse, source: w.id });
+        return { dealt: res.dealt, ko: res.ko, hits: res.hits, broke: res.broke };
       }
-      case 'place':
+      case 'place': {
+        if (w.id === 'blackhole') {
+          this.blackholeStart({ x: target.x, y: Math.max(1.0, target.y), z: target.z }, {
+            duration: w.duration, ...(w.attract || {}), damage: w.damage, impulse: w.impulse, expRadius: w.radius, source: 'blackhole',
+          });
+          return { dealt: 0, started: true };
+        }
+        const res = this.explode({ x: target.x, y: Math.max(0.2, target.y), z: target.z, radius: w.radius, damage: w.damage, impulse: w.impulse, source: w.id });
+        return { dealt: res.dealt, ko: res.ko, hits: res.hits };
+      }
       case 'sky': {
-        if (id === 'blackhole') {
-          this.blackholeStart(p, w.duration);
-          // 끌려들어간 뒤 폭발
-          this.ragdoll.impulseAt(this.ragdoll.center(), 0, 14, 0, 2, true);
-          this.blackholeStop();
-          return this.explode({ ...p, radius: w.radius, damage: w.damage, impulse: w.impulse, source: id });
-        }
-        if (id === 'dynamite') {
-          this.ragdoll.wake();
-          return this.explode({ x: p.x, y: p.y, z: p.z, radius: w.radius, damage: w.damage, impulse: w.impulse, source: id });
-        }
-        return this.explode({ x: p.x, y: p.y, z: p.z, radius: w.radius, damage: w.damage, impulse: w.impulse, source: id });
+        const res = this.explode({ x: target.x, y: 0.2, z: target.z, radius: w.radius, damage: w.damage, impulse: w.impulse, source: w.id });
+        return { dealt: res.dealt, ko: res.ko, hits: res.hits };
       }
       case 'beam': {
-        const secs = id === 'freeze' ? 1.8 : 1.0;
-        const n = 60, dt = secs / n;
-        let dealt = 0, ko = false, extra = {};
+        if (id === 'flame') {
+          let dealt = 0; const n = 60, dt = 1 / n;
+          for (let i = 0; i < n; i++) dealt += this.flameCone(origin, dirH, w, dt);
+          return { dealt };
+        }
+        const near = this.nearestDummyTo(target, 6);
+        if (!near) return { dealt: 0 };
+        let dealt = 0; const n = id === 'freeze' ? 120 : 60; const dt = id === 'freeze' ? 2.0 / n : 1.0 / n;
         for (let i = 0; i < n; i++) {
-          const before = this.dummy.hp;
-          if (id === 'taser') this.taserTick(dt, p);
-          else if (id === 'freeze') this.freezeTick(dt, p);
-          else if (id === 'flame') this.flameTick(dt, p);
-          dealt += before - this.dummy.hp;
-          if (!this.dummy.alive) { ko = true; break; }
+          const nn = this.nearestNode(near, target).node;
+          const p = { x: nn.x, y: nn.y, z: nn.z };
+          const before = near.hp;
+          if (id === 'taser') this.taserTick(near, dt, p); else this.freezeTick(near, dt, p);
+          dealt += before - near.hp;
+          if (!near.alive) break;
         }
-        // 빔을 멈춘 뒤: 얼어 있으면 깨뜨리기
-        if (id === 'freeze' && this.dummy.alive && this.dummy.frozen) {
-          const n2 = this.nearestNode(p).node;
-          const r = this.applyHit({ point: { x: n2.x, y: n2.y, z: n2.z }, dir: { x: 0, y: -1, z: 0 }, damage: 20, impulse: 10, source: 'shatter' });
-          dealt += r.dealt; ko = ko || r.ko; extra.shatter = true;
+        if (id === 'freeze' && near.alive && near.frozen) {
+          const nn = near.rd.node('chest');
+          const r = this.applyHit(near, { point: { x: nn.x, y: nn.y, z: nn.z }, dir: { x: 0, y: -1, z: 0 }, damage: 20, impulse: 10, source: 'shatter' });
+          return { dealt: dealt + (r.dealt || 0), shatter: true, ko: r.ko };
         }
-        return { dealt, ko, ...extra };
+        return { dealt, shatter: false, ko: !near.alive };
       }
-      default:
-        return { dealt: 0 };
+      case 'heal': {
+        const r = this.healAt(origin, dirH, w);
+        return { dealt: 0, healed: !!r.ok, dummyId: r.dm?.id };
+      }
+      default: return { dealt: 0 };
     }
+  }
+
+  // ── 서브스텝 ─────────────────────────────────────────────────
+  _substep(dt) {
+    // 토네이도
+    for (let fi = this.fields.length - 1; fi >= 0; fi--) {
+      const f = this.fields[fi];
+      f.age += dt;
+      const R = f.radius;
+      if (f.age >= f.dur) {
+        // 마지막에 바깥으로 강하게 방출
+        for (const dm of this.dummies) {
+          if (!dm.alive || dm.rd.frozen) continue;
+          const c = dm.rd.center();
+          const dx = c.x - f.x, dz = c.z - f.z; const d = Math.hypot(dx, dz) || 1;
+          if (d < R * 1.6) {
+            const k = clamp(1 - d / (R * 1.6), 0.15, 1);
+            dm.rd.addVelocity((dx / d) * 11 * k, 7 * k + 2.5, (dz / d) * 11 * k);
+            dm.fleeAfterGetup = true; dm.threatX = f.x; dm.threatZ = f.z;
+          }
+        }
+        this.events.push({ type: 'tornadoEnd', x: f.x, z: f.z });
+        this.fields.splice(fi, 1);
+        continue;
+      }
+      const limit = R * 1.28;
+      // 가장 가까운 살아있는 더미를 향해 천천히 굴러가는 회오리
+      {
+        let best = null, bd = 1e9;
+        for (const dm of this.dummies) {
+          if (!dm.alive || dm.rd.frozen) continue;
+          const c = dm.rd.nodes[1];
+          const d = Math.hypot(c.x - f.x, c.z - f.z);
+          if (d < bd) { bd = d; best = c; }
+        }
+        if (best && bd > R * 0.3) {
+          const dx = best.x - f.x, dz = best.z - f.z; const d = Math.hypot(dx, dz) || 1;
+          const sp = 4.6 * dt;
+          const step = Math.min(sp, d - R * 0.25);
+          f.x += (dx / d) * step; f.z += (dz / d) * step;
+          f.x = clamp(f.x, -this.stage.halfX + 3, this.stage.halfX - 3);
+          f.z = clamp(f.z, -this.stage.halfZ + 3, this.stage.halfZ - 3);
+        }
+      }
+      const vBase = Math.max(4, f.pull * 0.36);       // 안쪽으로 빨아들이는 속도
+      const vSpin = Math.max(5, f.spin * 0.3);        // 접선(소용돌이) 속도
+      const vLiftBase = Math.max(4, f.lift * 0.14);   // 목표 상승 높이 계수
+      for (const dm of this.dummies) {
+        if (!dm.alive) continue;
+        const rd = dm.rd;
+        if (rd.frozen) continue;
+        const chest = rd.nodes[1];
+        const dx = chest.x - f.x, dz = chest.z - f.z;
+        const d = Math.hypot(dx, dz);
+        if (d > limit) continue;
+        const fall = clamp(1 - d / limit, 0.06, 1);
+        if (rd.state !== 'limbo' && rd.state !== 'rest' && rd.state !== 'getup') { rd.wake(); dm.wasRagdoll = true; }
+        const nx = dx / (d || 1), nz = dz / (d || 1);
+        // 회오리 안쪽으로 나선 흡입 + 위로 끌어올림 (속도 제어 방식이라 튀어나가지 않음)
+        const nearK = clamp((d - 0.9) / 2.2, 0.12, 1);
+        const vIn = vBase * (0.35 + 0.65 * fall) * (d > 0.9 ? 1 : 0.1) * nearK;
+        const vTan = vSpin * (0.3 + 0.7 * fall) * clamp(d / 2.4, 0.45, 1);
+        const targetY = 1.4 + 6.2 * fall;
+        const vDesX = nx * vIn - nz * vTan, vDesZ = nz * vIn + nx * vTan;
+        const vyDes = clamp((targetY - chest.y) * 1.8, -4, 8) + Math.sin(f.age * 5 + chest.x * 0.7) * 1.2;
+        let vx = 0, vy = 0, vz = 0;
+        for (let i = 0; i < rd.nodes.length; i++) { const n = rd.nodes[i]; vx += (n.x - n.px); vy += (n.y - n.py); vz += (n.z - n.pz); }
+        vx = vx / rd.nodes.length / STEP_DT; vy = vy / rd.nodes.length / STEP_DT; vz = vz / rd.nodes.length / STEP_DT;
+        const k = Math.min(1, 5.5 * dt);
+        rd.addVelocity((vDesX - vx) * k, (vyDes - vy) * k, (vDesZ - vz) * k);
+      }
+      // 토네이도에 휩쓸린 파괴 오브젝트
+      for (const b of this.breakables) {
+        if (!b.alive) continue;
+        if (Math.hypot(b.x - f.x, b.z - f.z) < R && this.rng() < dt * 1.3) this.damageBreakable(b, 12, b.x - f.x, b.z - f.z, 'tornado');
+      }
+    }
+
+    // 블랙홀: 먼 거리에서도 강하게 끌어당김 (초대형은 공원 전체)
+    if (this._bh) {
+      const bh = this._bh;
+      const big = !!bh.big;
+      const vBase = bh.vortexSpeed ?? (big ? 14 : 9);
+      const vSpin = bh.vortexSpin ?? (big ? 6.5 : 4.5);
+      const coreR = bh.coreR ?? (big ? 3.6 : 1.6);
+      const reach = bh.radius * 1.15;
+      for (const dm of this.dummies) {
+        if (!dm.alive || dm.rd.frozen) continue;
+        const rd = dm.rd, chest = rd.nodes[1];
+        const dx = bh.x - chest.x, dz = bh.z - chest.z; const d = Math.hypot(dx, dz);
+        if (d > reach) continue;
+        const fall = clamp(1 - d / reach, 0.1, 1);
+        if (rd.state !== 'limbo' && rd.state !== 'rest' && rd.state !== 'getup') { rd.wake(); dm.wasRagdoll = true; }
+        const nx = dx / (d || 1), nz = dz / (d || 1);
+        const nearK = clamp((d - coreR) / Math.max(0.6, coreR), 0.12, 1);
+        const vIn = vBase * (0.45 + 0.55 * fall) * nearK * (d > coreR ? 1 : 0.1);
+        const vTan = vSpin * (0.35 + 0.65 * fall) * clamp(d / coreR, 0.4, 1);
+        const vDesX = nx * vIn - nz * vTan, vDesZ = nz * vIn + nx * vTan;
+        const vDesY = d < 9 && chest.y < bh.y + 0.5 ? 2.4 * fall : 0;
+        let vx = 0, vy = 0, vz = 0;
+        for (let i = 0; i < rd.nodes.length; i++) { const n = rd.nodes[i]; vx += (n.x - n.px); vy += (n.y - n.py); vz += (n.z - n.pz); }
+        vx = vx / rd.nodes.length / STEP_DT; vy = vy / rd.nodes.length / STEP_DT; vz = vz / rd.nodes.length / STEP_DT;
+        const k = Math.min(1, 7 * dt);
+        rd.addVelocity((vDesX - vx) * k, (vDesY - vy) * k * 0.5, (vDesZ - vz) * k);
+      }
+    }
+
+    // 더미 물리
+    for (const dm of this.dummies) {
+      const rd = dm.rd;
+      if (rd.state === 'kin') continue;
+      rd.autoGetUp = dm.alive && dm.faint <= 0 && !dm.frozen && dm.freeze < 0.25 && dm.convulse <= 0 && dm.id !== this.grabbedId && this.autoGetUp !== false;
+      rd.step(dt);
+      if (!rd.impacts.length) continue;
+      for (const im of rd.impacts) {
+        dm.shake = Math.max(dm.shake, Math.min(1, im.speed / 14));
+        this.events.push({ type: 'collision', id: dm.id, x: im.x, y: im.y, z: im.z, nx: im.nx, ny: im.ny, nz: im.nz, speed: im.speed, node: im.node, frozen: !!im.frozen, obstacle: im.obstacle || null });
+        if (im.speed > 6.5) {
+          if (dm.frozen && im.speed > 8.5) {
+            this._shatter(dm, { x: im.x, y: im.y, z: im.z }, { nx: im.nx, ny: im.ny, nz: im.nz }, 'wall');
+            continue;
+          }
+          if (dm.alive && dm.grace <= 0) {
+            const lastNode = dm.lastImpact[im.node] ?? -10;
+            if (rd.time - lastNode > 0.28 && rd.time - (dm.lastAnyImpact ?? -10) > 0.12) {
+              dm.lastImpact[im.node] = rd.time;
+              dm.lastAnyImpact = rd.time;
+              const dmg = Math.min(16, (im.speed - 6.5) * 0.9);
+              if (dmg >= 1) {
+                this.applyHit(dm, {
+                  point: { x: im.x, y: im.y + 0.05, z: im.z },
+                  dir: { x: -im.nx, y: 0.05, z: -im.nz },
+                  damage: dmg, impulse: 0, up: 0, radius: 0.35, source: 'collision', silentImpulse: true, noCrit: true,
+                  part: rd.nodes[im.node].group, alertRadius: 0,
+                });
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // ── 프레임 상태 갱신 ─────────────────────────────────────────
+  _status(dt) {
+    // 타이머
+    for (const k of Object.keys(this.disasterCd)) if (this.disasterCd[k] > 0) this.disasterCd[k] = Math.max(0, this.disasterCd[k] - dt);
+    if (this.disasterLock > 0) this.disasterLock = Math.max(0, this.disasterLock - dt);
+    if (this.comboTimer > 0) {
+      this.comboTimer -= dt;
+      if (this.comboTimer <= 0) { this.combo = 0; this.comboTimer = 0; this.events.push({ type: 'comboEnd' }); }
+    }
+    // 블랙홀 종료 → 방출 폭발
+    if (this._bh) {
+      this._bh.remain -= dt;
+      if (this._bh.remain <= 0) {
+        const bh = this._bh;
+        const p = this.blackholeStop();
+        const res = this.explode({ x: p.x, y: p.y, z: p.z, radius: bh.expRadius, damage: bh.damage, impulse: bh.impulse, source: bh.source });
+        this.events.push({ type: 'blackholeBurst', x: p.x, y: p.y, z: p.z, big: bh.big, size: bh.big ? 1.95 : 1.15, dealt: res.dealt, ko: res.ko, hits: res.hits });
+      }
+    }
+    // 운석 비 예약 폭발
+    for (let i = this.pendingMeteors.length - 1; i >= 0; i--) {
+      const m = this.pendingMeteors[i];
+      m.t -= dt;
+      if (m.t <= 0) {
+        this.pendingMeteors.splice(i, 1);
+        const res = this.explode({ x: m.x, y: 0.2, z: m.z, radius: m.w.radius, damage: m.w.damage, impulse: m.w.impulse, source: m.source });
+        this.events.push({ type: 'meteorImpact', x: m.x, y: 0.2, z: m.z, size: m.w.expSize ?? 1.35, dealt: res.dealt, ko: res.ko, hits: res.hits });
+      }
+    }
+
+    for (const dm of this.dummies) {
+      const rd = dm.rd;
+      if (dm.hitFlash > 0) dm.hitFlash = Math.max(0, dm.hitFlash - dt * 5);
+      if (dm.shake > 0) dm.shake = Math.max(0, dm.shake - dt * 2.4);
+      if (dm.spawnAnim > 0) dm.spawnAnim = Math.max(0, dm.spawnAnim - dt * 1.6);
+      if (dm.convulse > 0) dm.convulse = Math.max(0, dm.convulse - dt);
+      if (dm.hurtTimer > 0) dm.hurtTimer = Math.max(0, dm.hurtTimer - dt);
+      if (dm.grace > 0) dm.grace = Math.max(0, dm.grace - dt);
+      // 래그돌 상태면 AI 위치를 몸통 중심으로 추적 (거리 계산·도망 방향용)
+      if (dm.alive && dm.rd.state !== 'kin') {
+        const cc = dm.rd.center();
+        dm.ai.x = cc.x; dm.ai.z = cc.z;
+      }
+
+      if (dm.alive) {
+        // 기절 타이머
+        if (dm.faint > 0) {
+          dm.faint -= dt;
+          if (dm.faint <= 0) {
+            dm.faint = 0;
+            if (rd.state === 'rest') rd.beginGetUp();
+            this._say(dm, 'wake');
+            this.events.push({ type: 'wakeup', id: dm.id });
+          }
+        }
+        // 냉동
+        if (dm.freezeHold > 0) dm.freezeHold -= dt;
+        else if (!dm.frozen && dm.freeze > 0) dm.freeze = Math.max(0, dm.freeze - dt * 0.28);
+        else if (dm.frozen) {
+          dm.frozenTime += dt;
+          if (dm.frozenTime > 6.0) {
+            dm.frozen = false; dm.freeze = 0.25; dm.frozenTime = 0;
+            rd.unfreezeRigid(); rd.frozenShake = 0;
+            dm.wasRagdoll = true; dm.fleeAfterGetup = true; dm.threatX = this.player.x; dm.threatZ = this.player.z;
+            this._say(dm, 'thaw', undefined, true);
+            this.events.push({ type: 'thaw', id: dm.id, x: rd.center().x, y: rd.center().y, z: rd.center().z });
+          }
+        }
+        if (dm.frozen) rd.frozenShake = Math.max(0, 1 - dm.frozenTime * 0.25) + (dm.shake || 0);
+        if (!dm.frozen && dm.freeze > 0.15 && rd.state !== 'kin') {
+          // 반쯤 얼었을 때 둔화
+          const k = 1 - Math.min(0.75, dm.freeze * 0.75) * 0.25;
+          for (const n of rd.nodes) { n.px += (n.x - n.px) * (1 - k) * 2.2; n.pz += (n.z - n.pz) * (1 - k) * 2.2; n.py += (n.y - n.py) * (1 - k) * 2.2; }
+        }
+        // 연소 도트
+        if (dm.burning > 0) {
+          dm.burning -= dt;
+          dm.burnTick = (dm.burnTick || 0) + dt;
+          if (dm.burnTick >= 0.25) {
+            dm.burnTick -= 0.25;
+            const dps = (WEAPON_BY_ID.flame.burnDps * 0.25) * (dm.skinId === 'wood' ? 1.6 : 1.0);
+            this._damageDirect(dm, dps, 'body', { source: 'burn', noCombo: true });
+          }
+          dm.shake = Math.max(dm.shake, 0.35);
+        }
+        if (dm.burning > 0 && rd.state === 'limbo') {
+          // 불붙은 채 바닥에 뒹굴 때 위로 살짝 튀며 허우적
+          rd.addVelocity((this.rng() - 0.5) * 1.2 * dt * 4, 2.2 * dt * 4, (this.rng() - 0.5) * 1.2 * dt * 4);
+        }
+        if ((dm.convulse > 0 || dm.burning > 0) && (rd.state === 'kin' || rd.state === 'stand')) {
+          // 경련/화염 중 포즈 상태면 래그돌로
+          rd.wake(); dm.wasRagdoll = true;
+        }
+      } else {
+        // 쓰러진 더미: 부활/새 더미
+        dm.corpseT += dt;
+        if (dm.koTimer > 0) {
+          dm.koTimer -= dt;
+          if (dm.koTimer <= 0 && this.autoRespawn) this._respawnDummy(dm);
+        }
+      }
+    }
+
+    this._updatePlayer(dt);
+    this._updateAI(dt);
+  }
+
+  _respawnDummy(oldDm) {
+    const idx = this.dummies.indexOf(oldDm);
+    if (idx < 0) return;
+    const pl = this.player;
+    const pts = this.layout.spawns;
+    let pick = null, bestScore = -1;
+    for (let k = 0; k < 12; k++) {
+      const p = pts[(this.rng() * pts.length) | 0];
+      if (!p) continue;
+      const dp = Math.hypot(p.x - pl.x, p.z - pl.z);
+      if (dp < 9) continue;
+      let near = Infinity;
+      for (const od of this.dummies) {
+        if (od === oldDm || !od.alive) continue;
+        const d = Math.hypot(od.ai.x - p.x, od.ai.z - p.z);
+        if (d < near) near = d;
+      }
+      if (near < 3.2) continue;
+      const score = dp + this.rng() * 8;
+      if (score > bestScore) { bestScore = score; pick = p; }
+    }
+    if (!pick) pick = pts[(this.rng() * pts.length) | 0] || { x: 0, z: 0 };
+    const res = resolveCircle(pick.x + (this.rng() - 0.5) * 1.5, pick.z + (this.rng() - 0.5) * 1.5, 0.6, this.obstacles, this.stage.halfX - 1, this.stage.halfZ - 1);
+    this.events.push({ type: 'remove', id: oldDm.id, x: res.x, z: res.z, respawn: true });
+    const dm = this._freshDummy(res.x, res.z, { drop: true });
+    this.dummies[idx] = dm;
+    this.events.push({ type: 'spawn', id: dm.id, x: res.x, z: res.z, skinId: dm.skinId, drop: true, respawn: true });
+  }
+
+  // ── 프레임 스텝 ──────────────────────────────────────────────
+  step(dt) {
+    dt = Math.min(dt, 0.05);
+    this.time += dt;
+    this.acc += dt;
+    let steps = 0;
+    while (this.acc >= STEP_DT && steps < 8) {
+      this.acc -= STEP_DT;
+      steps++;
+      this._substep(STEP_DT);
+    }
+    if (steps === 8) this.acc = 0;
+    this._status(dt);
   }
 
   drainEvents() {

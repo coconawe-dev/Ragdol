@@ -343,6 +343,16 @@ export class Vfx {
       scene.add(m);
       this.rings.push({ mesh: m, active: false });
     }
+    // 3인칭 근접 스윙 궤적 아크 풀
+    this.arcs = [];
+    const swingArcGeo = new THREE.RingGeometry(0.6, 1.0, 26, 1, 0, 2.05);
+    for (let i = 0; i < 6; i++) {
+      const mat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+      const m = new THREE.Mesh(swingArcGeo, mat);
+      m.visible = false; m.renderOrder = 12; m.frustumCulled = false;
+      scene.add(m);
+      this.arcs.push({ mesh: m, active: false, age: 0, dur: 0.2, yaw: 0, tilt: 0, r0: 0.7, r1: 1.7, spin: 1, peak: 0.85 });
+    }
     // 섬광 스프라이트 풀
     this.flashes = [];
     for (let i = 0; i < 14; i++) {
@@ -426,6 +436,7 @@ export class Vfx {
     this.sparks.clear(); this.soft.clear(); this.smoke.clear();
     this.debris.clear(); this.coins.clear();
     for (const r of this.rings) { r.active = false; r.mesh.visible = false; }
+    for (const a of this.arcs) { a.active = false; a.mesh.visible = false; }
     for (const f of this.flashes) { f.active = false; f.sprite.visible = false; }
     for (const s of this.stars) { s.active = false; s.sprite.visible = false; }
     for (const l of this.lights) { l.active = false; l.light.intensity = 0; l.light.visible = true; }
@@ -863,6 +874,22 @@ export class Vfx {
     return v;
   }
 
+  // 3인칭 근접 스윙 궤적 (플레이어 앞 부채꼴 빛줄기)
+  // o = { color, r0, r1, dur, tilt(라디안, 가로/세로 기울기), dir(1|-1 회전 방향), peak }
+  swingArc(pos, yaw, o = {}) {
+    const a = this.arcs.find((x) => !x.active) || this.arcs[0];
+    a.active = true; a.age = 0;
+    a.dur = o.dur ?? 0.2; a.r0 = o.r0 ?? 0.75; a.r1 = o.r1 ?? 1.75;
+    a.yaw = yaw; a.tilt = o.tilt ?? 0; a.spin = o.spin ?? 1; a.peak = o.peak ?? 0.85;
+    a.mesh.visible = true;
+    a.mesh.position.set(pos.x, pos.y, pos.z);
+    a.mesh.material.color.setHex(o.color ?? 0xffffff);
+    a.mesh.material.opacity = a.peak;
+    a.mesh.rotation.set(0, yaw, a.tilt * a.spin);
+    a.mesh.scale.setScalar(a.r0);
+    return a;
+  }
+
   // ── 매 프레임 업데이트 ─────────────────────────────────────
   update(dt) {
     this.sparks.update(dt);
@@ -871,6 +898,17 @@ export class Vfx {
     this.debris.update(dt, this.floorY);
     this.coins.update(dt, this.floorY);
 
+    for (const a of this.arcs) {
+      if (!a.active) continue;
+      a.age += dt;
+      const t = a.age / a.dur;
+      if (t >= 1) { a.active = false; a.mesh.visible = false; continue; }
+      const e = 1 - Math.pow(1 - t, 1.8);
+      const s = a.r0 + (a.r1 - a.r0) * e;
+      a.mesh.scale.setScalar(s);
+      a.mesh.rotation.z = a.tilt * a.spin + a.spin * (0.9 - e * 1.8);
+      a.mesh.material.opacity = Math.pow(1 - t, 1.3) * a.peak;
+    }
     for (const r of this.rings) {
       if (!r.active) continue;
       r.age += dt;

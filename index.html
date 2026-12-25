@@ -3,31 +3,45 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-<title>💥 RAGDOL — 더미 파괴 3D 래그돌 샌드박스</title>
+<title>💥 RAGDOL — 공원 래그돌 샌드박스</title>
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <meta name="format-detection" content="telephone=no" />
-<meta name="theme-color" content="#101522" />
-<meta name="description" content="진짜 물리로 움직이는 3D 관절 래그돌 더미를 14종 무기로 날려버리는 샌드박스 게임." />
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%92%A5%3C/text%3E%3C/svg%3E" />
-<link rel="stylesheet" href="./styles.css?v=1" />
+<meta name="theme-color" content="#7cc0f2" />
+<meta name="description" content="공원에서 움직이는 더미들을 17종 무기와 재해로 날려버리는 3인칭 3D 래그돌 샌드박스 게임." />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E💥%3C/text%3E%3C/svg%3E" />
+<link rel="stylesheet" href="./styles.css?v=2" />
 </head>
 <body>
 <div id="app">
-  <canvas id="scene" aria-label="RAGDOL 3D 무대"></canvas>
+  <canvas id="scene" aria-label="RAGDOL 3D 공원"></canvas>
   <div id="flash"></div>
   <div id="vignette"></div>
+  <div id="crosshair" aria-hidden="true"><span></span></div>
   <div id="popups"></div>
+  <div id="bubbles"></div>
 
   <!-- 상단 HUD -->
   <header id="hud">
-    <div class="hud-left">
-      <div class="pill coin-pill"><span>🪙</span><b id="coin-val">150</b></div>
-      <div class="pill kill-pill"><span>💀</span><b id="kill-val">0</b></div>
+    <div class="hud-row1">
+      <div class="hud-left">
+        <div class="pill coin-pill"><span>🪙</span><b id="coin-val">150</b></div>
+        <div class="pill kill-pill"><span>💀</span><b id="kill-val">0</b></div>
+        <div class="pill dummy-pill" title="남은 더미"><span>🧍</span><b id="alive-val">10/10</b></div>
+      </div>
+      <div class="hud-right">
+        <button id="btn-scan" class="icon-btn" aria-label="바디 스캔" title="바디 스캔 (V)">🦴</button>
+        <button id="btn-event" class="icon-btn" aria-label="재해 이벤트" title="재해 이벤트">⚡</button>
+        <button id="btn-view" class="icon-btn" aria-label="시점 전환" title="1↔3인칭 전환">👁️</button>
+        <button id="btn-shop" class="icon-btn" aria-label="상점" title="상점">🛒</button>
+        <button id="btn-revive" class="icon-btn" aria-label="전체 부활" title="전체 부활">🩺</button>
+        <button id="btn-reset" class="icon-btn" aria-label="리셋" title="공원 리셋">🔄</button>
+        <button id="btn-mute" class="icon-btn" aria-label="소리" title="소리">🔊</button>
+      </div>
     </div>
-    <div class="hud-center">
-      <button id="stage-btn" class="chip stage-chip" aria-label="방 전환"><span id="stage-emoji">🧪</span><span id="stage-name">테스트 실험실</span><i>▾</i></button>
+    <div class="hud-row2">
+      <button id="stage-btn" class="chip stage-chip" aria-label="맵 전환"><span id="stage-emoji">🌳</span><span id="stage-name">공원</span><i>▾</i></button>
       <div id="hp-wrap">
         <div id="hp-bar">
           <div id="hp-fill"></div>
@@ -35,15 +49,43 @@
           <div id="hp-burn"></div>
           <div id="hp-shine"></div>
         </div>
-        <div id="hp-label"><span id="dummy-name">크래시 더미</span><span id="hp-text">100 / 100</span></div>
+        <div id="hp-label"><span id="dummy-name">🧍 크래시 더미</span><span id="hp-text">100 / 100</span></div>
       </div>
     </div>
-    <div class="hud-right">
-      <button id="btn-shop" class="icon-btn" aria-label="상점" title="상점">🛒</button>
-      <button id="btn-reset" class="icon-btn" aria-label="더미 리셋" title="새 더미">🔄</button>
-      <button id="btn-mute" class="icon-btn" aria-label="소리" title="소리">🔊</button>
-    </div>
   </header>
+
+  <!-- 재해 이벤트 메뉴 -->
+  <div id="event-menu" class="hidden" aria-label="재해 이벤트">
+    <div class="ev-title">⚡ 재해 이벤트</div>
+    <button data-ev="tornado"><b>🌪️</b><span>토네이도</span><small>회오리가 더미를 빨아올림</small></button>
+    <button data-ev="meteor"><b>☄️</b><span>운석 비</span><small>운석 8개 연속 낙하</small></button>
+    <button data-ev="blackhole"><b>🕳️</b><span>초대형 블랙홀</span><small>전부 빨아들인 뒤 대폭발</small></button>
+  </div>
+
+  <!-- 바디 스캔 패널 -->
+  <aside id="scan-panel" class="hidden" aria-label="바디 스캔">
+    <header><b>🦴 바디 스캔</b><span id="scan-name">더미</span></header>
+    <div class="scan-body">
+      <svg viewBox="0 0 120 200" aria-hidden="true">
+        <g class="scan-silhouette">
+          <circle id="sp-head" class="sp" cx="60" cy="22" r="14" />
+          <rect id="sp-body" class="sp" x="43" y="41" width="34" height="68" rx="9" />
+          <rect id="sp-armL" class="sp" x="23" y="45" width="14" height="58" rx="7" />
+          <rect id="sp-armR" class="sp" x="83" y="45" width="14" height="58" rx="7" />
+          <rect id="sp-legL" class="sp" x="44" y="113" width="14" height="74" rx="7" />
+          <rect id="sp-legR" class="sp" x="62" y="113" width="14" height="74" rx="7" />
+        </g>
+        <g class="scan-bones">
+          <line x1="60" y1="30" x2="60" y2="104" />
+          <line x1="50" y1="54" x2="70" y2="54" /><line x1="50" y1="66" x2="70" y2="66" /><line x1="50" y1="78" x2="70" y2="78" /><line x1="50" y1="90" x2="70" y2="90" />
+          <line x1="30" y1="52" x2="30" y2="98" /><line x1="90" y1="52" x2="90" y2="98" />
+          <line x1="51" y1="120" x2="51" y2="182" /><line x1="69" y1="120" x2="69" y2="182" />
+        </g>
+      </svg>
+      <ul id="scan-list"></ul>
+    </div>
+    <footer id="scan-status"></footer>
+  </aside>
 
   <!-- 콤보 배지 -->
   <div id="combo-badge" class="combo-badge hidden">
@@ -60,6 +102,7 @@
 
   <!-- 힌트 -->
   <div id="hint" class="hidden"></div>
+  <div id="desk-hint">WASD 이동 · Space 점프 · 드래그 시점 · 클릭 공격 · V 스캔</div>
 
   <!-- 카메라 패드 -->
   <div id="cam-pad" aria-label="카메라">
@@ -67,6 +110,15 @@
     <button data-cam="right" aria-label="오른쪽 회전">↻</button>
     <button data-cam="in" aria-label="확대">＋</button>
     <button data-cam="out" aria-label="축소">−</button>
+  </div>
+
+  <!-- 터치 컨트롤 (조이스틱 · 공격/점프 버튼) -->
+  <div id="touch-controls">
+    <div id="joystick" aria-label="이동 조이스틱"><div id="joy-ring"></div><div id="joy-knob"></div></div>
+    <div id="action-btns">
+      <button id="btn-jump" aria-label="점프"><b>⤒</b><span id="jump-label">점프</span></button>
+      <button id="btn-attack" aria-label="공격"><b id="attack-emoji">✋</b><span id="attack-label">잡기</span></button>
+    </div>
   </div>
 
   <!-- 하단 도구 바 -->
@@ -79,7 +131,7 @@
       <div class="tabs">
         <button data-tab="weapons" class="active">🛠️ 무기</button>
         <button data-tab="skins">🧍 더미</button>
-        <button data-tab="stages">🏠 방</button>
+        <button data-tab="stages">🏞️ 맵</button>
       </div>
       <button id="sheet-close" aria-label="닫기">✕</button>
     </header>
@@ -104,9 +156,9 @@
   <!-- 로딩 -->
   <div id="loading">
     <div class="load-logo">💥 RAGDOL</div>
-    <div class="load-sub">무대 준비 중…</div>
+    <div class="load-sub">공원 준비 중…</div>
   </div>
 </div>
-<script type="module" src="./src/main.js?v=1"></script>
+<script type="module" src="./src/main.js?v=2"></script>
 </body>
 </html>

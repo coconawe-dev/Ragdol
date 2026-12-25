@@ -146,6 +146,13 @@ export class AudioEngine {
     this._tone({ type: 'triangle', freq: 1319, dur: 0.3, gain: 0.22, delay: 0.18 });
     this._noise({ type: 'highpass', freq: 5000, dur: 0.3, gain: 0.05, delay: 0.18 });
   }
+  heal() {
+    if (!this._gate('heal', 90)) return;
+    this._tone({ type: 'sine', freq: 620, dur: 0.1, gain: 0.16 });
+    this._tone({ type: 'sine', freq: 780, dur: 0.1, gain: 0.16, delay: 0.08 });
+    this._tone({ type: 'sine', freq: 1040, dur: 0.24, gain: 0.18, delay: 0.16 });
+    this._noise({ type: 'highpass', freq: 6000, dur: 0.25, gain: 0.05, delay: 0.1 });
+  }
   equip() {
     this._tone({ type: 'sine', freq: 620, freqTo: 980, dur: 0.08, gain: 0.14 });
     this._noise({ type: 'bandpass', freq: 2400, q: 2, dur: 0.05, gain: 0.08 });
@@ -161,7 +168,10 @@ export class AudioEngine {
   // ── 스윙/타격 ──────────────────────────────────────────────
   swing(kind = 'punch') {
     if (!this._gate('swing', 35)) return;
-    if (kind === 'bat') {
+    if (kind === 'katana') {
+      this._noise({ type: 'highpass', freq: 2400, freqTo: 6500, dur: 0.13, gain: 0.3, attack: 0.015 });
+      this._tone({ type: 'triangle', freq: 1750, freqTo: 1150, dur: 0.16, gain: 0.12 });
+    } else if (kind === 'bat') {
       this._noise({ type: 'bandpass', freq: 320, freqTo: 1500, q: 1.2, dur: 0.16, gain: 0.28, attack: 0.03 });
     } else if (kind === 'hammer') {
       this._noise({ type: 'bandpass', freq: 240, freqTo: 700, q: 1.0, dur: 0.2, gain: 0.3, attack: 0.05 });

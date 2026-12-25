@@ -1,35 +1,43 @@
-// ui.js — HUD, 도구 바, 상점/방/더미 시트, 구매 모달, 데미지 팝업, KO 배너
+// ui.js — HUD, 도구 바, 상점/맵/더미 시트, 구매 모달, 팝업, 말풍선, 바디 스캔 패널, 재해 메뉴
 import {
   WEAPONS, WEAPON_BY_ID, WEAPON_IDS, SKINS, SKIN_IDS, STAGES, STAGE_IDS,
-  comboMult, PART_LABEL,
+  PART_ORDER, PART_LABEL, PART_STATE_LABEL, comboMult,
 } from './config.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
+const SCAN_SVG = { head: 'sp-head', body: 'sp-body', armL: 'sp-armL', armR: 'sp-armR', legL: 'sp-legL', legR: 'sp-legR' };
+
 export class UI {
   constructor(game) {
     this.game = game;
     this.el = {
-      coin: $('coin-val'), kill: $('kill-val'),
+      coin: $('coin-val'), kill: $('kill-val'), alive: $('alive-val'),
       hpFill: $('hp-fill'), hpText: $('hp-text'), hpFreeze: $('hp-freeze'), hpBurn: $('hp-burn'), hpWrap: $('hp-wrap'),
       dummyName: $('dummy-name'),
       stageBtn: $('stage-btn'), stageEmoji: $('stage-emoji'), stageName: $('stage-name'),
       toolbar: $('toolbar'), combo: $('combo-badge'), comboNum: $('combo-num'), comboMult: $('combo-mult'),
-      ko: $('ko-banner'), koSub: $('ko-sub'), hint: $('hint'), popups: $('popups'),
+      ko: $('ko-banner'), koSub: $('ko-sub'), hint: $('hint'), popups: $('popups'), bubbles: $('bubbles'),
       flash: $('flash'), sheet: $('sheet'), sheetBack: $('sheet-back'), sheetBody: $('sheet-body'),
       sheetStats: $('sheet-stats'), sheetClose: $('sheet-close'),
       modalBack: $('modal-back'), modalIcon: $('modal-icon'), modalTitle: $('modal-title'),
       modalDesc: $('modal-desc'), modalPrice: $('modal-price'), modalOk: $('modal-ok'), modalCancel: $('modal-cancel'),
-      btnShop: $('btn-shop'), btnReset: $('btn-reset'), btnMute: $('btn-mute'),
+      btnShop: $('btn-shop'), btnReset: $('btn-reset'), btnMute: $('btn-mute'), btnScan: $('btn-scan'),
+      btnEvent: $('btn-event'), btnView: $('btn-view'), btnRevive: $('btn-revive'),
+      eventMenu: $('event-menu'), scanPanel: $('scan-panel'), scanName: $('scan-name'), scanList: $('scan-list'), scanStatus: $('scan-status'),
       loading: $('loading'), camPad: $('cam-pad'),
+      attackBtn: $('btn-attack'), attackEmoji: $('attack-emoji'), attackLabel: $('attack-label'),
+      jumpBtn: $('btn-jump'), jumpLabel: $('jump-label'),
     };
+    this._scanSvg = {};
+    for (const k of PART_ORDER) this._scanSvg[k] = $(SCAN_SVG[k]);
     this.shopTab = 'weapons';
     this._koTimer = 0; this._flashA = 0; this._flashCol = '255,255,255';
     this._hintTimer = 0;
     this._last = {};
     this._modalCtx = null;
-    this._comboPop = 0;
+    this._scanOpen = false; this._scanT = 0;
     this.buildToolbar();
     this.bind();
     this.refreshAll();
@@ -38,19 +46,28 @@ export class UI {
   bind() {
     const g = this.game;
     this.el.btnShop.addEventListener('click', () => { g.audio.ensure(); g.audio.uiOpen(); this.openShop(); });
-    this.el.btnReset.addEventListener('click', () => { g.audio.ensure(); g.audio.click(); g.resetDummy(); });
+    this.el.btnReset.addEventListener('click', () => { g.audio.ensure(); g.audio.click(); g.resetPark(); });
+    this.el.btnRevive.addEventListener('click', () => { g.audio.ensure(); g.audio.click(); g.reviveAllDummies(); });
     this.el.btnMute.addEventListener('click', () => { g.toggleMute(); });
+    this.el.btnScan.addEventListener('click', () => { g.audio.ensure(); g.audio.click(); this.toggleScan(); });
+    this.el.btnView.addEventListener('click', () => { g.audio.ensure(); g.audio.click(); g.toggleView(); });
+    this.el.btnEvent.addEventListener('click', (e) => { e.stopPropagation(); g.audio.ensure(); g.audio.click(); this.toggleEventMenu(); });
+    this.el.eventMenu.addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-ev]'); if (!b) return;
+      g.audio.ensure();
+      const res = g.triggerDisaster(b.dataset.ev);
+      if (res.ok) { this.closeEventMenu(); this.toast(`⚡ ${b.querySelector('span').textContent} 발동!`); }
+      else { g.audio.deny(); this.toast('⏳ 아직 쿨다운이에요! 잠깐만 기다려 주세요'); }
+    });
     this.el.stageBtn.addEventListener('click', () => { g.audio.ensure(); g.audio.uiOpen(); this.openShop('stages'); });
     this.el.sheetClose.addEventListener('click', () => { g.audio.uiClose(); this.closeSheet(); });
     this.el.sheetBack.addEventListener('click', () => { g.audio.uiClose(); this.closeSheet(); });
     this.el.modalCancel.addEventListener('click', () => { g.audio.click(); this.closeModal(); });
     this.el.modalBack.addEventListener('click', (e) => { if (e.target === this.el.modalBack) this.closeModal(); });
     this.el.modalOk.addEventListener('click', () => this.confirmModal());
-    // 상점 탭
     for (const b of this.el.sheet.querySelectorAll('.tabs button')) {
       b.addEventListener('click', () => { g.audio.click(); this.shopTab = b.dataset.tab; this.renderSheet(); });
     }
-    // 카메라 패드
     this.el.camPad.addEventListener('click', (e) => {
       const b = e.target.closest('button'); if (!b) return;
       g.audio.ensure(); g.audio.click();
@@ -60,13 +77,11 @@ export class UI {
       else if (k === 'in') g.zoomBy(-1.1);
       else if (k === 'out') g.zoomBy(1.1);
     });
-    // 툴바 클릭
     this.el.toolbar.addEventListener('click', (e) => {
       const b = e.target.closest('.tool'); if (!b) return;
       g.audio.ensure();
       g.selectTool(b.dataset.id);
     });
-    // 시트 안의 클릭은 위임 처리
     this.el.sheetBody.addEventListener('click', (e) => {
       const b = e.target.closest('[data-act]'); if (!b) return;
       g.audio.ensure();
@@ -101,6 +116,11 @@ export class UI {
       const tag = el.querySelector('.t-tag');
       tag.textContent = owned ? '' : `🔒 ${w.price}`;
     }
+    const w = WEAPON_BY_ID[this.game.tool];
+    if (w) {
+      if (this.el.attackEmoji) this.el.attackEmoji.textContent = w.emoji;
+      if (this.el.attackLabel) this.el.attackLabel.textContent = w.short.length > 4 ? w.short.slice(0, 4) : w.short;
+    }
   }
 
   // ── HUD ─────────────────────────────────────────────────────
@@ -109,21 +129,36 @@ export class UI {
     const save = g.sandbox.save;
     this.el.coin.textContent = save.coins.toLocaleString('ko-KR');
     this.el.kill.textContent = save.kills.toLocaleString('ko-KR');
+    this.el.alive.textContent = `${g.sandbox.aliveCount()}/${g.sandbox.dummies.length}`;
     this.el.btnMute.textContent = save.mute ? '🔇' : '🔊';
     this.el.btnMute.classList.toggle('off', save.mute);
     this.el.stageEmoji.textContent = g.sandbox.stage.emoji;
     this.el.stageName.textContent = g.sandbox.stage.name;
-    this.el.dummyName.textContent = `${g.sandbox.skin.emoji} ${g.sandbox.skin.name}`;
+    this.el.btnScan.classList.toggle('active', this._scanOpen);
+    this.el.btnView.textContent = g.viewMode === 'first' ? '👓' : '👁️';
     this.refreshToolbar();
     this.updateHp(true);
   }
 
   updateHp(force = false) {
-    const dm = this.game.sandbox.dummy;
+    const g = this.game;
+    const dm = g.getFocusDummy();
+    if (!dm) {
+      if (force || this._last.hpId !== null) {
+        this._last.hpId = null;
+        this.el.hpWrap.classList.add('dead');
+        this.el.dummyName.textContent = '더미 없음';
+        this.el.hpText.textContent = '—';
+        this.el.hpFill.style.width = '0%';
+        this.el.hpFreeze.style.width = '0%'; this.el.hpBurn.style.width = '0%';
+      }
+      return;
+    }
     const hp = Math.max(0, dm.hp), max = dm.maxHp;
     const pct = Math.round((hp / max) * 1000) / 10;
-    if (force || this._last.hp !== pct) {
-      this._last.hp = pct;
+    if (force || this._last.hpId !== dm.id || this._last.hp !== pct) {
+      this._last.hpId = dm.id; this._last.hp = pct;
+      this.el.dummyName.textContent = `${dm.skin.emoji} ${dm.skin.name}${dm.alive ? '' : ' (KO)'}`;
       this.el.hpFill.style.width = `${pct}%`;
       this.el.hpText.textContent = `${Math.ceil(hp)} / ${max}`;
       this.el.hpFill.classList.toggle('low', hp / max < 0.3);
@@ -138,9 +173,10 @@ export class UI {
 
   update(dt) {
     const g = this.game, sb = g.sandbox;
-    // 코인/처치
     if (this._last.coins !== sb.save.coins) { this._last.coins = sb.save.coins; this.el.coin.textContent = sb.save.coins.toLocaleString('ko-KR'); this.refreshToolbar(); }
     if (this._last.kills !== sb.save.kills) { this._last.kills = sb.save.kills; this.el.kill.textContent = sb.save.kills.toLocaleString('ko-KR'); }
+    const aliveTxt = `${sb.aliveCount()}/${sb.dummies.length}`;
+    if (this._last.aliveTxt !== aliveTxt) { this._last.aliveTxt = aliveTxt; this.el.alive.textContent = aliveTxt; }
     this.updateHp();
     // 콤보 배지
     const combo = sb.combo;
@@ -161,28 +197,26 @@ export class UI {
     }
     this._last.comboShown = combo >= 2;
 
-    // 팝업 페이드
     const now = performance.now();
     const popups = this.el.popups.children;
     for (let i = popups.length - 1; i >= 0; i--) {
       const p = popups[i];
-      const t = now - (+p.dataset.t0);
-      const life = +p.dataset.life;
-      if (t >= life) p.remove();
+      if (now - (+p.dataset.t0) >= +p.dataset.life) p.remove();
     }
-    // KO 배너
+    const bubbles = this.el.bubbles.children;
+    for (let i = bubbles.length - 1; i >= 0; i--) {
+      const p = bubbles[i];
+      if (now - (+p.dataset.t0) >= +p.dataset.life) p.remove();
+    }
     if (this._koTimer > 0) {
       this._koTimer -= dt;
       if (this._koTimer <= 0) this.el.ko.classList.add('hidden');
     }
-    // 화면 플래시
     if (this._flashA > 0) {
       this._flashA = Math.max(0, this._flashA - dt * 2.8);
       this.el.flash.style.opacity = this._flashA.toFixed(3);
     }
-    // 힌트
     if (this._hintTimer > 0) { this._hintTimer -= dt; if (this._hintTimer <= 0) this.el.hint.classList.add('hidden'); }
-    // 쿨다운 표시
     for (const id of WEAPON_IDS) {
       const el = this._toolEls[id];
       const cd = g.cooldowns[id] || 0;
@@ -195,6 +229,17 @@ export class UI {
         el.classList.toggle('cooling', frac > 0);
       }
     }
+    // 바디 스캔 패널 갱신
+    if (this._scanOpen) {
+      this._scanT -= dt;
+      if (this._scanT <= 0) { this._scanT = 0.12; this.renderScan(); }
+    }
+    // 잡기 중 점프 버튼 라벨
+    if (this.el.jumpLabel) {
+      const grabbing = !!g.grab;
+      const txt = grabbing ? '강던지기' : '점프';
+      if (this._last.jumpLbl !== txt) { this._last.jumpLbl = txt; this.el.jumpLabel.textContent = txt; this.el.jumpBtn.classList.toggle('strong', grabbing); }
+    }
   }
 
   flashOverlay(color = '255,255,255', alpha = 0.35) {
@@ -203,7 +248,7 @@ export class UI {
     this.el.flash.style.opacity = this._flashA.toFixed(3);
   }
 
-  // ── 데미지 팝업 ─────────────────────────────────────────────
+  // ── 팝업 ────────────────────────────────────────────────────
   screenPos(x, y, z) {
     const g = this.game;
     const canvas = g.canvas;
@@ -225,19 +270,7 @@ export class UI {
     el.dataset.t0 = performance.now();
     el.dataset.life = opts.life || 950;
     this.el.popups.appendChild(el);
-    // 최대 40개 유지
     while (this.el.popups.children.length > 40) this.el.popups.firstChild.remove();
-  }
-
-  popupScreen(x, y, text, kind = 'dmg', opts = {}) {
-    const el = document.createElement('div');
-    el.className = `pop pop-${kind}`;
-    el.textContent = text;
-    el.style.left = `${x + (Math.random() - 0.5) * 30}px`;
-    el.style.top = `${y}px`;
-    el.dataset.t0 = performance.now();
-    el.dataset.life = opts.life || 1100;
-    this.el.popups.appendChild(el);
   }
 
   damage(x, y, z, amount, { crit = false, part = null, source = '' } = {}) {
@@ -258,6 +291,93 @@ export class UI {
     this.popupWorld(x, y, z, text, kind, { life: 1300 });
   }
 
+  // ── 말풍선 ──────────────────────────────────────────────────
+  speech(x, y, z, text, kind = 'info') {
+    const s = this.screenPos(x, y, z);
+    if (s.behind) return;
+    const el = document.createElement('div');
+    el.className = `bubble k-${kind}`;
+    el.textContent = text;
+    el.style.left = `${Math.min(window.innerWidth - 40, Math.max(40, s.x))}px`;
+    el.style.top = `${Math.max(60, s.y)}px`;
+    el.dataset.t0 = performance.now();
+    el.dataset.life = 1550;
+    this.el.bubbles.appendChild(el);
+    while (this.el.bubbles.children.length > 10) this.el.bubbles.firstChild.remove();
+  }
+
+  // ── 바디 스캔 ────────────────────────────────────────────────
+  toggleScan() {
+    this._scanOpen = !this._scanOpen;
+    this.el.scanPanel.classList.toggle('hidden', !this._scanOpen);
+    this.el.btnScan.classList.toggle('active', this._scanOpen);
+    if (this._scanOpen) { this._scanT = 0; this.renderScan(); }
+  }
+
+  scanStatusText(dm) {
+    const out = [];
+    if (!dm.alive) out.push('💤 KO — 잠시 후 다른 곳에서 새 더미 등장');
+    if (dm.faint > 0) out.push(`💫 기절 ${dm.faint.toFixed(1)}초`);
+    if (dm.frozen) out.push(`🧊 냉동 (${Math.max(0, 6 - dm.frozenTime).toFixed(1)}초)`);
+    else if (dm.freeze > 0.15) out.push(`❄️ 냉기 ${Math.round(dm.freeze * 100)}%`);
+    if (dm.burning > 0) out.push(`🔥 연소 ${dm.burning.toFixed(1)}초`);
+    if (dm.convulse > 0) out.push('⚡ 감전 경련');
+    const st = dm.partState;
+    let badLegs = 0;
+    if (st.legL === 'fractured' || st.legL === 'destroyed') badLegs++;
+    if (st.legR === 'fractured' || st.legR === 'destroyed') badLegs++;
+    if (dm.alive) {
+      if (dm.rd.state === 'kin') {
+        if (badLegs >= 2) out.push('🐛 기어가는 중');
+        else if (badLegs === 1) out.push('🦵 절뚝이며 걷기');
+        const s = dm.ai.state;
+        if (s === 'flee') out.push('🏃 도망치는 중');
+        else if (s === 'walk') out.push('🚶 산책 중');
+        else out.push('🧍 서 있음');
+      } else if (dm.rd.state !== 'getup') out.push('🤸 래그돌');
+    }
+    return out.join(' · ') || '평온 · 정상';
+  }
+
+  renderScan() {
+    const g = this.game;
+    const dm = g.getScanTarget();
+    if (!dm) {
+      this.el.scanName.textContent = '대상 없음';
+      for (const k of PART_ORDER) { const sp = this._scanSvg[k]; if (sp) sp.setAttribute('class', 'sp'); }
+      this.el.scanList.innerHTML = '';
+      this.el.scanStatus.textContent = '공원에 더미가 없어요';
+      return;
+    }
+    this.el.scanName.textContent = `${dm.skin.emoji} ${dm.skin.name} · ${Math.ceil(Math.max(0, dm.hp))}/${dm.maxHp}`;
+    let list = '';
+    for (const part of PART_ORDER) {
+      const stt = dm.partState[part];
+      const sp = this._scanSvg[part];
+      if (sp) sp.setAttribute('class', `sp st-${stt}`);
+      list += `<li class="st-${stt}"><span>${PART_LABEL[part]}</span><b>${PART_STATE_LABEL[stt]}</b></li>`;
+    }
+    this.el.scanList.innerHTML = list;
+    this.el.scanStatus.textContent = this.scanStatusText(dm);
+  }
+
+  // ── 재해 메뉴 ───────────────────────────────────────────────
+  get eventMenuOpen() { return !this.el.eventMenu.classList.contains('hidden'); }
+  toggleEventMenu() {
+    const open = !this.eventMenuOpen;
+    this.el.eventMenu.classList.toggle('hidden', !open);
+    this.el.btnEvent.classList.toggle('active', open);
+  }
+  closeEventMenu() {
+    this.el.eventMenu.classList.add('hidden');
+    this.el.btnEvent.classList.remove('active');
+  }
+  consumeEventMenu() {
+    if (!this.eventMenuOpen) return false;
+    this.closeEventMenu();
+    return true;
+  }
+
   // ── KO 배너 / 힌트 ──────────────────────────────────────────
   koBanner({ reward = 0, combo = 0, comboMult: mult = 1 } = {}) {
     this.el.ko.classList.remove('hidden');
@@ -275,7 +395,7 @@ export class UI {
     this._hintTimer = secs;
   }
 
-  toast(text) { this.hint(text, 2.2); }
+  toast(text) { this.hint(text, 2.4); }
 
   // ── 상점 시트 ───────────────────────────────────────────────
   openShop(tab) {
@@ -301,7 +421,7 @@ export class UI {
         const active = g.tool === w.id;
         const afford = save.coins >= w.price;
         const tag = !owned
-          ? `<button class="card-btn ${afford ? 'buy' : 'poor'}" data-act="weapon" data-id="${w.id}">${afford ? `🪙 ${w.price} 해금` : `🔒 ${w.price} (부족)`}</button>`
+          ? (w.price === 0 ? `<button class="card-btn buy" data-act="weapon" data-id="${w.id}">무료 해금</button>` : `<button class="card-btn ${afford ? 'buy' : 'poor'}" data-act="weapon" data-id="${w.id}">${afford ? `🪙 ${w.price} 해금` : `🔒 ${w.price} (부족)`}</button>`)
           : active ? `<button class="card-btn active" data-act="weapon" data-id="${w.id}">✔ 장착 중</button>`
             : `<button class="card-btn owned" data-act="weapon" data-id="${w.id}">장착하기</button>`;
         return `<div class="card ${owned ? 'owned' : 'locked'} ${active ? 'active' : ''} ${w.kind === 'beam' ? 'beam' : ''}">
@@ -330,10 +450,11 @@ export class UI {
       html = `<div class="card-grid">` + STAGE_IDS.map((id) => {
         const st = STAGES[id];
         const active = save.stage === id;
+        const grav = st.gravity === 18 ? '표준' : '저중력 ×0.3';
         return `<div class="card owned ${active ? 'active' : ''} stage-card">
           <div class="card-emoji">${st.emoji}</div>
-          <div class="card-main"><div class="card-name">${esc(st.name)} <small>중력 ${st.gravity === 18 ? '표준' : '저중력 ×0.3'}</small></div><div class="card-desc">${esc(st.desc)}</div></div>
-          <button class="card-btn ${active ? 'active' : 'owned'}" data-act="stage" data-id="${id}">${active ? '✔ 현재 방' : '이 방으로'}</button>
+          <div class="card-main"><div class="card-name">${esc(st.name)} <small>${st.halfX * 2}m × ${st.halfZ * 2}m · 중력 ${grav} · 더미 ${st.dummyCount}마리</small></div><div class="card-desc">${esc(st.desc)}</div></div>
+          <button class="card-btn ${active ? 'active' : 'owned'}" data-act="stage" data-id="${id}">${active ? '✔ 현재 맵' : '이 맵으로'}</button>
         </div>`;
       }).join('') + `</div>`;
     }
