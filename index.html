@@ -11,7 +11,7 @@
 <meta name="theme-color" content="#7cc0f2" />
 <meta name="description" content="공원에서 움직이는 더미들을 17종 무기와 재해로 날려버리는 3인칭 3D 래그돌 샌드박스 게임." />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E💥%3C/text%3E%3C/svg%3E" />
-<link rel="stylesheet" href="./styles.css?v=4" />
+<link rel="stylesheet" href="./styles.css?v=5" />
 </head>
 <body>
 <div id="app">
@@ -19,6 +19,21 @@
   <div id="flash"></div>
   <div id="vignette"></div>
   <div id="crosshair" aria-hidden="true"><span></span></div>
+  <!-- 저격총 스코프 오버레이 (조준 중에만 표시) -->
+  <div id="scope-overlay" class="hidden" aria-hidden="true">
+    <div class="scope-ring"></div>
+    <div class="scope-line h"></div>
+    <div class="scope-line v"></div>
+    <i class="scope-dot"></i>
+    <i class="scope-tick" style="transform: translate(-70px, 0)"></i>
+    <i class="scope-tick" style="transform: translate(-42px, 0)"></i>
+    <i class="scope-tick" style="transform: translate(42px, 0)"></i>
+    <i class="scope-tick" style="transform: translate(70px, 0)"></i>
+    <i class="scope-tick v" style="transform: translate(0, -70px)"></i>
+    <i class="scope-tick v" style="transform: translate(0, -42px)"></i>
+    <i class="scope-tick v" style="transform: translate(0, 42px)"></i>
+    <i class="scope-tick v" style="transform: translate(0, 70px)"></i>
+  </div>
   <div id="popups"></div>
   <div id="bubbles"></div>
 
@@ -28,9 +43,10 @@
       <div class="hud-left">
         <div class="pill coin-pill"><span>🪙</span><b id="coin-val">150</b></div>
         <div class="pill kill-pill"><span>💀</span><b id="kill-val">0</b></div>
-        <div class="pill dummy-pill" title="남은 더미"><span>🧍</span><b id="alive-val">10/10</b></div>
+        <div class="pill dummy-pill" title="남은 더미"><span>🧍</span><b id="alive-val">28/28</b></div>
       </div>
       <div class="hud-right">
+        <button id="btn-party" class="icon-btn" aria-label="멀티플레이어" title="멀티플레이어 (방 만들기 · 방 코드 입장)">👥</button>
         <button id="btn-scan" class="icon-btn" aria-label="바디 스캔" title="바디 스캔 (V)">🦴</button>
         <button id="btn-event" class="icon-btn" aria-label="재해 이벤트" title="재해 이벤트">⚡</button>
         <button id="btn-view" class="icon-btn" aria-label="시점 전환" title="1↔3인칭 전환">👁️</button>
@@ -158,6 +174,29 @@
     </div>
   </div>
 
+  <!-- 멀티플레이어(방 만들기 · 방 코드 입장) 패널 -->
+  <div id="party-back" class="hidden"></div>
+  <section id="party" class="hidden" role="dialog" aria-label="멀티플레이어">
+    <header><b>👥 멀티플레이어</b><button id="party-close" aria-label="닫기">✕</button></header>
+    <div class="party-body">
+      <div id="party-status" class="party-status">방을 만들거나 친구의 방 코드로 입장해 같은 공원에서 함께 놀아 보세요!</div>
+      <div id="party-room" class="party-room hidden">
+        <div class="party-code-row"><span>방 코드</span><b id="party-code">----</b><button id="party-copy" class="party-btn small">📋 복사</button></div>
+        <div class="party-players-row"><span>접속 인원</span><b id="party-count">1명</b></div>
+        <ul id="party-players"></ul>
+      </div>
+      <div class="party-actions">
+        <button id="party-host" class="party-btn">🎉 방 만들기</button>
+        <div class="party-join-row">
+          <input id="party-code-input" type="text" inputmode="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="6" placeholder="방 코드 입력 (예: AB12)" aria-label="방 코드" />
+          <button id="party-join" class="party-btn">➡️ 입장</button>
+        </div>
+      </div>
+      <button id="party-leave" class="party-btn leave hidden">🚪 방 나가기</button>
+      <small class="party-note">같은 방 코드로 들어오면 서로의 캐릭터·공격·재해가 함께 보이고, 방장이 더미 상태를 맞춰 줘요.</small>
+    </div>
+  </section>
+
   <!-- 설정 패널 -->
   <div id="settings-back" class="hidden"></div>
   <section id="settings" class="hidden" role="dialog" aria-label="설정">
@@ -176,6 +215,6 @@
     <div class="load-sub">공원 준비 중…</div>
   </div>
 </div>
-<script type="module" src="./src/main.js?v=4"></script>
+<script type="module" src="./src/main.js?v=5"></script>
 </body>
 </html>

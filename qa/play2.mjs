@@ -105,7 +105,8 @@ console.log('\n── 파괴 오브젝트 ──');
     const g = __ragdol; const sb = g.sandbox; const crate = sb.breakables.find((b) => b.type === 'crateTower');
     const pl = sb.player; pl.x = crate.x; pl.z = crate.z - 2.2; pl.y = 0; pl.vx = 0; pl.vz = 0;
     g.cam.yaw = Math.PI; g.cam.pitch = 0.3; g.cam.target.set(pl.x, 1.42, pl.z);
-    for (const d of sb.dummies) if (d.alive && Math.hypot(d.ai.x - crate.x, d.ai.z - crate.z) < 6) { d.ai.x = 0; d.ai.z = 20; }
+    // 상자 탑 근처의 더미(고정 시드의 광장 둘레 스폰 포함)는 멀리 치워 망치 스윙이 파괴물에만 맞게
+    for (const d of sb.dummies) if (d.ai.x !== undefined && Math.hypot(d.ai.x - crate.x, d.ai.z - crate.z) < 14) { d.ai.x = -48; d.ai.z = 46; d.ai.state = 'idle'; d.ai.waitT = 999; d.rd.reset(-48, 46, 0, false); d.rd.setKinematic(); }
   });
   await waitFrames(6);
   await selectTool('hammer');
@@ -128,7 +129,7 @@ console.log('\n── 재해 이벤트 ──');
 {
   // 리셋 후 공원 중앙 부근으로 이동해 재해 관람
   await p.click('#btn-reset'); await sleep(600);
-  check(await evalG(() => __ragdol.sandbox.dummies.length === 10 && __ragdol.sandbox.aliveCount() === 10 && __ragdol.sandbox.breakables.every((b) => b.alive)), '🔄 리셋 → 더미 10마리·파괴 오브젝트 원상 복구');
+  check(await evalG(() => __ragdol.sandbox.dummies.length === 28 && __ragdol.sandbox.aliveCount() === 28 && __ragdol.sandbox.breakables.every((b) => b.alive)), '🔄 리셋 → 더미 28마리·파괴 오브젝트 원상 복구');
   await evalG(() => { const g = __ragdol; const pl = g.sandbox.player; pl.x = 0; pl.z = 13; pl.vx = 0; pl.vz = 0; g.cam.yaw = 0; g.cam.pitch = 0.42; g.cam.zoomMul = 1.35; g.cam.target.set(pl.x, 1.42, pl.z); });
   await waitFrames(5);
   // 이벤트 메뉴 열기
@@ -165,9 +166,9 @@ console.log('\n── 재해 이벤트 ──');
   await waitDiasterReady();
   await sleep(300);
   const m3 = await evalG(() => ({ kills: __ragdol.save.kills, hp: __ragdol.sandbox.dummies.reduce((a, d) => a + (d.alive ? d.hp : 0), 0) }));
-  check(m3.hp < 1000 || m3.kills > m2.kills0, `☄️ 운석 비 피해 (남은 HP ${m3.hp.toFixed(0)}, 처치 ${m3.kills})`);
+  check(m3.hp < 2400 || m3.kills > m2.kills0, `☄️ 운석 비 피해 (남은 HP ${m3.hp.toFixed(0)}, 처치 ${m3.kills})`);
   // 초대형 블랙홀
-  if (m3.kills >= 8) { await p.click('#btn-reset'); await sleep(500); }
+  if (m3.kills >= 6) { await p.click('#btn-reset'); await sleep(500); }
   await castEvent('blackhole'); await sleep(600);
   await shot('28-giant-blackhole');
   const b1 = await evalG(() => ({ bh: !!__ragdol.blackhole, big: __ragdol.blackhole?.big, sb: !!__ragdol.sandbox._bh }));
@@ -192,10 +193,10 @@ console.log('\n── 전체 부활 ──');
   });
   await sleep(300);
   const dead = await evalG(() => __ragdol.sandbox.aliveCount());
-  check(dead === 8, `더미 2마리 KO → 남은 더미 ${dead}/10`);
+  check(dead === 26, `더미 2마리 KO → 남은 더미 ${dead}/28`);
   await p.click('#btn-revive'); await sleep(600);
   const rev = await evalG(() => ({ alive: __ragdol.sandbox.aliveCount(), hp: __ragdol.sandbox.dummies.every((d) => d.alive && d.hp === d.maxHp), hud: document.getElementById('alive-val').textContent }));
-  check(rev.alive === 10 && rev.hp && rev.hud === '10/10', `🩺 전체 부활 → ${rev.alive}/10 전원 만HP`);
+  check(rev.alive === 28 && rev.hp && rev.hud === '28/28', `🩺 전체 부활 → ${rev.alive}/28 전원 만HP`);
   await shot('30-revive-all');
 }
 
@@ -220,20 +221,20 @@ console.log('\n── 상점 · 맵 · 시점 ──');
   await p.click('#sheet-body [data-act="skin"][data-id="gold"]'); await sleep(250);
   await p.click('#modal-ok'); await sleep(600);
   const st2 = await evalG(() => ({ skin: __ragdol.save.skin, maxHp: __ragdol.sandbox.dummies[0].maxHp, n: __ragdol.sandbox.dummies.length }));
-  check(st2.skin === 'gold' && st2.maxHp === 95 && st2.n === 10, `골드 더미 스킨 전환 (10마리 모두 HP ${st2.maxHp})`);
+  check(st2.skin === 'gold' && st2.maxHp === 95 && st2.n === 28, `골드 더미 스킨 전환 (28마리 모두 HP ${st2.maxHp})`);
   await shot('32-gold-dummies');
   // 맵: 아레나 → 다시 공원
   await p.click('#sheet .tabs button[data-tab="stages"]'); await sleep(250);
   await shot('33-stages-tab');
   await p.click('#sheet-body [data-act="stage"][data-id="arena"]'); await sleep(1200);
   const st3 = await evalG(() => ({ stage: __ragdol.sandbox.stage.id, n: __ragdol.sandbox.dummies.length, saved: __ragdol.save.stage }));
-  check(st3.stage === 'arena' && st3.saved === 'arena' && st3.n === 6, `아레나 맵 전환 (더미 ${st3.n}마리)`);
+  check(st3.stage === 'arena' && st3.saved === 'arena' && st3.n === 14, `아레나 맵 전환 (더미 ${st3.n}마리)`);
   await shot('34-arena');
   await p.click('#stage-btn'); await sleep(400);
   await p.click('#sheet .tabs button[data-tab="stages"]').catch(() => {}); await sleep(150);
   await p.click('#sheet-body [data-act="stage"][data-id="park"]'); await sleep(1400);
   const st4 = await evalG(() => ({ stage: __ragdol.sandbox.stage.id, n: __ragdol.sandbox.dummies.length, views: __ragdol.dummyViews.size }));
-  check(st4.stage === 'park' && st4.n === 10 && st4.views === 10, '공원 맵 복귀 (더미 10마리)');
+  check(st4.stage === 'park' && st4.n === 28 && st4.views === 28, '공원 맵 복귀 (더미 28마리)');
   await shot('35-park-return');
   // 시점 전환
   await p.click('#btn-view'); await sleep(500);

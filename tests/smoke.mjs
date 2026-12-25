@@ -8,7 +8,7 @@ import {
   coinGain, koReward, comboMult,
 } from '../src/config.js';
 import { Ragdoll, STEP_DT, STAND_POSE, NODE_DEFS } from '../src/physics.js';
-import { Sandbox, RESPAWN_DELAY, CORPSE_TIME } from '../src/combat.js';
+import { Sandbox, RESPAWN_DELAY, CORPSE_TIME, LOD_FAR_DIST, LOD_FAR_INTERVAL } from '../src/combat.js';
 import { getLayout, resolveCircle } from '../src/layout.js';
 import { writeHumanPose, writeCrawlPose, lerpAngle } from '../src/humanoid.js';
 
@@ -39,7 +39,7 @@ const hitPart = (sb, dm, part, damage, opts = {}) => {
 
 // ── 1. 설정 무결성 ──────────────────────────────────────────
 section('1. 설정 무결성');
-check(WEAPONS.length === 18 && new Set(WEAPON_IDS).size === WEAPONS.length, `도구 18종(기존 17 + 돌격소총), ID 중복 없음`);
+check(WEAPONS.length === 19 && new Set(WEAPON_IDS).size === WEAPONS.length, `도구 19종(기존 17 + 돌격소총 + 저격총), ID 중복 없음`);
 check(WEAPON_IDS.every((id) => WEAPON_BY_ID[id].emoji && WEAPON_BY_ID[id].name && WEAPON_BY_ID[id].desc && WEAPON_BY_ID[id].cooldown >= 0), '모든 도구에 이모지·이름·설명·쿨다운 존재');
 const requiredKinds = ['grab', 'instant', 'beam', 'projectile', 'place', 'sky', 'heal'];
 check(requiredKinds.every((k) => WEAPONS.some((w) => w.kind === k)), '7가지 도구 방식(grab/instant/beam/projectile/place/sky/heal) 모두 존재');
@@ -52,13 +52,17 @@ check(WEAPON_BY_ID.ar && WEAPON_BY_ID.ar.auto === true && WEAPON_BY_ID.ar.cooldo
   `🪖 돌격소총(AR) 추가 — 풀오토 cooldown ${WEAPON_BY_ID.ar?.cooldown}s · 가격 ${WEAPON_BY_ID.ar?.price} (샷건 ${WEAPON_BY_ID.gun.price} ~ 레일건 ${WEAPON_BY_ID.railgun.price} 사이)`);
 check(WEAPON_BY_ID.ar.spread > WEAPON_BY_ID.ar.adsSpread && WEAPON_BY_ID.gun.adsSpread < WEAPON_BY_ID.gun.spread && WEAPON_BY_ID.railgun.ads && WEAPON_BY_ID.railgun.ads.fov < 40,
   `🎯 조준(ADS) 설정: AR ${WEAPON_BY_ID.ar.spread}→${WEAPON_BY_ID.ar.adsSpread} · 샷건 ${WEAPON_BY_ID.gun.spread}→${WEAPON_BY_ID.gun.adsSpread} · 레일건 FOV ${WEAPON_BY_ID.railgun.ads.fov}`);
-check(RANGED_WEAPONS.join() === 'gun,ar,railgun', `조준 지원 원거리 무기: ${RANGED_WEAPONS.join(', ')}`);
+check(RANGED_WEAPONS.join() === 'gun,ar,railgun,sniper', `조준 지원 원거리 무기: ${RANGED_WEAPONS.join(', ')}`);
 check(WEAPON_BY_ID.medkit && WEAPON_BY_ID.medkit.kind === 'heal' && WEAPON_BY_ID.medkit.price === 0, '🩹 구급상자 무료 도구');
 check(SKIN_IDS.length === 4 && ['crash', 'wood', 'gold', 'robot'].every((s) => SKINS[s]), '더미 스킨 4종(크래시·나무·골드·로봇)');
 check(STAGE_IDS.length === 4 && STAGE_IDS[0] === 'park' && DEFAULT_STAGE === 'park', '스테이지 4곳 · 기본 맵은 공원');
-check(STAGES.park.halfX * 2 >= 120 && STAGES.park.halfX * 2 <= 160 && STAGES.park.halfZ === STAGES.park.halfX, `공원 크기 ${STAGES.park.halfX * 2}m × ${STAGES.park.halfZ * 2}m (120~160m · 기존 72m의 약 2배)`);
+check(STAGES.park.halfX === 100 && STAGES.park.halfZ === 100, `공원 크기 ${STAGES.park.halfX * 2}m × ${STAGES.park.halfZ * 2}m (200m · 기존 140m에서 더 확장)`);
+check(WEAPON_BY_ID.sniper && WEAPON_BY_ID.sniper.price >= 640 && WEAPON_BY_ID.sniper.price <= 680 && WEAPON_BY_ID.sniper.range >= 200 && WEAPON_BY_ID.sniper.cooldown >= 1.0 && WEAPON_BY_ID.sniper.cooldown <= 1.2 && WEAPON_BY_ID.sniper.ads.fov >= 16 && WEAPON_BY_ID.sniper.ads.fov <= 18 && WEAPON_BY_ID.sniper.adsKick >= 0.10 && WEAPON_BY_ID.sniper.adsKick <= 0.13, `🎯 저격총: 가격 ${WEAPON_BY_ID.sniper?.price} · 사거리 ${WEAPON_BY_ID.sniper?.range}m · 쿨다운 ${WEAPON_BY_ID.sniper?.cooldown}s · 스코프 FOV ${WEAPON_BY_ID.sniper?.ads?.fov}° · 조준 반동 ${WEAPON_BY_ID.sniper?.adsKick}rad`);
+check(WEAPON_BY_ID.katana.dismember === true && WEAPON_BY_ID.gun.topple === true && WEAPON_BY_ID.sniper.topple === true, '🗡️ 카타나 절단(dismember) · 샷건·저격총 강제 넘어뜨림(topple) 설정');
+check(WEAPON_BY_ID.gun.adsKick >= 0.075 && WEAPON_BY_ID.gun.adsKick <= 0.11 && WEAPON_BY_ID.railgun.adsKick >= 0.09 && WEAPON_BY_ID.railgun.adsKick <= 0.12 && WEAPON_BY_ID.ar.adsKick >= 0.008 && WEAPON_BY_ID.ar.adsKick <= 0.015, `🎯 조준 반동 세기: 샷건 ${WEAPON_BY_ID.gun.adsKick} · 레일건 ${WEAPON_BY_ID.railgun.adsKick} · AR ${WEAPON_BY_ID.ar.adsKick} rad`);
 check(STAGES.arena.halfX * 2 > 20 && STAGES.space.halfX * 2 > 18 && STAGES.lab.halfX * 2 > 12, `다른 맵도 넉넉하게 확장 (실험실 ${STAGES.lab.halfX * 2}m · 아레나 ${STAGES.arena.halfX * 2}m · 우주기지 ${STAGES.space.halfX * 2}m)`);
-check(STAGES.park.dummyCount === 10 && STAGES.park.dummyCount >= 8 && STAGES.park.dummyCount <= 12, `공원 기본 더미 ${STAGES.park.dummyCount}마리 (8~12)`);
+check(STAGES.park.dummyCount === 28 && STAGES.park.dummyCount >= 24 && STAGES.park.dummyCount <= 32, `공원 기본 더미 ${STAGES.park.dummyCount}마리 (24~32 · 대량 스폰)`);
+check(STAGES.arena.dummyCount === 14 && STAGES.space.dummyCount === 12 && STAGES.lab.dummyCount === 4, `아레나 ${STAGES.arena.dummyCount}마리 · 우주기지 ${STAGES.space.dummyCount}마리 · 실험실 ${STAGES.lab.dummyCount}마리`);
 check(STAGES.space.gravity < STAGES.park.gravity, '우주기지 저중력 유지');
 check(DISASTER_IDS.length === 3 && DISASTERS.tornado && DISASTERS.meteor && DISASTERS.blackhole, '재해 이벤트 3종(토네이도·운석 비·초대형 블랙홀)');
 check(PART_ORDER.length === 6 && PART_ORDER.every((p) => PART_HP[p] > 0) && INJURY.bruise < INJURY.fracture && INJURY.fracture < INJURY.destroyed, '부위 6곳 체력 + 부상 단계 임계값(타박<골절<파손)');
@@ -73,7 +77,7 @@ section('2. 공원 레이아웃 (장애물·스폰·파괴 오브젝트)');
   check(['fountain', 'tree', 'bench', 'lamp', 'gazebo', 'arch', 'bin'].every((k) => kinds.has(k)), `장애물 종류: ${[...kinds].join(', ')}`);
   check(L.trees.length >= 12, `나무 ${L.trees.length}그루`);
   check(L.benches.length >= 6 && L.lamps.length >= 8, `벤치 ${L.benches.length}개 · 가로등 ${L.lamps.length}개`);
-  check(L.waypoints.length >= 30 && L.spawns.length >= 12, `웨이포인트 ${L.waypoints.length} · 스폰 지점 ${L.spawns.length}`);
+  check(L.waypoints.length >= 30 && L.spawns.length >= 40, `웨이포인트 ${L.waypoints.length} · 스폰 지점 ${L.spawns.length}`);
   check(L.playerStart && Math.hypot(L.playerStart.x, L.playerStart.z) > 5, `플레이어 시작점 (${L.playerStart.x}, ${L.playerStart.z})`);
   const btypes = new Set(L.breakables.map((b) => b.type));
   check(['crateTower', 'scarecrow', 'sign', 'bench', 'fence'].every((t) => btypes.has(t)), `파괴 가능 오브젝트: ${[...btypes].join(', ')} (${L.breakables.length}개)`);
@@ -175,32 +179,41 @@ section('4. 3인칭 플레이어 이동 · 점프 · 충돌');
 }
 
 // ── 5. 다수 AI 더미: 스폰 · 산책 · 회피 · 도망 · 리스폰 ──────
-section('5. 다수 움직이는 AI 더미 (10마리)');
+section('5. 다수 움직이는 AI 더미 (28마리)');
 {
   const sb = new Sandbox({ seed: 11 });
-  check(sb.dummies.length === 10 && sb.aliveCount() === 10, `공원에 더미 ${sb.dummies.length}마리 스폰`);
+  check(sb.dummies.length === 28 && sb.aliveCount() === 28, `공원에 더미 ${sb.dummies.length}마리 스폰`);
   check(sb.dummies.every((d) => d.rd.state === 'kin' && d.alive), '모든 더미가 포즈(kin) 상태로 대기');
+  // 골고루 배치: 안쪽(광장 주변)부터 먼 구역까지 고르게 퍼졌는지 + 플레이어 바로 주변에도 보임
+  {
+    const pl = sb.player;
+    const ds = sb.dummies.map((d) => Math.hypot(d.ai.x - pl.x, d.ai.z - pl.z));
+    const near = ds.filter((d) => d < 18).length, far = ds.filter((d) => d > 40).length;
+    const minPair = (() => { let m = Infinity; for (let i = 0; i < sb.dummies.length; i++) for (let j = i + 1; j < sb.dummies.length; j++) m = Math.min(m, Math.hypot(sb.dummies[i].ai.x - sb.dummies[j].ai.x, sb.dummies[i].ai.z - sb.dummies[j].ai.z)); return m; })();
+    check(Math.min(...ds) < 18 && near >= 3 && far >= 4, `플레이어 주변·산책로·먼 구역 골고루 배치 (18m 안 ${near}마리 · 40m 밖 ${far}마리 · 최단 거리 ${Math.min(...ds).toFixed(1)}m)`);
+    check(Math.min(...ds) >= 2.5 && minPair > 1.8, `플레이어와 겹치지 않고 더미끼리도 겹치지 않음 (최소 간격 ${minPair.toFixed(1)}m)`);
+  }
   const starts = sb.dummies.map((d) => ({ x: d.ai.x, z: d.ai.z }));
   const phases0 = sb.dummies.map((d) => d.ai.phase);
   run(sb, 3.5);
   const moved = sb.dummies.filter((d, i) => Math.hypot(d.ai.x - starts[i].x, d.ai.z - starts[i].z) > 0.8).length;
   const animated = sb.dummies.filter((d, i) => d.ai.phase > phases0[i] + 1).length;
   const walking = sb.dummies.filter((d) => d.ai.state === 'walk' || d.ai.state === 'idle' || d.ai.state === 'flee').length;
-  check(moved >= 8, `3.5초 동안 ${moved}/10마리가 걸어서 이동`);
-  check(animated >= 9, `팔다리 스윙 애니메이션(phase 진행) ${animated}/10마리`);
-  check(walking === 10, `AI 상태 정상 (${[...new Set(sb.dummies.map((d) => d.ai.state))].join(', ')})`);
+  check(moved >= 22, `3.5초 동안 ${moved}/28마리가 걸어서 이동`);
+  check(animated >= 25, `팔다리 스윙 애니메이션(phase 진행) ${animated}/28마리`);
+  check(walking === 28, `AI 상태 정상 (${[...new Set(sb.dummies.map((d) => d.ai.state))].join(', ')})`);
   run(sb, 10);
   let inObs = 0;
   for (const d of sb.dummies) for (const o of sb.obstacles) if (Math.hypot(d.ai.x - o.x, d.ai.z - o.z) < o.r + 0.25) inObs++;
   check(inObs === 0, `13초 산책 후 장애물 안에 파고든 더미 ${inObs}건`);
   const dists = sb.dummies.map((d) => Math.hypot(d.ai.x - sb.player.x, d.ai.z - sb.player.z));
-  check(dists.filter((d) => d > 3).length >= 8, `더미들이 플레이어 주변에 몰리지 않고 퍼져 있음 (평균 ${(dists.reduce((a, b) => a + b, 0) / dists.length).toFixed(1)}m)`);
+  check(dists.filter((d) => d > 3).length >= 24, `더미들이 플레이어 주변에 몰리지 않고 퍼져 있음 (평균 ${(dists.reduce((a, b) => a + b, 0) / dists.length).toFixed(1)}m)`);
 
   // 피격 → 래그돌 → 일어나서 도망
   const dm = sb.dummies[0];
   sb.drainEvents();
   placeNear(sb, dm, 1.4);
-  const r = hitPart(sb, dm, 'body', 12, { impulse: 12, up: 3 });
+  const r = hitPart(sb, dm, 'body', 12, { impulse: 24, up: 6 });
   check(r.dealt > 8 && dm.rd.state === 'limbo', `타격 즉시 래그돌 전환 (dealt ${r.dealt.toFixed(1)}, state=${dm.rd.state})`);
   run(sb, 0.4);
   const ev1 = sb.drainEvents();
@@ -227,11 +240,49 @@ section('5. 다수 움직이는 AI 더미 (10마리)');
   run(sb, RESPAWN_DELAY + 0.5);
   const fresh = sb.dummies[idx];
   check(fresh && fresh.id !== oldId && fresh.alive && fresh.hp === fresh.maxHp, `KO ${RESPAWN_DELAY}초 후 새 더미(id ${fresh?.id}) 리스폰`);
-  check(sb.aliveCount() === 10, `남은 더미 수 복귀 (${sb.aliveCount()}/10)`);
+  check(sb.aliveCount() === 28, `남은 더미 수 복귀 (${sb.aliveCount()}/28)`);
   check(Math.hypot(fresh.ai.x - sb.player.x, fresh.ai.z - sb.player.z) > 5, `새 더미는 플레이어와 떨어진 곳에서 등장 (${Math.hypot(fresh.ai.x - sb.player.x, fresh.ai.z - sb.player.z).toFixed(1)}m)`);
   check(killsAfter >= 1, `처치 수 ${killsAfter}`);
   run(sb, 3.0);
   check(fresh.rd.state === 'kin' && fresh.ai.state !== undefined, '리스폰 더미가 착지 후 다시 걸어 다님');
+}
+
+// ── 5b. 원거리 LOD 솎아내기 · 거리 무관 즉시 풀 활성화 ──────
+section('5b. 원거리 LOD 솎아내기 · 거리 무관 즉시 풀 활성화');
+{
+  const sb = new Sandbox({ seed: 61 });
+  sb.player.x = -66; sb.player.z = 66; // 공원 구석으로 이동 → 더미 대부분이 LOD_FAR_DIST 밖
+  run(sb, 0.5);
+  const pl = sb.player;
+  const nearOf = (d) => Math.hypot(d.ai.x - pl.x, d.ai.z - pl.z) < LOD_FAR_DIST;
+  const farCount0 = sb.dummies.filter((d) => !nearOf(d)).length;
+  check(farCount0 >= 6, `맵 구석에서 먼 구역 더미 ${farCount0}마리 (> ${LOD_FAR_DIST}m)`);
+  let farSkip = 0, farRun = 0, nearSkip = 0, farFlagged = 0;
+  for (let i = 0; i < 60; i++) {
+    sb.step(1 / 60);
+    for (const d of sb.dummies) {
+      if (d.lodFar) { farFlagged++; if (d.lodSkip) farSkip++; else farRun++; }
+      else if (nearOf(d)) { if (d.lodSkip) nearSkip++; }
+    }
+  }
+  check(farFlagged > 180 && farRun > 0 && farSkip > farRun * 2 && nearSkip === 0,
+    `먼 더미는 ${LOD_FAR_INTERVAL}초 간격으로만 갱신 (원거리 갱신 ${farRun}회 · 생략 ${farSkip}회) · 가까운 더미는 매 프레임 풀 갱신(생략 ${nearSkip}회)`);
+  // 먼 더미가 폭발에 휘말리면 거리 무관 즉시 래그돌·풀 활성화
+  const target = sb.dummies.filter((d) => d.lodFar && d.alive)[0];
+  const tc = target.rd.center();
+  const wasFar = !!target.lodFar;
+  sb.explode({ x: tc.x, y: 0.6, z: tc.z, radius: 3.2, damage: 30, impulse: 22, source: 'test' });
+  sb.step(1 / 60);
+  check(wasFar && target.rd.state !== 'kin' && target.lodFar === false && target.lodSkip === false,
+    `먼 더미가 폭발을 맞으면 즉시 래그돌·풀 활성화 (state=${target.rd.state}, lodFar=${target.lodFar})`);
+  // 초대형 블랙홀은 거리와 무관하게 모든 더미를 깨워 흡입
+  sb.disaster('blackhole');
+  sb.step(1 / 60);
+  const awake = sb.dummies.filter((d) => d.rd.state === 'limbo' || d.rd.state === 'getup' || d.rd.attractors.length > 0).length;
+  const sleeping = sb.dummies.filter((d) => d.lodSkip).length;
+  check(awake >= 24 && sleeping === 0, `초대형 블랙홀 → 거리 무관 전원 깨어남 (활성 ${awake}/${sb.dummies.length} · 생략 ${sleeping})`);
+  run(sb, 0.8);
+  check(sb.dummies.every((d) => finiteNodes(d.rd)), '블랙홀 흡입 중 물리 NaN 없음');
 }
 
 // ── 6. 부위별 부상: 타박 → 골절 → 파손 · 절뚝임 · 기어가기 · 기절 ──
@@ -293,7 +344,7 @@ section('6. 부위별 부상 상태 · 절뚝임 · 기어가기 · 팔 축늘�
   run(sb3, 1.0);
   const d3 = sb3.dummies[0];
   sb3.drainEvents();
-  const hr = hitPart(sb3, d3, 'head', 25, { impulse: 6, noCrit: true });
+  const hr = hitPart(sb3, d3, 'head', 25, { impulse: 22, noCrit: true });
   const e3 = sb3.drainEvents();
   check(hr.dealt > 25 && d3.alive && d3.faint > 0, `머리 강타(25) → 치명타 데미지 ${hr.dealt.toFixed(1)} · 기절 ${d3.faint.toFixed(1)}초`);
   check(e3.some((e) => e.type === 'faint') && e3.some((e) => e.type === 'say' && e.kind === 'faint'), '기절 이벤트 + "기절..." 말풍선');
@@ -616,7 +667,7 @@ section('11. 🩹 구급상자 · 전체 부활');
   d2.faint = 3; d2.hp = 20;
   const before = sb.aliveCount();
   const n = sb.reviveAll();
-  check(before < 10 && sb.aliveCount() === 10 && sb.dummies.every((d) => d.alive && d.hp === d.maxHp && d.faint === 0), `↺ 전체 부활: ${n}마리 회복 → ${sb.aliveCount()}/10`);
+  check(before < 28 && sb.aliveCount() === 28 && sb.dummies.every((d) => d.alive && d.hp === d.maxHp && d.faint === 0), `↺ 전체 부활: ${n}마리 회복 → ${sb.aliveCount()}/28`);
   run(sb, 1.5);
   check(sb.dummies.every((d) => finiteNodes(d.rd)), '부활 후 물리 정상');
 }
@@ -630,7 +681,7 @@ section('12. 맵·스킨 전환');
   check(sb.dummies.every((d) => finiteNodes(d.rd) && inBounds(d.rd, STAGES.arena)), '아레나 물리 정상');
   check(sb.setStage('space') && sb.ragdollGravity === undefined && sb.dummies[0].rd.gravity === 5.5, '우주기지 전환 → 중력 5.5');
   run(sb, 2.5);
-  check(sb.setStage('park') && sb.dummies.length === 10 && sb.stage.id === 'park', '공원 복귀 → 더미 10마리');
+  check(sb.setStage('park') && sb.dummies.length === 28 && sb.stage.id === 'park', '공원 복귀 → 더미 28마리');
   run(sb, 2.5);
   check(sb.setSkin('robot') && sb.dummies.every((d) => d.maxHp === SKINS.robot.hp && d.skinId === 'robot'), `로봇 스킨 전환 → 전원 HP ${SKINS.robot.hp}`);
   run(sb, 2.5);
@@ -727,6 +778,218 @@ section('13. 경제 · 세이브 호환');
   // 숫자 표시 기본값/저장
   const sn = sanitizeSave(JSON.stringify({ v: 2, coins: 10, showNumbers: false }));
   check(sn.showNumbers === false, '🔢 숫자 표시 OFF 저장값 복원');
+}
+
+
+// ── 14. 약한 넉백 움찔 · 카타나 절단 ─────────────────────────
+section('14. 약한 넉백 움찔(플린치) · 카타나 절단');
+{
+  const sb = new Sandbox({ seed: 71, autoRespawn: false });
+  run(sb, 0.3);
+  const dm = sb.dummies[0];
+  dm.ai.state = 'idle'; dm.ai.waitT = 999; dm.grace = 99; dm.hp = 400; dm.maxHp = 400;
+  for (let i = 0; i < 3; i++) {
+    const c = dm.rd.node('chest');
+    sb.applyHit(dm, { point: { x: c.x, y: c.y, z: c.z }, dir: { x: 0, y: 0.05, z: 1 }, damage: 9, impulse: 5.5, up: 1.2, radius: 0.4, source: 'ar', noCrit: true });
+    run(sb, 0.1);
+  }
+  check(dm.rd.state === 'kin' && dm.hp < 400 && dm.flinch > 0, `🪖 AR 연사(약한 넉백) → 넘어지지 않고 서서 움찔 (state=${dm.rd.state}, flinch=${dm.flinch.toFixed(2)})`);
+  const sb2 = new Sandbox({ seed: 73, autoRespawn: false });
+  run(sb2, 0.3);
+  const d2 = sb2.dummies[0];
+  d2.ai.state = 'idle'; d2.ai.waitT = 999; d2.grace = 99; d2.hp = 300; d2.maxHp = 300;
+  const arm = d2.rd.node('handR');
+  const r2 = sb2.applyHit(d2, { point: { x: arm.x, y: arm.y, z: arm.z }, dir: { x: 0, y: 0.05, z: 1 }, damage: 20, impulse: 14, up: 4, radius: 0.7, source: 'katana', noCrit: true, part: 'armR', dismember: true });
+  check(r2.broke === 'armR' && d2.rd.broken.armR === true && d2.alive && d2.rd.state === 'kin', `🗡️ 카타나 슬래시 → 오른팔 절단 · 더미는 서 있음 (broke=${r2.broke}, state=${d2.rd.state})`);
+  const hand0 = { x: d2.rd.node('handR').x, y: d2.rd.node('handR').y, z: d2.rd.node('handR').z };
+  run(sb2, 0.9);
+  const hand1 = d2.rd.node('handR');
+  check(hand1.y < hand0.y - 0.3, `🗡️ 절단된 팔은 따로 떨어져 바닥으로 (손 높이 ${hand0.y.toFixed(2)}m → ${hand1.y.toFixed(2)}m)`);
+  check(d2.rd.state === 'kin' && d2.alive, '🗡️ 팔 절단 후에도 남은 몸은 서서 움직임');
+  const sb3 = new Sandbox({ seed: 79, autoRespawn: false });
+  run(sb3, 0.3);
+  const d3 = sb3.dummies[0];
+  d3.ai.state = 'idle'; d3.ai.waitT = 999; d3.grace = 99; d3.hp = 300; d3.maxHp = 300;
+  const knee = d3.rd.node('kneeL');
+  const r3 = sb3.applyHit(d3, { point: { x: knee.x, y: knee.y, z: knee.z }, dir: { x: 0, y: 0.05, z: 1 }, damage: 20, impulse: 14, up: 4, radius: 0.7, source: 'katana', noCrit: true, part: 'legL', dismember: true });
+  check(r3.broke === 'legL' && d3.rd.broken.legL === true && d3.alive && d3.rd.state !== 'kin', `🗡️ 왼다리 절단 → 균형을 잃고 넘어짐 (state=${d3.rd.state})`);
+  let gotUp = false;
+  for (let i = 0; i < 60 * 8 && !gotUp; i++) { sb3.step(1 / 60); if (d3.rd.state === 'kin') gotUp = true; }
+  check(gotUp, '🗡️ 다리 절단된 더미도 일어나서 기어 다님 (kin 복귀)');
+  const sb4 = new Sandbox({ seed: 83, autoRespawn: false });
+  run(sb4, 0.3);
+  const d4 = sb4.dummies[0]; d4.hp = 300; d4.maxHp = 300; d4.grace = 99; d4.ai.state = 'idle'; d4.ai.waitT = 999;
+  const head = d4.rd.node('head');
+  const r4 = sb4.applyHit(d4, { point: { x: head.x, y: head.y, z: head.z }, dir: { x: 0, y: 0, z: 1 }, damage: 20, impulse: 14, up: 4, radius: 0.7, source: 'katana', noCrit: true, part: 'head', dismember: true });
+  check(r4.broke === 'head' && !d4.alive && d4.rd.broken.head === true, `🗡️ 머리 절단 → 즉시 KO (alive=${d4.alive})`);
+  sb4.reviveDummy(d4);
+  check(d4.alive && !d4.rd.broken.head && d4.partState.head === 'normal' && d4.rd.constraints.every((c) => c.enabled), '🩹 부활 → 잘렸던 부위 복구');
+  const sb5 = new Sandbox({ seed: 89, autoRespawn: false });
+  run(sb5, 0.3);
+  const d5 = sb5.dummies[0]; d5.grace = 99; d5.hp = 300; d5.maxHp = 300; d5.ai.state = 'idle'; d5.ai.waitT = 999;
+  const c5 = d5.rd.node('chest');
+  sb5.applyHit(d5, { point: { x: c5.x, y: c5.y, z: c5.z }, dir: { x: 0, y: 0, z: 1 }, damage: 25, impulse: 22, up: 8, radius: 0.65, source: 'hammer', noCrit: true });
+  check(d5.rd.state === 'limbo', `🔨 망치(강한 넉백) → 그대로 래그돌로 넘어짐 (state=${d5.rd.state})`);
+}
+
+// ── 15. 🎯 저격총 초장거리 · 헤드샷 특대 · 강한 넉백 ──────────
+section('15. 🎯 저격총 초장거리 · 헤드샷 특대 데미지');
+{
+  const sb = new Sandbox({ seed: 97, autoRespawn: false });
+  run(sb, 0.3);
+  const dm = sb.dummies[0];
+  for (const d of sb.dummies) { d.ai.state = 'idle'; d.ai.waitT = 999; d.grace = 99; d.hp = 400; d.maxHp = 400; }
+  for (const d of sb.dummies.slice(1)) { d.ai.x = 60; d.ai.z = 60; writeHumanPose(d.rd, { x: 60, z: 60, yaw: 0 }); }
+  dm.ai.x = 0; dm.ai.z = 0;
+  writeHumanPose(dm.rd, { x: 0, z: 0, yaw: 0 });
+  const w = WEAPON_BY_ID.sniper;
+  const res = sb.hitscanShot({ x: 0, y: 1.2, z: -90 }, { x: 0, y: 0, z: 1 }, w, { spread: 0 });
+  check(res.hits.length === 1 && 400 - dm.hp > 100, `🎯 90m 초장거리 즉시 적중 · 한 방 데미지 ${(400 - dm.hp).toFixed(1)}`);
+  check(dm.rd.state === 'limbo', `🎯 저격총 강한 넉백 → 크게 날아가는 래그돌 (state=${dm.rd.state})`);
+  const sb2 = new Sandbox({ seed: 101, autoRespawn: false });
+  run(sb2, 0.3);
+  const d2 = sb2.dummies[0];
+  for (const d of sb2.dummies) { d.ai.state = 'idle'; d.ai.waitT = 999; d.grace = 99; d.hp = 500; d.maxHp = 500; }
+  for (const d of sb2.dummies.slice(1)) { d.ai.x = 60; d.ai.z = 60; writeHumanPose(d.rd, { x: 60, z: 60, yaw: 0 }); }
+  d2.ai.x = 0; d2.ai.z = 0;
+  writeHumanPose(d2.rd, { x: 0, z: 0, yaw: 0 });
+  const hd = d2.rd.node('head');
+  const r2 = sb2.applyHit(d2, { point: { x: hd.x, y: hd.y, z: hd.z }, dir: { x: 0, y: 0, z: 1 }, damage: 120, impulse: 46, up: 9, radius: 0.55, source: 'sniper', part: 'head' });
+  check(r2.crit === true && r2.dealt >= 120 * 1.45 * 2 * 0.95, `🎯 저격총 헤드샷 특대 데미지 ${r2.dealt.toFixed(0)} (crit=${r2.crit})`);
+}
+
+// ── 16. 위험지대 4곳 (용암 · 산성 · 얼음 · 사자) ──────────────
+section('16. 위험지대 4곳 (용암 · 산성 · 얼음 · 사자)');
+{
+  const sb = new Sandbox({ seed: 111, autoRespawn: false });
+  const H = sb.hazards;
+  check(H.length === 4 && ['lava', 'acid', 'ice', 'lion'].every((t) => H.some((h) => h.type === t)), `공원 위험지대 4곳: ${H.map((h) => h.type).join(', ')}`);
+  check(H.every((h) => Math.hypot(h.x, h.z - 12.5) < 45), `위험지대 모두 스폰 지점 45m 안 (${H.map((h) => Math.hypot(h.x, h.z - 12.5).toFixed(0) + 'm').join(' · ')})`);
+  // 용암
+  const lava = H.find((h) => h.type === 'lava');
+  const dm = sb.dummies[0];
+  for (const d of sb.dummies.slice(1)) { d.ai.state = 'idle'; d.ai.waitT = 999; d.ai.x = 60; d.ai.z = 60; }
+  dm.ai.state = 'idle'; dm.ai.waitT = 999; dm.ai.x = lava.x; dm.ai.z = lava.z; dm.grace = 99;
+  writeHumanPose(dm.rd, { x: lava.x, z: lava.z, yaw: 0 });
+  const hp0 = dm.hp;
+  run(sb, 0.8);
+  check(dm.hp < hp0 - 20 && (dm.burning > 0 || !dm.alive) && dm.rd.state !== 'kin', `🔥 용암 지대: 지속 화상 (hp ${hp0} → ${dm.hp.toFixed(0)}, burning ${dm.burning.toFixed(1)}, state=${dm.rd.state})`);
+  const alive0 = sb.aliveCount();
+  run(sb, 2.5);
+  check(sb.aliveCount() < alive0, `🔥 용암에서 더미가 빠르게 쓰러짐 (남은 ${sb.aliveCount()}마리)`);
+  // 산성
+  const sb2 = new Sandbox({ seed: 113, autoRespawn: false });
+  const acid = sb2.hazards.find((h) => h.type === 'acid');
+  const d2 = sb2.dummies[0];
+  for (const d of sb2.dummies.slice(1)) { d.ai.state = 'idle'; d.ai.waitT = 999; d.ai.x = 60; d.ai.z = 60; }
+  d2.ai.x = acid.x; d2.ai.z = acid.z; d2.ai.state = 'idle'; d2.ai.waitT = 999; d2.grace = 99;
+  writeHumanPose(d2.rd, { x: acid.x, z: acid.z, yaw: 0 });
+  const ahp0 = d2.hp;
+  run(sb2, 1.2);
+  check(d2.hp < ahp0 - 25, `🧪 산성 웅덩이: 강한 지속 부식 데미지 (hp ${ahp0} → ${d2.hp.toFixed(0)})`);
+  // 얼음
+  const sb3 = new Sandbox({ seed: 127, autoRespawn: false });
+  const ice = sb3.hazards.find((h) => h.type === 'ice');
+  for (const d of sb3.dummies.slice(1)) { d.ai.state = 'idle'; d.ai.waitT = 999; d.ai.x = 60; d.ai.z = 60; }
+  const slideDist = (sbi, x, z) => {
+    const d = sbi.dummies[0];
+    d.rd.reset(x, z, 0, false); d.rd.wake(); d.ai.x = x; d.ai.z = z; d.grace = 0;
+    sbi._updateHazards(STEP_DT);
+    for (const n of d.rd.nodes) n.px = n.x - 6 * STEP_DT;
+    for (let i = 0; i < 240; i++) sbi._substep(STEP_DT);
+    return d.rd.center().x - x;
+  };
+  const sbDry = new Sandbox({ seed: 131, autoRespawn: false });
+  for (const d of sbDry.dummies.slice(1)) { d.ai.state = 'idle'; d.ai.waitT = 999; d.ai.x = 60; d.ai.z = 60; }
+  const dry = slideDist(sbDry, 40, 0);
+  const wet = slideDist(sb3, ice.x, ice.z);
+  check(wet > dry * 1.7, `❄️ 얼음 위 래그돌 미끄러짐(2초): 얼음 ${wet.toFixed(1)}m vs 잔디 ${dry.toFixed(1)}m (마찰력 급감)`);
+  const pl3 = sb3.player; pl3.x = ice.x; pl3.z = ice.z; pl3.vx = 0; pl3.vz = 0;
+  sb3._updateHazards(1 / 60);
+  sb3.setMoveInput(1, 0); run(sb3, 0.5);
+  const vxIce = pl3.speed;
+  sb3.setMoveInput(0, 0); run(sb3, 0.22);
+  const afterRelease = pl3.speed;
+  check(vxIce > 2.4 && afterRelease > 1.5, `❄️ 플레이어도 얼음 위에서 손을 떼면 쭈욱 미끄러짐 (${vxIce.toFixed(1)} → ${afterRelease.toFixed(1)} m/s)`);
+  sb3.setMoveInput(0, 0);
+  // 사자
+  const sb4 = new Sandbox({ seed: 137, autoRespawn: false });
+  const lionH = sb4.hazards.find((h) => h.type === 'lion');
+  check(sb4.lions.length >= 1, `🦁 사자 ${sb4.lions.length}마리 배치 (${lionH.hw * 2}m × ${lionH.hd * 2}m 구역)`);
+  const lion = sb4.lions[0];
+  const d4 = sb4.dummies[0];
+  for (const d of sb4.dummies.slice(1)) { d.ai.state = 'idle'; d.ai.waitT = 999; d.ai.x = 70; d.ai.z = 70; }
+  sb4.player.x = 0; sb4.player.z = 12.5;
+  d4.ai.x = lionH.x + 2.5; d4.ai.z = lionH.z - 2.5; d4.ai.state = 'idle'; d4.ai.waitT = 999; d4.hp = 300; d4.maxHp = 300; d4.grace = 0;
+  writeHumanPose(d4.rd, { x: d4.ai.x, z: d4.ai.z, yaw: 0 });
+  sb4.drainEvents();
+  run(sb4, 1.8);
+  const evs = sb4.drainEvents();
+  check(d4.hp < 300 && d4.rd.state !== 'kin', `🦁 사자가 구역 안의 더미에게 달려들어 물고 날려 버림 (hp 300 → ${d4.hp.toFixed(0)}, state=${d4.rd.state})`);
+  check(evs.some((e) => e.type === 'lionRoar') && evs.some((e) => e.type === 'lionPounce'), '🦁 포효 → 덮치기 이벤트');
+  // 플레이어: 용암 피해를 입지만 즉사하지 않음
+  const sb5 = new Sandbox({ seed: 139, autoRespawn: false });
+  const lava5 = sb5.hazards.find((h) => h.type === 'lava');
+  sb5.player.x = lava5.x; sb5.player.z = lava5.z;
+  run(sb5, 3.0);
+  check(sb5.player.hp < 100 && sb5.player.hp >= 5, `🔥 플레이어도 용암 피해를 입지만 즉사하지 않음 (hp ${sb5.player.hp.toFixed(0)})`);
+  sb5.player.x = 0; sb5.player.z = 12.5; run(sb5, 4.0);
+  check(sb5.player.hp > 90, `플레이어 체력은 위험지대 밖에서 회복 (hp ${sb5.player.hp.toFixed(0)})`);
+}
+
+// ── 17. 👥 멀티플레이어 (방 만들기 · 방 코드 접속 · 동기화) ──
+section('17. 👥 멀티플레이어 (방 생성 · 방 코드 접속 · 동기화)');
+{
+  const { Party, MemoryHub, normalizeRoomCode, isValidRoomCode } = await import('../src/party.js');
+  const hub = new MemoryHub(); hub.delay = 0;
+  const mk = (opts) => new Party({ hub, ...opts });
+  const host = mk({ pid: 'HOSTP1', nick: '방장' });
+  const guest = mk({ pid: 'GUEST2', nick: '친구' });
+  const ev = { act: [], gState: [], gSnap: [], gStage: [], joined: null, gPeers: [] };
+  host.onAction = (a) => ev.act.push(a);
+  guest.onState = (st) => ev.gState.push(st);
+  guest.onSnapshot = (sn) => ev.gSnap.push(sn);
+  guest.onStage = (st) => ev.gStage.push(st);
+  guest.onJoined = (info) => { ev.joined = info; };
+  guest.onPeers = (p) => ev.gPeers.push(p);
+  const code = await host.host('방장');
+  check(isValidRoomCode(code) && code.length === 4, `👥 방 생성 → 4자리 방 코드 ${code}`);
+  host.setStageId('park');
+  host.setSnapshotProvider(() => ({ st: 'park', d: [[1, 2, 100, 1, 1, 0]] }));
+  host.setLocal({ x: 1, y: 0, z: 2, f: 0, s: 'park' });
+  guest.setLocal({ x: 5, y: 0, z: 6, f: 1.2, s: 'park', mv: 1 });
+  host.tick(); guest.tick();
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  await wait(10);
+  const info = await guest.join(code.toLowerCase(), '친구');
+  check(guest.active && guest.hostPid === 'HOSTP1' && info.stage === 'park' && host.peers.size === 1 && guest.peers.size === 1, `👥 소문자 코드로 입장 성공 · 방장 ${guest.hostPid} · 인원 ${host.size}/${guest.size}`);
+  guest.setLocal({ x: 5, y: 0, z: 6, f: 1.2, s: 'park', mv: 1 }); // 입장 후 내 상태 설정
+  host.setLocal({ x: 7.5, y: 0, z: 8.5, f: 2.1, s: 'park', t: 'sniper', ads: 0.8 });
+  await wait(120); // 상태 전송 주기(90ms) 이상 기다렸다가 보낸다
+  host.tick(); guest.tick();
+  await wait(15);
+  check(ev.gState.length >= 1 && ev.gState[ev.gState.length - 1].x === 7.5 && ev.gState[ev.gState.length - 1].t === 'sniper' && host.peers.get('GUEST2')?.state?.mv === 1,
+    `👥 아바타 상태 전파 (위치·무기·조준 ${ev.gState[ev.gState.length - 1]?.t} · 게스트 이동 ${host.peers.get('GUEST2')?.state?.mv})`);
+  host.tick();
+  await wait(15);
+  check(ev.gSnap.length >= 1 && ev.gSnap[0].st === 'park' && ev.gSnap[0].d.length === 1, '👥 호스트 스냅샷 → 게스트 보정 전달');
+  guest.sendAction({ k: 'hitscan', tool: 'gun', ox: 0, oy: 1.2, oz: -5, dx: 0, dy: 0, dz: 1, spread: 0.05 });
+  await wait(10);
+  check(ev.act.length === 1 && ev.act[0].k === 'hitscan' && ev.act[0].tool === 'gun' && ev.act[0].pid === 'GUEST2', `👥 게스트 공격 → 방장에게 act 도착 (${ev.act[0]?.k}:${ev.act[0]?.tool})`);
+  host.apply = true;
+  host.sendStage('arena');
+  await wait(10);
+  check(ev.gStage[0] === 'arena', '👥 스테이지 변경 전파 (park → arena)');
+  guest.leave();
+  await wait(10);
+  check(!host.peers.has('GUEST2'), '👥 상대가 나가면 인원 목록에서 제거');
+  host.leave();
+  check(!host.active && !guest.active && host.size === 0, '👥 방 나가기 정리');
+  const g2 = mk({ pid: 'GUEST3', nick: '친구2' });
+  let badErr = null;
+  try { await g2.join('!!', '친구2'); } catch (e) { badErr = e.message; }
+  check(!!badErr && /방 코드/.test(badErr), `👥 잘못된 방 코드 거부 ("${badErr}")`);
+  check(normalizeRoomCode('ab-cd23') === 'ABCD23' && !isValidRoomCode('A') && normalizeRoomCode('o0i1') === '', '방 코드 정규화 (대소문자·기호 무시 · 헷갈리는 0/O/1/I 제외)');
 }
 
 console.log(`\n결과: ${pass} 통과 / ${fail} 실패`);

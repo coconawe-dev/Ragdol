@@ -68,8 +68,8 @@ export const WEAPONS = [
   {
     id: 'katana', emoji: '🗡️', name: '카타나', short: '카타나', price: 320, kind: 'instant', cooldown: 0.2,
     damage: 20, impulse: 14, up: 4.0, radius: 0.7, shake: 0.28, hitstop: 0.035, fov: 1.2, swing: 0.2, contact: 0.05,
-    range: 2.85, cone: 0.95, maxTargets: 3, slash: true,
-    desc: '날렵한 연속 베기 · 번쩍이는 참격 이펙트',
+    range: 2.85, cone: 0.95, maxTargets: 3, slash: true, dismember: true, // 맞은 부위(머리·팔·다리)를 베어 낸다
+    desc: '날렵한 연속 베기 · 맞은 부위(머리·팔·다리)를 깔끔하게 절단 · 약한 넉백이라 팔이 잘려도 서서 움직임',
   },
   {
     id: 'bomb', emoji: '💣', name: '폭탄', short: '폭탄', price: 200, kind: 'projectile', cooldown: 0.42,
@@ -103,20 +103,26 @@ export const WEAPONS = [
     id: 'gun', emoji: '🔫', name: '샷건', short: '샷건', price: 380, kind: 'instant', cooldown: 0.62,
     damage: 13, pellets: 8, spread: 0.105, adsSpread: 0.05, falloff: 0.45, pelletExpand: 1.28,
     impulse: 4.2, up: 1.1, radius: 0.4, shake: 0.68, hitstop: 0.065, fov: 2.4, swing: 0.24, contact: 0.015,
-    range: 26, hitscan: true, ads: { fov: 48 },
-    desc: '산탄 8발이 부채꼴로 퍼지는 샷건! 근거리 폭딜 · 조준하면 탄 퍼짐이 좁아짐',
+    range: 26, hitscan: true, ads: { fov: 48 }, adsKick: 0.092, topple: true, // 샷건 산탄은 한 방에 여럿 맞아 넘어뜨린다 · 조준 중 반동: 시선이 위로 크게 (약 5.3°)
+    desc: '산탄 8발이 부채꼴로 퍼지는 샷건! 근거리 폭딜 · 조준하면 탄 퍼짐이 좁아짐 · 조준 사격 시 화면이 위로 크게 튀어 오름',
   },
   {
     id: 'ar', emoji: '🪖', name: '돌격소총', short: '소총', price: 560, kind: 'instant', cooldown: 0.105,
     damage: 11, impulse: 5.5, up: 1.2, radius: 0.4, shake: 0.14, hitstop: 0.018, fov: 0.7, swing: 0.11, contact: 0.012,
-    range: 46, hitscan: true, auto: true, spread: 0.032, adsSpread: 0.0085, ads: { fov: 44 },
+    range: 46, hitscan: true, auto: true, spread: 0.032, adsSpread: 0.0085, ads: { fov: 44 }, adsKick: 0.012, // 조준 중 반동: 발당 아주 살짝 (약 0.7°)
     desc: '누르고 있으면 풀오토 연사! 조준(ADS)으로 집탄률을 높이세요',
   },
   {
     id: 'railgun', emoji: '🎯', name: '스나이퍼 레일건', short: '레일건', price: 720, kind: 'instant', cooldown: 0.8,
     damage: 75, impulse: 24, up: 3.5, radius: 0.6, shake: 0.55, hitstop: 0.06, fov: 2.6, swing: 0.22, contact: 0.02,
-    range: 60, pierceRadius: 0.55, maxPierce: 4, hitscan: true, rail: true, spread: 0, adsSpread: 0, ads: { fov: 26 },
-    desc: '강력한 관통 레이저! 일직선 위의 여러 더미를 꿰뚫기 · 조준 시 깊게 확대',
+    range: 60, pierceRadius: 0.55, maxPierce: 4, hitscan: true, rail: true, spread: 0, adsSpread: 0, ads: { fov: 26 }, adsKick: 0.105, // 조준 중 반동: 시선이 위로 아주 크게 (약 6°)
+    desc: '강력한 관통 레이저! 일직선 위의 여러 더미를 꿰뚫기 · 조준 시 깊게 확대 · 조준 사격 시 화면이 위로 크게 튀어 오름',
+  },
+  {
+    id: 'sniper', emoji: '🎯', name: '저격총', short: '저격', price: 660, kind: 'instant', cooldown: 1.08,
+    damage: 120, impulse: 46, up: 9, radius: 0.55, shake: 0.95, hitstop: 0.085, fov: 3.4, swing: 0.3, contact: 0.02,
+    range: 210, hitscan: true, topple: true, adsKick: 0.115, ads: { fov: 17 }, scope: true, // 조준 사격 시 화면이 크게 튀어 오름 (약 6.6°)
+    desc: '정통 실탄 볼트액션 저격총! 조준하면 스코프로 깊게 확대(스코프 오버레이) · 맵 끝까지 한 방 · 헤드샷 특대 데미지 · 조준 사격 시 화면이 크게 튀어 오름',
   },
   {
     id: 'blackhole', emoji: '🌀', name: '블랙홀', short: '블랙홀', price: 760, kind: 'place', cooldown: 3.4,
@@ -151,9 +157,9 @@ export function isRangedWeapon(id) { return !!(WEAPON_BY_ID[id] && WEAPON_BY_ID[
 // ── 맵(스테이지) — 기본 진입 맵은 공원 ─────────────────────
 export const STAGES = {
   park: {
-    id: 'park', name: '공원', emoji: '🌳', gravity: 18, halfX: 70, halfZ: 70, height: 24,
-    bounce: 0.3, friction: 0.46, sky: 0x9fd4f5, fog: 0xcfe8fa, dummyCount: 10, open: true,
-    desc: '넓은 잔디밭·분수대·둘레 산책로가 있는 햇살 가득한 공원 (140m × 140m) · 더미 10마리',
+    id: 'park', name: '공원', emoji: '🌳', gravity: 18, halfX: 100, halfZ: 100, height: 24,
+    bounce: 0.3, friction: 0.46, sky: 0x9fd4f5, fog: 0xcfe8fa, dummyCount: 28, open: true,
+    desc: '넓은 잔디밭·분수대·둘레 산책로와 작은 위험지대 4곳(용암·산성·얼음·사자)이 있는 공원 (200m × 200m) · 더미 28마리',
   },
   lab: {
     id: 'lab', name: '테스트 실험실', emoji: '🧪', gravity: 18, halfX: 7.5, halfZ: 7.5, height: 7.2,
@@ -162,13 +168,13 @@ export const STAGES = {
   },
   arena: {
     id: 'arena', name: '철골 아레나', emoji: '🏟️', gravity: 18, halfX: 13, halfZ: 13, height: 9.6,
-    bounce: 0.42, friction: 0.36, sky: 0x0d1117, fog: 0x0d1117, dummyCount: 6,
-    desc: '거친 철골 돔 · 탄성 높은 바닥 · 더미 6마리 (26m × 26m)',
+    bounce: 0.42, friction: 0.36, sky: 0x0d1117, fog: 0x0d1117, dummyCount: 14,
+    desc: '거친 철골 돔 · 탄성 높은 바닥 · 더미 14마리 (26m × 26m)',
   },
   space: {
     id: 'space', name: '우주기지', emoji: '🪐', gravity: 5.5, halfX: 11, halfZ: 11, height: 11,
-    bounce: 0.52, friction: 0.3, sky: 0x03040c, fog: 0x03040c, dummyCount: 5,
-    desc: '저중력! 더미가 둥둥 떠다녀요 · 더미 5마리 (22m × 22m)',
+    bounce: 0.52, friction: 0.3, sky: 0x03040c, fog: 0x03040c, dummyCount: 12,
+    desc: '저중력! 더미가 둥둥 떠다녀요 · 더미 12마리 (22m × 22m)',
   },
 };
 export const STAGE_IDS = Object.keys(STAGES);

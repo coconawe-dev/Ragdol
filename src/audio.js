@@ -374,6 +374,41 @@ export class AudioEngine {
     this._noise({ type: 'bandpass', freq: 1500, q: 4, dur: 0.03, gain: 0.08, delay: 0.12 });
   }
 
+  sniperShot() {
+    // 묵직한 대구경 볼트액션 저격총성 — 저역 위주 폭발 + 긴 잔향 (고음 벨·차임 없음)
+    if (!this._gate('sniper', 90)) return;
+    this._noise({ type: 'highpass', freq: 800, dur: 0.08, gain: 0.7 });
+    this._noise({ type: 'lowpass', freq: 1500, freqTo: 110, dur: 0.5, gain: 0.95 });
+    this._noise({ type: 'bandpass', freq: 340, q: 0.8, dur: 0.42, gain: 0.55, delay: 0.02 });
+    this._tone({ type: 'sine', freq: 108, freqTo: 32, dur: 0.36, gain: 1.0 });
+    this._tone({ type: 'triangle', freq: 58, freqTo: 28, dur: 0.55, gain: 0.55, delay: 0.02 });
+    this._noise({ type: 'lowpass', freq: 180, dur: 1.1, gain: 0.28, attack: 0.08, delay: 0.12 });
+    // 볼트 당김 (낮은 철컥)
+    this._noise({ type: 'bandpass', freq: 640, q: 3, dur: 0.05, gain: 0.16, delay: 0.62 });
+    this._noise({ type: 'bandpass', freq: 520, q: 3, dur: 0.05, gain: 0.14, delay: 0.8 });
+  }
+
+  // 총알 적중음 — 저~중음의 묵직한 "퍽/탁" + 짧은 노이즈 어택 (고음 벨·차임 없음)
+  //  · part:'head' 는 살짝 더 선명·묵직하게, power 로 샷건·레일건(강) 대비 AR(약) 세기 조절
+  //  · 샷건 산탄 8발이 동시에 적중해도 _gate 로 한 번만 → 소리가 찢어지지 않음
+  bulletHit(opts = {}) {
+    const head = opts.part === 'head';
+    const power = Math.max(0.25, Math.min(1.15, opts.power ?? 0.7));
+    if (!this._gate(head ? 'bulletHitHead' : 'bulletHit', head ? 70 : 55)) return;
+    const g = power;
+    // 짧은 노이즈 어택 — 찰진 "탁/퍽" (대역은 저·중음만)
+    this._noise({ type: 'bandpass', freq: head ? 980 : 640, freqTo: head ? 340 : 220, q: 1.2, dur: 0.075, gain: 0.5 * g, attack: 0.0015 });
+    this._noise({ type: 'lowpass', freq: 540, freqTo: 140, dur: 0.11, gain: 0.45 * g, attack: 0.001 });
+    // 묵직한 저역 타격
+    this._tone({ type: 'sine', freq: head ? 195 : 136, freqTo: 46, dur: head ? 0.19 : 0.16, gain: 0.72 * g });
+    this._tone({ type: 'triangle', freq: 86, freqTo: 40, dur: head ? 0.22 : 0.16, gain: 0.36 * g, delay: 0.004 });
+    if (head) {
+      // 헤드샷: 살짝 더 선명한 중역 크랙 + 저역 보강 (여전히 저·중음 — 벨 톤 아님)
+      this._noise({ type: 'bandpass', freq: 1250, freqTo: 480, q: 2.0, dur: 0.065, gain: 0.34 * g, delay: 0.004 });
+      this._tone({ type: 'square', freq: 230, freqTo: 110, dur: 0.055, gain: 0.18 * g, lp: 900, delay: 0.003 });
+    }
+  }
+
   // ── 폭발 계열 ──────────────────────────────────────────────
   pinPull() {
     if (!this._gate('pin', 60)) return;

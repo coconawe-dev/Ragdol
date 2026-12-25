@@ -87,6 +87,7 @@ const b = await chromium.launch({ args: ['--no-sandbox', '--use-gl=angle', '--us
     ['meteorWhistle', 'meteorWhistle()'], ['thud', 'thud(10)'], ['pinPull', 'pinPull()'], ['throwWhoosh', 'throwWhoosh()'],
     ['fuse', 'fuse(0.4)'], ['respawnDrop', 'respawnDrop()'], ['comboUp', 'comboUp(3)'], ['heal', 'heal()'],
     ['buy', 'buy()'], ['click', 'click()'], ['deny', 'deny()'], ['equip', 'equip()'],
+    ['bulletHitBody', 'bulletHit({ power: 0.8 })'], ['bulletHitHead', 'bulletHit({ part: "head", power: 1.1 })'], ['sniperShot', 'sniperShot()'],
   ];
   const silent = [];
   for (const [name, call] of sounds) {
@@ -113,14 +114,14 @@ const b = await chromium.launch({ args: ['--no-sandbox', '--use-gl=angle', '--us
   // ② _tone/_noise 를 가로채 UI·피드백 효과음에 높은 벨·차임(고음 사인/트라이앵글/스퀘어)이 없는지 소스 수준 감사
   const toneAudit = await p.evaluate(() => {
     const a = __ragdol.audio; const origT = a._tone, origN = a._noise; const out = {};
-    const cases = [['click', []], ['uiOpen', []], ['uiClose', []], ['coin', [3]], ['buy', []], ['heal', []], ['equip', []], ['comboUp', [3]], ['respawnDrop', []], ['frozenComplete', []], ['ko', []], ['pinPull', []], ['fuse', [0.4]], ['deny', []]];
-    for (const [m, args] of cases) {
+    const cases = [['click', []], ['uiOpen', []], ['uiClose', []], ['coin', [3]], ['buy', []], ['heal', []], ['equip', []], ['comboUp', [3]], ['respawnDrop', []], ['frozenComplete', []], ['ko', []], ['pinPull', []], ['fuse', [0.4]], ['deny', []], ['bulletHit', [{ part: 'head', power: 1.1 }]], ['bulletHit', [{ power: 0.8 }], 'bulletHitBody'], ['sniperShot', []]];
+    for (const [m, args, label] of cases) {
       const tones = []; let noises = 0;
       a._tone = (o) => tones.push({ type: o.type || 'sine', freq: o.freq || 0, freqTo: o.freqTo ?? o.freq ?? 0 });
       a._noise = () => { noises++; };
       a._last = {};
       try { a[m](...args); } catch (e) { /* ignore */ }
-      out[m] = { tones, noises };
+      out[label || m] = { tones, noises };
     }
     a._tone = origT; a._noise = origN;
     return out;
@@ -140,6 +141,39 @@ const b = await chromium.launch({ args: ['--no-sandbox', '--use-gl=angle', '--us
   check(bellTones.length === 0, `띵 제거: ko/frozenComplete/pinPull/fuse 에 높은 벨 톤 없음 (${bellTones.join(', ') || '없음'})`);
   const coinAny = toneAudit.buy.tones.length + toneAudit.buy.noises;
   check(coinAny > 0 && toneAudit.heal.noises > 0 && toneAudit.equip.noises > 0 && toneAudit.click.noises > 0, '띵 대체: buy/heal/equip/click 은 낮고 묵직한 클릭·스우시로 대체됨');
+  // ③ 총 타격음(bulletHit) · 저격총성(sniperShot): 노이즈 어택 + 저~중음만 (고음 띵 없음)
+  const hitHigh = [];
+  for (const m of ['bulletHit', 'bulletHitBody', 'sniperShot']) {
+    for (const t of toneAudit[m].tones) if (Math.max(t.freq, t.freqTo) >= 450) hitHigh.push(`${m}:${t.type}@${Math.round(Math.max(t.freq, t.freqTo))}Hz`);
+  }
+  check(toneAudit.bulletHit.noises > 0 && toneAudit.bulletHitBody.noises > 0 && toneAudit.sniperShot.noises > 0 && hitHigh.length === 0,
+    `🔫 총 타격음·저격총성: 노이즈 어택 + 저~중음(<450Hz)만 — 고음 띵 없음 (${hitHigh.join(', ') || '고음 없음'})`);
+  const headAudit = await p.evaluate(() => {
+    const a = __ragdol.audio; const origT = a._tone, origN = a._noise;
+    const run = (arg) => { const tones = []; let noises = 0; a._tone = (o) => tones.push(o); a._noise = () => { noises++; }; a._last = {}; a.bulletHit(arg); return { tones, noises }; };
+    const body = run({ power: 0.8 });
+    const head = run({ part: 'head', power: 1.1 });
+    a._tone = origT; a._noise = origN;
+    return { body, head };
+  });
+  check(headAudit.head.tones.length > headAudit.body.tones.length && headAudit.head.noises > headAudit.body.noises && headAudit.head.tones.some((t) => t.type === 'square') && !headAudit.body.tones.some((t) => t.type === 'square'),
+    `🔫 헤드샷 적중음 차별화: 일반 ${headAudit.body.tones.length + headAudit.body.noises}요소 → 헤드샷 ${headAudit.head.tones.length + headAudit.head.noises}요소 (중역 크랙·저역 보강 추가)`);
+  // 샷건 산탄 8펠릿이 동시에 적중해도 게이트로 한 번만 (소리 찢어짐 방지)
+  const gateRes = await p.evaluate(async () => {
+    const a = __ragdol.audio; const origT = a._tone, origN = a._noise; let tones = 0, noises = 0;
+    a._tone = () => { tones++; }; a._noise = () => { noises++; };
+    a._last = {};
+    const one = (() => { tones = 0; noises = 0; a._last = {}; a.bulletHit({ power: 0.85 }); return tones + noises; })();
+    tones = 0; noises = 0; a._last = {};
+    for (let i = 0; i < 8; i++) a.bulletHit({ power: 0.85 }); // 같은 프레임 산탄 8발
+    const burst = tones + noises;
+    a._tone = origT; a._noise = origN;
+    return { one, burst };
+  });
+  check(gateRes.one > 0 && gateRes.burst === gateRes.one, `🔫 샷건 산탄 8펠릿 동시 적중 → 게이트로 1회만 재생 (1회 ${gateRes.one}요소 · 8연속 ${gateRes.burst}요소)`);
+  // 실제 출력: bulletHit / sniperShot 변조 지속시간(짧고 묵직) 측정
+  const hitWave = await p.evaluate(async () => { const a = __ragdol.audio; a._last = {}; a.bulletHit({ part: 'head', power: 1.1 }); return await window.__qaMeasure(260); });
+  check(hitWave.peak > 0.05 && hitWave.rms > 0.005, `🔫 bulletHit 실제 파형 peak ${hitWave.peak} · rms ${hitWave.rms}`);
 
   // 루프(태이저·냉동·화염·블랙홀)
   const loopRes = {};

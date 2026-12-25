@@ -1,6 +1,6 @@
-// RAGDOL 라이브 배포 확인 — 실제 GitHub Pages URL(?v=4) 부팅 · 상태 · 콘솔 오류 0 · 간단한 타격 동작
+// RAGDOL 라이브 배포 확인 — 실제 GitHub Pages URL(?v=5) 부팅 · 상태 · 콘솔 오류 0 · 간단한 타격 동작
 import { chromium } from '/workspace/.headless/node_modules/playwright/index.mjs';
-const URL = process.env.URL || 'https://coconawe-dev.github.io/Ragdol/?v=4';
+const URL = process.env.URL || 'https://coconawe-dev.github.io/Ragdol/?v=5';
 const b = await chromium.launch({ args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-dev-shm-usage'] });
 const ctx = await b.newContext({ viewport: { width: 1180, height: 820 } });
 const p = await ctx.newPage();
@@ -19,11 +19,12 @@ const st = await p.evaluate(() => ({
   tool: __ragdol.tool, view: __ragdol.viewMode, coins: __ragdol.save.coins, tools: document.querySelectorAll('.tool').length, equipped: __ragdol.save.equipped.join(','), hasSettings: !!document.getElementById('btn-settings'), hasAim: !!document.getElementById('btn-aim'), koBanner: !!document.getElementById('ko-banner'),
   loading: document.getElementById('loading').className, lost: __ragdol.renderer.getContext().isContextLost(),
   shadows: __ragdol.renderer.shadowMap.enabled, calls: __ragdol.renderer.info.render.calls, frames: __ragdol._frames,
-  hasUi: !!window.__ui, url: location.href,
+  hasUi: !!window.__ui, url: location.href, hudAlive: document.getElementById('alive-val').textContent, hasParty: !!document.getElementById('btn-party'), hasScope: !!document.getElementById('scope-overlay'),
 }));
 console.log('STATE', JSON.stringify(st));
 check(st.stage === 'park', '라이브 기본 맵 = 공원');
-check(st.n === 10 && st.alive === 10 && st.views === 10, `더미 10마리 · 뷰 10개 (${st.alive}/${st.n})`);
+check(st.n === 28 && st.alive === 28 && st.views === 28, `더미 28마리 · 뷰 28개 (${st.alive}/${st.n})`);
+check(st.hudAlive === '28/28', `상단 더미 카운터 28마리 표시 (${st.hudAlive})`);
 check(st.tools === 4 && st.equipped === 'grab,punch,hammer,bat' && st.view === 'third' && st.tool === 'grab', `4칸 핫바 [${st.equipped}] · 3인칭 · 기본 도구 잡기`);
 check(st.hasSettings && st.hasAim && !st.koBanner, '⚙️ 설정·🎯 조준 버튼 존재 · KO 배너 제거됨');
 check(/done/.test(st.loading) && st.hasUi, '로딩 완료 · UI 준비됨');

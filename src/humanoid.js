@@ -21,10 +21,18 @@ function limbDir(swing, spread, side) {
   return [side * cs * Math.sin(spread), -cs * Math.cos(spread), ss];
 }
 
+// 그룹별 노드 이름 — 절단된 부위(rd.broken[group])는 포즈로 덮어쓰지 않고 따로 떨어뜨린다
+const NODE_GROUP = {
+  pelvis: 'body', chest: 'body', neck: 'body', head: 'head',
+  shoulderL: 'armL', elbowL: 'armL', handL: 'armL', shoulderR: 'armR', elbowR: 'armR', handR: 'armR',
+  hipL: 'legL', kneeL: 'legL', footL: 'legL', hipR: 'legR', kneeR: 'legR', footR: 'legR',
+};
 function applyNodes(rd, L, x, y, z, yaw) {
   const c = Math.cos(yaw), s = Math.sin(yaw);
+  const broken = rd.broken;
   for (let i = 0; i < NODE_NAMES.length; i++) {
     const name = NODE_NAMES[i];
+    if (broken && broken[NODE_GROUP[name]]) continue; // 잘려 나간 부위는 물리(stepLoose)가 움직임
     const p = L[name];
     const n = rd.node(name);
     n.x = x + p[0] * c + p[2] * s;
@@ -47,7 +55,9 @@ export function writeHumanPose(rd, o = {}) {
   const limpAmt = clamp01(o.limpAmt || 0), limpSide = o.limpSide || 0;
   const look = o.look || 0;
   const panic = !!o.panic;
-  const lean = (o.lean || 0) + walk * (0.05 + run * 0.24) + (o.leanAdd || 0);
+  // 약한 타격을 맞았을 때의 움찔(플린치): flinch(0..1) · flinchBack(+1=정면에서 맞아 뒤로 젖혀짐, -1=뒤에서 맞음)
+  const flinch = clamp01(o.flinch || 0), flBack = o.flinchBack ?? 1;
+  const lean = (o.lean || 0) + walk * (0.05 + run * 0.24) + (o.leanAdd || 0) - flinch * 0.34 * flBack;
 
   const bob = Math.sin(phase * 2) * 0.028 * walk * (0.55 + run);
   const breathe = Math.sin(time * 1.7) * 0.008 * (1 - walk);
@@ -69,7 +79,7 @@ export function writeHumanPose(rd, o = {}) {
 
   // ── 다리 ──
   const ampT = walk * (0.44 + run * 0.42);
-  const kneeBase = 0.1 + run * 0.22 + walk * 0.08;
+  const kneeBase = 0.1 + run * 0.22 + walk * 0.08 + flinch * 0.22;
   const leg = (side, phi) => {
     const injured = limpSide === side && limpAmt > 0.03;
     let thigh, knee;
@@ -116,6 +126,7 @@ export function writeHumanPose(rd, o = {}) {
       spread = 0.4 + run * 0.12 + air * 0.55;
       bend = baseBend;
       if (air > 0) { spread += 0.3 * air; swing += 0.2 * air; }
+      if (flinch > 0) { swing += flinch * (0.55 + 0.25 * (side > 0 ? 1 : -1) * flBack); spread += flinch * 0.3; bend += flinch * 0.5; }
     }
     const ed = limbDir(swing, spread, geo);
     const elbow = [sh[0] + ed[0] * 0.33, sh[1] + ed[1] * 0.33, sh[2] + ed[2] * 0.33];

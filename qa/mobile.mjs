@@ -209,12 +209,12 @@ const inView = (r, L) => !r || (r.l >= -1 && r.t >= -1 && r.r <= L.vw + 1 && r.b
   await p.screenshot({ path: `${OUT}/ipad-portrait-shop.png` });
   await p.tap('#sheet .tabs button[data-tab="stages"]'); await p.waitForTimeout(250);
   await p.tap('#sheet-body [data-act="stage"][data-id="arena"]'); await p.waitForTimeout(1200);
-  check(await p.evaluate(() => __ragdol.sandbox.stage.id === 'arena' && __ragdol.sandbox.dummies.length === 6), 'ipad: 터치로 아레나 맵 전환 (더미 6마리)');
+  check(await p.evaluate(() => __ragdol.sandbox.stage.id === 'arena' && __ragdol.sandbox.dummies.length === 14), 'ipad: 터치로 아레나 맵 전환 (더미 14마리)');
   await p.screenshot({ path: `${OUT}/ipad-portrait-arena.png` });
   await p.tap('#stage-btn'); await p.waitForTimeout(400);
   await p.tap('#sheet .tabs button[data-tab="stages"]').catch(() => {}); await p.waitForTimeout(150);
   await p.tap('#sheet-body [data-act="stage"][data-id="park"]'); await p.waitForTimeout(1300);
-  check(await p.evaluate(() => __ragdol.sandbox.stage.id === 'park' && __ragdol.sandbox.dummies.length === 10), 'ipad: 터치로 공원 맵 복귀');
+  check(await p.evaluate(() => __ragdol.sandbox.stage.id === 'park' && __ragdol.sandbox.dummies.length === 28), 'ipad: 터치로 공원 맵 복귀 (더미 28마리)');
   console.log('INFO ipad-portrait ctx:', JSON.stringify(await p.evaluate(() => window.__ctxLog)));
   check(errs.length === 0, `ipad-portrait: 오류 0건 (${errs.length})`);
   await ctx.close();

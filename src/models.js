@@ -1,6 +1,6 @@
 // models.js — 3D 휴먼 모델(스킨·히어로·표정·재질 틴트) + 손에 든 무기 모델(3인칭) + 1인칭 뷰모델
 import * as THREE from '../vendor/three.module.js';
-import { SKINS, SKIN_LOOKS } from './config.js';
+import { SKINS, SKIN_LOOKS } from './config.js?v=5';
 
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
 const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3();
@@ -233,17 +233,17 @@ function dummyTemplate(skinId) {
     ['kneeL', 0.1, 'pad'], ['kneeR', 0.1, 'pad'],
   ];
   for (const [name, r, mkKey] of jointDefs) {
-    const m = mk(new THREE.SphereGeometry(r * R, 16, 12), mkKey, 'joint_' + name);
+    const m = mk(new THREE.SphereGeometry(r * R, 8, 6), mkKey, 'joint_' + name); // 작은 조인트 볼은 저분할 (28마리 대량 스폰 시 삼각형 수 절약)
     m.castShadow = false;
     root.add(m);
   }
   for (const name of ['handL', 'handR']) {
-    const m = mk(new THREE.SphereGeometry(0.088 * R, 16, 12), 'pad', 'hand_' + name);
+    const m = mk(new THREE.SphereGeometry(0.088 * R, 10, 8), 'pad', 'hand_' + name);
     m.scale.set(0.94, 1.02, 1.0);
     root.add(m);
   }
   // 신발: 발 노드에 부드러운 라운드 슈 (지오메트리를 발 앞쪽으로 오프셋)
-  const footGeo = new THREE.SphereGeometry(0.09 * R, 18, 12);
+  const footGeo = new THREE.SphereGeometry(0.09 * R, 10, 8);
   footGeo.scale(1.05, 0.68, 1.62); footGeo.translate(0, -0.02, 0.06);
   for (const name of ['footL', 'footR']) {
     const m = mk(footGeo, 'pad', 'foot_' + name);
@@ -516,6 +516,24 @@ export function buildToolModels() {
     const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.045, 0.1, 12), M.cyan); tip.rotation.x = Math.PI / 2; tip.position.set(0, 0.035, -1.05); g.add(tip);
     add('railgun', g);
   }
+  // 🎯 저격총 (정통 실탄 볼트액션 · 스코프 · 개머리판)
+  {
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.11, 0.56), M.green); body.position.set(0, 0, 0.0); g.add(body);
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.028, 1.0, 12), M.dark); barrel.rotation.x = Math.PI / 2; barrel.position.set(0, 0.03, -0.72); g.add(barrel);
+    const muzzleB = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.032, 0.12, 12), M.black); muzzleB.rotation.x = Math.PI / 2; muzzleB.position.set(0, 0.03, -1.24); g.add(muzzleB);
+    const scope = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.42, 14), M.black); scope.rotation.x = Math.PI / 2; scope.position.set(0, 0.15, -0.05); g.add(scope);
+    const lens = new THREE.Mesh(new THREE.CircleGeometry(0.04, 14), new THREE.MeshBasicMaterial({ color: 0x7ffcff })); lens.position.set(0, 0.15, -0.262); lens.rotation.y = Math.PI; g.add(lens);
+    for (const zz of [-0.16, 0.06]) { const ring = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.06, 0.05), M.dark); ring.position.set(0, 0.1, zz); g.add(ring); }
+    const stock = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.14, 0.42), M.wood); stock.position.set(0, -0.045, 0.46); stock.rotation.x = 0.08; g.add(stock);
+    const cheek = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.05, 0.24), M.wood); cheek.position.set(0, 0.05, 0.4); g.add(cheek);
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.15, 0.05), M.black); pad.position.set(0, -0.03, 0.68); g.add(pad);
+    const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.12, 8), M.steel); bolt.rotation.z = Math.PI / 2; bolt.position.set(0.075, 0.035, 0.2); g.add(bolt);
+    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.026, 8, 8), M.steel); knob.position.set(0.14, 0.035, 0.2); g.add(knob);
+    const mag = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.12, 0.12), M.dark); mag.position.set(0, -0.11, 0.02); g.add(mag);
+    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.14, 0.07), M.wood); grip.position.set(0, -0.11, 0.16); grip.rotation.x = -0.3; g.add(grip);
+    add('sniper', g);
+  }
   // 🚀 로켓 발사기
   {
     const g = new THREE.Group();
@@ -661,7 +679,7 @@ export class ViewModel {
   static baseRots() {
     return {
       grab: [0.15, 0.25, 0.1], punch: [0.1, 0.2, -0.1], hammer: [0.55, 0.15, -0.35], bat: [0.5, 0.2, -0.5],
-      katana: [0.35, 0.2, -0.55], shuriken: [0.05, 0.35, 0.15], gun: [0.02, 0.08, 0], ar: [0.02, 0.08, 0], railgun: [0.02, 0.08, 0],
+      katana: [0.35, 0.2, -0.55], shuriken: [0.05, 0.35, 0.15], gun: [0.02, 0.08, 0], ar: [0.02, 0.08, 0], railgun: [0.02, 0.08, 0], sniper: [0.02, 0.08, 0],
       rocket: [0.03, 0.08, 0.05], taser: [0.02, 0.12, 0.02], freeze: [0.02, 0.1, 0.02], flame: [0.02, 0.1, 0.02],
       bomb: [0.08, 0.2, 0.05], dynamite: [0.1, 0.2, 0.05], blackhole: [0.05, 0.2, 0.02], meteor: [0.1, 0.25, 0.05],
       medkit: [0.1, 0.2, 0.05],
@@ -683,7 +701,7 @@ export class ViewModel {
   }
 
   trigger(type) {
-    const dur = { swing: 0.24, chop: 0.32, sweep: 0.28, recoil: 0.26, launch: 0.34, throw: 0.3, place: 0.22, cast: 0.32, slash: 0.22, heal: 0.3, push: 0.26, reach: 0.22 }[type] || 0.25;
+    const dur = { swing: 0.24, chop: 0.32, sweep: 0.28, recoil: 0.26, kickback: 0.16, launch: 0.34, throw: 0.3, place: 0.22, cast: 0.32, slash: 0.22, heal: 0.3, push: 0.26, reach: 0.22 }[type] || 0.25;
     this.anim = { type, t: 0, dur };
     if (type === 'throw') this.hideT = 0.3;
   }
@@ -756,6 +774,10 @@ export class ViewModel {
         // 총구가 위로 "확" 튀고 뒤로 킥백 → 부드럽게 복귀
         const r = Math.pow(1 - k, 2.0);
         pos[2] += r * 0.24; pos[1] += r * 0.085; rot[0] -= r * 0.62; rot[2] += r * 0.12;
+      } else if (A.type === 'kickback') {
+        // 조준(ADS) 중 반동: 총이 위로 젖혀지지 않고 아주 미세하게 뒤로만 (시선 반등은 카메라 pitch 반동이 담당)
+        const r = Math.pow(1 - k, 2.0);
+        pos[2] += r * 0.032; pos[1] += r * 0.005; rot[0] += r * 0.022;
       } else if (A.type === 'launch') {
         const r = Math.pow(1 - k, 1.8);
         pos[2] += r * 0.36; pos[1] += r * 0.11; rot[0] -= r * 0.55; rot[2] += r * 0.16;
@@ -778,9 +800,9 @@ export class ViewModel {
     }
     if (this.tool === 'shuriken' && m.children[0]) m.rotation.z += dt * 0.8;
     m.rotation.set(rot[0], rot[1], rot[2]);
-    const gunLike = ['gun', 'ar', 'railgun', 'rocket', 'taser', 'freeze', 'flame'].includes(this.tool);
+    const gunLike = ['gun', 'ar', 'railgun', 'sniper', 'rocket', 'taser', 'freeze', 'flame'].includes(this.tool);
     if (!gunLike) m.position.set(pos[0], pos[1], pos[2]);
-    else m.position.set(((this.tool === 'gun' || this.tool === 'ar') ? 0 : 0.02) + pos[0], 0.08 + pos[1], ((this.tool === 'gun' || this.tool === 'ar') ? 0.05 : 0.02) + pos[2]);
+    else m.position.set(((this.tool === 'gun' || this.tool === 'ar' || this.tool === 'sniper') ? 0 : 0.02) + pos[0], 0.08 + pos[1], ((this.tool === 'gun' || this.tool === 'ar' || this.tool === 'sniper') ? 0.05 : 0.02) + pos[2]);
     m.scale.setScalar(scale);
     if (dragging) { m.rotation.x += Math.sin(this.time * 20) * 0.03; }
 
@@ -825,7 +847,7 @@ export class HandTool {
     if (m) { m.position.set(0, 0, 0); m.rotation.set(0, 0, 0); m.scale.setScalar(1); }
   }
   trigger(type) {
-    const dur = { swing: 0.24, chop: 0.32, sweep: 0.28, recoil: 0.26, launch: 0.34, throw: 0.3, place: 0.22, cast: 0.32, slash: 0.22, heal: 0.3, push: 0.26, reach: 0.22 }[type] || 0.25;
+    const dur = { swing: 0.24, chop: 0.32, sweep: 0.28, recoil: 0.26, kickback: 0.16, launch: 0.34, throw: 0.3, place: 0.22, cast: 0.32, slash: 0.22, heal: 0.3, push: 0.26, reach: 0.22 }[type] || 0.25;
     this.anim = { type, t: 0, dur };
   }
   update(dt, opts = {}) {
@@ -855,6 +877,10 @@ export class HandTool {
       } else if (A.type === 'recoil') {
         const r = Math.pow(1 - k, 1.9);
         pos[2] += r * 0.24; pos[1] += r * 0.1; rot[0] -= r * 0.85; rot[2] += r * 0.14;
+      } else if (A.type === 'kickback') {
+        // 조준(ADS) 중 반동: 3인칭 손의 총도 위로 올라가지 않고 살짝 뒤로만 — 시선은 카메라 pitch 반동이 담당
+        const r = Math.pow(1 - k, 2.0);
+        pos[2] += r * 0.045; pos[1] += r * 0.004; rot[0] += r * 0.02;
       } else if (A.type === 'launch') {
         const r = Math.pow(1 - k, 1.8); pos[2] += r * 0.28; pos[1] += r * 0.08; rot[0] -= r * 0.62; rot[2] += r * 0.14;
       } else if (A.type === 'throw') {
@@ -878,5 +904,69 @@ export class HandTool {
     out.set(0, 0.05, -0.45);
     m.updateWorldMatrix(true, false);
     return m.localToWorld(out);
+  }
+}
+
+// ── 🦁 사자 3D 뷰 (사자 출몰 지역) ─────────────────────────
+export class LionView {
+  constructor(scene) {
+    this.scene = scene;
+    this.root = new THREE.Group();
+    const fur = new THREE.MeshStandardMaterial({ color: 0xd7a13a, roughness: 0.85 });
+    const furDark = new THREE.MeshStandardMaterial({ color: 0xb9832a, roughness: 0.9 });
+    const mane = new THREE.MeshStandardMaterial({ color: 0x7a3f14, roughness: 0.95, flatShading: true });
+    const dark = new THREE.MeshStandardMaterial({ color: 0x2a1c10, roughness: 0.8 });
+    const white = new THREE.MeshStandardMaterial({ color: 0xfff4d6, roughness: 0.6 });
+    this.body = new THREE.Group(); this.body.position.y = 1.02; this.root.add(this.body);
+    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.34, 0.9, 6, 12), fur); torso.rotation.x = Math.PI / 2; torso.position.set(0, 0.05, -0.05); torso.castShadow = true; this.body.add(torso);
+    const chest = new THREE.Mesh(new THREE.SphereGeometry(0.4, 14, 10), fur); chest.position.set(0, 0.1, 0.42); chest.castShadow = true; this.body.add(chest);
+    this.head = new THREE.Group(); this.head.position.set(0, 0.34, 0.86); this.body.add(this.head);
+    const skull = new THREE.Mesh(new THREE.SphereGeometry(0.28, 14, 12), fur); skull.castShadow = true; this.head.add(skull);
+    const m = new THREE.Mesh(new THREE.SphereGeometry(0.4, 12, 10), mane); m.position.set(0, 0.02, -0.1); m.scale.set(1.02, 1.08, 0.82); m.castShadow = true; this.head.add(m);
+    const snout = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.16, 0.2), furDark); snout.position.set(0, -0.06, 0.28); this.head.add(snout);
+    const nose = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), dark); nose.position.set(0, -0.02, 0.39); this.head.add(nose);
+    this.jaw = new THREE.Group(); this.jaw.position.set(0, -0.14, 0.2); this.head.add(this.jaw);
+    const jawM = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.05, 0.16), white); jawM.position.set(0, -0.02, 0.08); this.jaw.add(jawM);
+    for (const sx of [-1, 1]) {
+      const ear = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.12, 6), furDark); ear.position.set(sx * 0.18, 0.26, -0.02); this.head.add(ear);
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 6), dark); eye.position.set(sx * 0.12, 0.07, 0.24); this.head.add(eye);
+    }
+    this.legs = [];
+    for (const [lx, lz] of [[-0.22, 0.42], [0.22, 0.42], [-0.22, -0.48], [0.22, -0.48]]) {
+      const g = new THREE.Group(); g.position.set(lx, -0.12, lz); this.body.add(g);
+      const up = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.34, 4, 8), fur); up.position.y = -0.2; up.castShadow = true; g.add(up);
+      const lowG = new THREE.Group(); lowG.position.y = -0.42; g.add(lowG);
+      const low = new THREE.Mesh(new THREE.CapsuleGeometry(0.085, 0.3, 4, 8), furDark); low.position.y = -0.18; lowG.add(low);
+      const paw = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 6), fur); paw.position.set(0, -0.38, 0.04); lowG.add(paw);
+      this.legs.push({ g, lowG });
+    }
+    this.tail = new THREE.Group(); this.tail.position.set(0, 0.16, -0.62); this.body.add(this.tail);
+    const t1 = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 0.45, 6), fur); t1.rotation.x = -0.9; t1.position.set(0, 0.1, -0.16); this.tail.add(t1);
+    const t2 = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.04, 0.36, 6), furDark); t2.rotation.x = -0.2; t2.position.set(0, 0.28, -0.32); this.tail.add(t2);
+    const tuft = new THREE.Mesh(new THREE.SphereGeometry(0.085, 8, 6), mane); tuft.position.set(0, 0.34, -0.5); this.tail.add(tuft);
+    this.root.scale.setScalar(1.2);
+    scene.add(this.root);
+  }
+  update(dt, lion) {
+    this.root.position.set(lion.x, 0, lion.z);
+    this.root.rotation.y = lion.yaw;
+    const ph = lion.phase || 0;
+    const run = lion.anim === 'run' ? 1 : lion.anim === 'walk' ? 0.45 : 0;
+    const sw = run * 0.75;
+    // 달리기: 앞·뒤 다리를 묶어 경사구질 / 걷기: 교차 스윙
+    this.legs[0].g.rotation.x = Math.sin(ph) * sw;
+    this.legs[3].g.rotation.x = Math.sin(ph) * sw;
+    this.legs[1].g.rotation.x = Math.sin(ph + (run ? 0.6 : Math.PI)) * sw;
+    this.legs[2].g.rotation.x = Math.sin(ph + (run ? 0.6 : Math.PI)) * sw;
+    for (const l of this.legs) l.lowG.rotation.x = -Math.max(0, l.g.rotation.x) * 0.9 - run * 0.25;
+    const roar = lion.roarT || 0;
+    const pounce = lion.pounce || 0;
+    const pk = pounce > 0 ? Math.sin((pounce / 0.32) * Math.PI) : 0;
+    this.body.position.y = 1.02 + Math.abs(Math.sin(ph)) * 0.08 * run + pk * 0.55;
+    this.body.rotation.x = -pk * 0.35 + (run ? Math.sin(ph * 2) * 0.03 : 0);
+    this.head.rotation.x = roar > 0 ? -0.42 * Math.min(1, roar / 0.3) : Math.sin(ph * 0.5) * 0.04;
+    this.jaw.rotation.x = roar > 0 ? 0.5 * Math.min(1, roar / 0.3) : (pounce > 0 ? 0.45 : 0.04);
+    this.tail.rotation.y = Math.sin(ph * 0.8 + 1) * 0.5;
+    this.tail.rotation.x = Math.sin(ph * 0.5) * 0.12;
   }
 }

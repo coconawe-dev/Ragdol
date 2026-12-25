@@ -18,7 +18,7 @@ const sleep = (ms) => p.waitForTimeout(ms);
 const waitFrames = (n = 3) => evalG((n) => new Promise((res) => { const g = window.__ragdol; const t = g._frames + n; const iv = setInterval(() => { if (g._frames >= t) { clearInterval(iv); res(); } }, 20); }), n);
 await p.goto(URL, { waitUntil: 'load', timeout: 90000 });
 await p.waitForFunction(() => window.__ragdol && window.__ragdol._frames > 3, null, { timeout: 120000 });
-await evalG(() => { for (const id of ['punch', 'hammer', 'bat', 'katana', 'gun', 'ar', 'railgun', 'flame', 'medkit']) if (!__ragdol.save.unlocked.includes(id)) __ragdol.save.unlocked.push(id); __ragdol.save.coins = 9000; __ragdol.ui.refreshAll(); });
+await evalG(() => { for (const id of ['punch', 'hammer', 'bat', 'katana', 'gun', 'ar', 'railgun', 'sniper', 'flame', 'medkit']) if (!__ragdol.save.unlocked.includes(id)) __ragdol.save.unlocked.push(id); __ragdol.save.coins = 9000; __ragdol.ui.refreshAll(); });
 
 // 테스트 레인: 더미 0을 (0,-14), 플레이어를 (0,-16), +Z 정면 조준
 const lane = async () => {
@@ -47,6 +47,8 @@ const sample = async (action, frames = 80, dt = 1 / 60) => evalG(({ action, fram
       hx: h.x, hy: h.y, hz: h.z, sx: s.x, sy: s.y, sz: s.z, ex: e.x, ey: e.y, ez: e.z, lx: hl.x, ly: hl.y, lz: hl.z,
       vrx: m ? m.rotation.x : null, vry: m ? m.rotation.y : null, vrz: m ? m.rotation.z : null, vpz: m ? m.position.z : null,
       traceTracers: (g.__lastTracers || []).length, hp: g.sandbox.dummies[0].hp,
+      pitch: g.cam.pitch, yaw: g.cam.yaw, camX: g.camera.position.x, camY: g.camera.position.y, camZ: g.camera.position.z,
+      plx: g.sandbox.player.x, plz: g.sandbox.player.z, cross: parseFloat(g.crosshair ? (g.crosshair.style.getPropertyValue('--a') || '0') : '0'),
     });
   };
   // eslint-disable-next-line no-new-func
@@ -253,7 +255,7 @@ console.log('\n── 6. 4칸 인벤토리 UI 흐름 ──');
     badges: [...document.querySelectorAll('.card-slot')].map((e) => e.textContent),
     cards: document.querySelectorAll('.card[data-weapon]').length,
   }));
-  check(shop.open && shop.chips === 4 && shop.badges.length === 4 && shop.cards === 18, `🂱 상점 무기 탭: 4칸 현황 칩 · 장착 배지 ${shop.badges.length}개 · 도구 ${shop.cards}종(돌격소총 포함)`);
+  check(shop.open && shop.chips === 4 && shop.badges.length === 4 && shop.cards === 19, `🂱 상점 무기 탭: 4칸 현황 칩 · 장착 배지 ${shop.badges.length}개 · 도구 ${shop.cards}종(돌격소총·저격총 포함)`);
   await p.evaluate(() => { const c = document.querySelector('.card[data-weapon="hammer"]'); c && c.scrollIntoView({ block: 'center' }); });
   await sleep(150);
   await p.click('.card[data-weapon="hammer"] [data-act="unequip"]'); await sleep(250);
@@ -288,7 +290,7 @@ console.log('\n── 6. 4칸 인벤토리 UI 흐름 ──');
   const persisted = await evalG(() => ({ eq: __ragdol.save.equipped.join(','), slot: __ragdol.save.slot, tool: __ragdol.tool, coins: __ragdol.save.coins }));
   check(persisted.eq === eqBefore && persisted.tool === 'katana', `🂱 새로고침 후 4칸 장착 상태 복원 [${persisted.eq}] · 선택 칸 도구 ${persisted.tool}`);
   // 이어서 테스트를 위해 더미/플레이어 다시 정렬
-  await evalG(() => { for (const id of ['punch', 'hammer', 'bat', 'katana', 'gun', 'ar', 'railgun', 'medkit']) if (!__ragdol.save.unlocked.includes(id)) __ragdol.save.unlocked.push(id); __ragdol.save.coins = 9000; __ragdol.save.showNumbers = true; __ragdol.persist(); __ragdol.ui.refreshAll(); });
+  await evalG(() => { for (const id of ['punch', 'hammer', 'bat', 'katana', 'gun', 'ar', 'railgun', 'sniper', 'medkit']) if (!__ragdol.save.unlocked.includes(id)) __ragdol.save.unlocked.push(id); __ragdol.save.coins = 9000; __ragdol.save.showNumbers = true; __ragdol.persist(); __ragdol.ui.refreshAll(); });
   await waitFrames(2);
 }
 
@@ -363,26 +365,26 @@ console.log('\n── 9. 맵 확장(140m) · 재해 ──');
     return {
       halfX: st.halfX, halfZ: st.halfZ, far: g.camera.far, fogFar: g.scene.fog ? g.scene.fog.far : null,
       trees: L.trees.length, lamps: L.lamps.length, benches: L.benches.length, waypoints: L.waypoints.length, spawns: L.spawns.length,
-      breakables: sb.breakables.length, archZ: L.arch.z, gazebo: L.gazebo,
+      breakables: sb.breakables.length, archZ: L.arch.z, gazebo: L.gazebo, hazards: (L.hazards || []).length, lions: sb.lions.length,
       spawnMaxR: Math.max(...L.spawns.map((s) => Math.hypot(s.x, s.z))), wayMaxR: Math.max(...L.waypoints.map((s) => Math.hypot(s.x, s.z))),
       dummyCount: sb.dummies.length,
     };
   });
-  check(map.halfX === 70 && map.halfZ === 70, `🌳 공원 140m × 140m (half ${map.halfX})`);
-  check(map.trees >= 40 && map.lamps >= 40 && map.benches >= 16 && map.waypoints >= 80 && map.spawns >= 30 && map.breakables >= 30,
+  check(map.halfX === 100 && map.halfZ === 100, `🌳 공원 200m × 200m (half ${map.halfX}) · 위험지대 ${map.hazards}곳`);
+  check(map.trees >= 70 && map.lamps >= 60 && map.benches >= 24 && map.waypoints >= 90 && map.spawns >= 50 && map.breakables >= 34,
     `🌳 넓어진 공원 배치: 나무 ${map.trees} · 가로등 ${map.lamps} · 벤치 ${map.benches} · 웨이포인트 ${map.waypoints} · 스폰 ${map.spawns} · 파괴물 ${map.breakables}`);
-  check(map.spawnMaxR > 45 && map.wayMaxR > 55 && map.archZ < -60, `🌳 더미 스폰·활동 반경 확장 (스폰 최대 ${map.spawnMaxR.toFixed(0)}m · 웨이포인트 최대 ${map.wayMaxR.toFixed(0)}m · 입구 아치 z=${map.archZ.toFixed(1)})`);
-  check(map.dummyCount === 10 && map.far >= 420 && map.fogFar >= 200, `🌳 더미 ${map.dummyCount}마리 유지 · 카메라 far ${map.far} · 안개 far ${map.fogFar}`);
+  check(map.spawnMaxR > 70 && map.wayMaxR > 80 && map.archZ < -90, `🌳 더미 스폰·활동 반경 확장 (스폰 최대 ${map.spawnMaxR.toFixed(0)}m · 웨이포인트 최대 ${map.wayMaxR.toFixed(0)}m · 입구 아치 z=${map.archZ.toFixed(1)})`);
+  check(map.dummyCount === 28 && map.far >= 420 && map.fogFar >= 300, `🌳 더미 ${map.dummyCount}마리 유지 · 카메라 far ${map.far} · 안개 far ${map.fogFar}`);
   // 플레이어가 넓어진 맵 끝까지 이동 가능 & 경계에서 멈춤
   const walk = await evalG(() => {
     const g = __ragdol, sb = g.sandbox, pl = sb.player; const origRender = g.renderer.render; g.renderer.render = () => {};
     g.cam.yaw = Math.PI; // +Z 방향으로 이동하도록
-    pl.x = 0; pl.z = 60; pl.y = 0; pl.vx = 0; pl.vz = 0; g.joy.x = 0; g.joy.y = -1; // applyMoveInput 기준: joy.y=-1 → W(+Z)
+    pl.x = 0; pl.z = 88; pl.y = 0; pl.vx = 0; pl.vz = 0; g.joy.x = 0; g.joy.y = -1; // applyMoveInput 기준: joy.y=-1 → W(+Z)
     for (let i = 0; i < 180; i++) g.update(1 / 60);
     g.joy.x = 0; g.joy.y = 0; g.renderer.render = origRender;
     return { x: pl.x, z: pl.z, half: sb.stage.halfZ };
   });
-  check(walk.z > 68 && walk.z <= walk.half - 0.4, `🏃 플레이어가 확장 경계까지 이동 후 정지 (z=${walk.z.toFixed(1)} / ${walk.half})`);
+  check(walk.z > 98 && walk.z <= walk.half - 0.4, `🏃 플레이어가 200m 확장 경계까지 이동 후 정지 (z=${walk.z.toFixed(1)} / ${walk.half})`);
   // 재해(초대형 블랙홀)가 넓어진 맵에서도 모든 더미를 흡입
   const bh = await evalG(() => {
     const g = __ragdol, sb = g.sandbox; const origRender = g.renderer.render; g.renderer.render = () => {};
@@ -412,6 +414,279 @@ console.log('\n── 9. 맵 확장(140m) · 재해 ──');
   check(tor.ok && tor.radius >= 16 && tor.maxY > 1.5, `🌪️ 확장 맵 토네이도: 반경 ${tor.radius}m · 더미 최고 높이 ${tor.maxY.toFixed(1)}m`);
   await evalG(() => { __ragdol.resetPark(); });
   await waitFrames(2);
+}
+
+
+// ── 10. 자연스러운 ADS 전환 · 카메라 반동 · 저격총 스코프 ──────
+console.log('\n── 10. 자연스러운 ADS · 화면 반동 · 저격총 스코프 ──');
+{
+  await lane(); await evalG(() => { __ragdol.selectTool('gun'); __ragdol.setAds(false); __ragdol.adsT = 0; __ragdol.pitchRecoil = 0; }); await waitFrames(2);
+  const sIn = await sample(`g.toggleAds();`, 40);
+  const fovs = sIn.map((v) => v.fov);
+  const fov0 = fovs[0], fovEnd = fovs[fovs.length - 1], span = fov0 - fovEnd;
+  const maxStep = Math.max(...fovs.slice(1).map((v, i) => Math.abs(v - fovs[i])));
+  check(span > 8 && fovs[1] < fov0 && fovs[1] > fov0 - span * 0.45 && maxStep < span * 0.35, `🎯 ADS 진입: FOV ${fov0.toFixed(1)} → ${fovEnd.toFixed(1)} 부드럽게 (한 프레임 최대 변화 ${maxStep.toFixed(2)} < 전체의 35% · 스냅 없음)`);
+  const cross = sIn.map((v) => v.cross);
+  check(cross[1] > 0.02 && cross[1] < 0.6 && cross[cross.length - 1] > 0.95 && Math.max(...cross.slice(1).map((v, i) => v - cross[i])) < 0.55, `🎯 크로스헤어 수축도 보간 (${cross[2].toFixed(2)} → ${cross[cross.length - 1].toFixed(2)})`);
+  const lat = (v) => (v.camX - v.plx) * Math.cos(v.yaw) - (v.camZ - v.plz) * Math.sin(v.yaw);
+  const latIn = sIn.map(lat); const lat0 = latIn[0], latEnd = latIn[latIn.length - 1];
+  check(latEnd - lat0 > 0.3 && latIn[1] < lat0 + (latEnd - lat0) * 0.5, `🎯 3인칭 오버더숄더: 조준 시 오른쪽 어깨 밖으로 부드럽게 이동 (${lat0.toFixed(2)} → ${latEnd.toFixed(2)}m · 첫 프레임 ${latIn[1].toFixed(2)})`);
+  const sOut = await sample(`g.setAds(false);`, 30);
+  const latOut = sOut.map(lat);
+  check(latOut[latOut.length - 1] < lat0 + 0.06 && latOut[1] > latEnd - (latEnd - lat0) * 0.5, `🎯 조준 해제: 숄더 오프셋 부드럽게 원위치 (${latEnd.toFixed(2)} → ${latOut[latOut.length - 1].toFixed(2)}m)`);
+  // 줌 비율에 따른 감도 축소
+  const sensCmp = await evalG(() => {
+    const g = __ragdol; const orig = g.renderer.render; g.renderer.render = () => {};
+    g.selectTool('railgun'); g.setAds(false); for (let i = 0; i < 30; i++) g.update(1 / 60);
+    const hip = { fov: g.camera.fov, scale: g.lookScale };
+    g.setAds(true); for (let i = 0; i < 45; i++) g.update(1 / 60);
+    const ads = { fov: g.camera.fov, scale: g.lookScale };
+    g.setAds(false); for (let i = 0; i < 30; i++) g.update(1 / 60);
+    g.renderer.render = orig;
+    return { hip, ads };
+  });
+  check(sensCmp.hip.scale > 0.95 && sensCmp.ads.scale < 0.5 && Math.abs(sensCmp.ads.scale - sensCmp.ads.fov / 62) < 0.03, `🎯 줌인 시 시점 감도 자동 축소: 레일건 FOV ${sensCmp.hip.fov.toFixed(0)}→${sensCmp.ads.fov.toFixed(0)}° · 감도 배율 ${sensCmp.hip.scale.toFixed(2)}→${sensCmp.ads.scale.toFixed(2)} (= FOV/baseFOV)`);
+  // 실제 마우스 드래그: 같은 이동거리에도 조준 중에는 yaw 변화가 작다
+  await lane(); await evalG(() => { __ragdol.selectTool('railgun'); __ragdol.setAds(false); __ragdol.cooldowns.railgun = 0; }); await waitFrames(2);
+  const y0 = await evalG(() => __ragdol.cam.yaw);
+  await p.mouse.move(560, 400); await p.mouse.down(); await p.mouse.move(700, 400, { steps: 6 }); await p.mouse.up(); await sleep(160);
+  const dHip = Math.abs(await evalG(() => __ragdol.cam.yaw) - y0);
+  await evalG(() => { const g = __ragdol; g.cooldowns.railgun = 0; g.setAds(true); g.adsT = 1; g.cam.yaw = 0; g.cam.pitch = 0.22; });
+  await waitFrames(3);
+  const y1 = await evalG(() => __ragdol.cam.yaw);
+  await p.mouse.move(560, 400); await p.mouse.down(); await p.mouse.move(700, 400, { steps: 6 }); await p.mouse.up(); await sleep(160);
+  const dAds = Math.abs(await evalG(() => __ragdol.cam.yaw) - y1);
+  check(dHip > 0.05 && dAds < dHip * 0.6, `🎯 조준 중 드래그 감도가 FOV 비율만큼 낮아짐 (같은 140px 드래그: 비조준 ${dHip.toFixed(3)} → 조준 ${dAds.toFixed(3)} rad)`);
+  await evalG(() => { __ragdol.setAds(false); });
+
+  // 조준 사격: 총·팔은 억제, 카메라 pitch(시선)가 위로 상승 — 무기별 반동 세기 비교
+  const pitchKick = async (tool) => {
+    await lane();
+    await evalG((tool) => { const g = __ragdol; g.selectTool(tool); g.setAds(true); for (let i = 0; i < 45; i++) g.update(1 / 60); g.cam.pitch = 0.34; g.pitchRecoil = 0; g.cooldowns[tool] = 0; }, tool);
+    return await sample(`g.cam.pitch = 0.34; g.fireTool();`, 14);
+  };
+  const gunS = await pitchKick('gun');
+  const railS = await pitchKick('railgun');
+  const arS = await pitchKick('ar');
+  const snS = await pitchKick('sniper');
+  const total = (s) => 0.34 - s[s.length - 1].pitch;
+  check(total(gunS) > 0.075 && total(gunS) < 0.11, `🎯 샷건 조준 사격: 카메라 시선이 위로 +${(total(gunS) * 57.3).toFixed(1)}° 상승`);
+  check(total(railS) > 0.09 && total(railS) < 0.12, `🎯 레일건 조준 사격: 시선 +${(total(railS) * 57.3).toFixed(1)}° 상승`);
+  check(total(snS) > 0.10 && total(snS) < 0.13, `🎯 저격총 조준 사격: 시선이 강하게 +${(total(snS) * 57.3).toFixed(1)}° 상승`);
+  check(total(arS) > 0.006 && total(arS) < 0.03, `🪖 돌격소총 조준 사격: 발당 아주 살짝 +${(total(arS) * 57.3).toFixed(2)}°`);
+  check(total(gunS) > total(arS) * 4 && total(railS) > total(arS) * 4 && total(snS) > total(arS) * 4, `🎯 반동 세기 차이 확실: 샷건·레일건·저격총 >> AR (${(total(gunS) / Math.max(1e-6, total(arS))).toFixed(1)}배)`);
+  const r1 = 0.34 - gunS[0].pitch, r2 = 0.34 - gunS[1].pitch, rEnd = 0.34 - gunS[gunS.length - 1].pitch;
+  check(r1 > 0.01 && r1 < rEnd * 0.55 && r2 > r1 && rEnd - r2 < rEnd * 0.65, `🎯 반동 곡선: 첫 프레임 ${r1.toFixed(3)} → 둘째 ${r2.toFixed(3)} → 최종 ${rEnd.toFixed(3)} rad (1프레임 스냅 아님 · 짧고 빠르게 올라가 안정)`);
+  const hy = gunS.map((v) => v.hy - v.sy);
+  check(range(hy) < 0.06, `🎯 조준 사격 중 3인칭 팔·총은 위로 젖혀지지 않고 억제됨 (팔 높이 변화 ${range(hy).toFixed(3)}m · 비조준 반동 >0.08m)`);
+  // 1인칭 조준 사격: 뷰모델 미세 킥백만
+  await lane(); await evalG(() => { const g = __ragdol; g.viewMode = 'first'; g.selectTool('gun'); g.setAds(true); for (let i = 0; i < 45; i++) g.update(1 / 60); g.cooldowns.gun = 0; g.cam.pitch = 0.34; });
+  const vmA = await sample(`g.fireTool();`, 14);
+  const vrxA = Math.min(...vmA.filter((v) => v.vrx !== null).map((v) => v.vrx));
+  check(vrxA > -0.06, `🎯 1인칭 조준 사격: 뷰모델이 위로 크게 젖혀지지 않음 (회전 최소 ${vrxA.toFixed(3)}rad · 비조준은 < -0.3rad)`);
+  await evalG(() => { __ragdol.viewMode = 'third'; __ragdol.setAds(false); });
+  await waitFrames(2);
+
+  // 저격총: 장착 · 스코프 ADS(깊은 줌 + 오버레이) · 해제 시 사라짐
+  await lane(); await evalG(() => { const g = __ragdol; g.selectTool('sniper'); g.setAds(false); g.adsT = 0; }); await waitFrames(2);
+  const sSn = await sample(`g.toggleAds();`, 55);
+  const sc = await evalG(() => { const g = __ragdol; const el = document.getElementById('scope-overlay'); return { tool: g.tool, fov: g.camera.fov, hidden: el.classList.contains('hidden'), opacity: parseFloat(el.style.opacity || '0'), dots: el.querySelectorAll('.scope-tick').length }; });
+  check(sc.tool === 'sniper' && sc.fov > 15.5 && sc.fov < 18.5, `🎯 저격총 조준: 스코프 깊은 줌 (FOV ${sc.fov.toFixed(1)}° · 16~18°)`);
+  check(!sc.hidden && sc.opacity > 0.9 && sc.dots >= 8, `🎯 저격총 조준: 망원 스코프 오버레이(원형 비네팅 + 십자 밀닷 ${sc.dots}개) 표시 (opacity ${sc.opacity})`);
+  const offS = await sample(`g.setAds(false);`, 40);
+  const scOff = await evalG(() => { const el = document.getElementById('scope-overlay'); return { hidden: el.classList.contains('hidden'), adsT: __ragdol.adsT }; });
+  check(scOff.hidden && scOff.adsT < 0.05, '🎯 조준 해제: 스코프 오버레이가 깔끔하게 사라짐');
+  // 저격총 초장거리(46m) 실사격
+  await lane();
+  const longShot = await evalG(() => {
+    const g = __ragdol, sb = g.sandbox; const orig = g.renderer.render; g.renderer.render = () => {};
+    const dm = sb.dummies[0];
+    for (let i = 1; i < sb.dummies.length; i++) { const o = sb.dummies[i]; o.ai.state = 'idle'; o.ai.waitT = 999; o.ai.x = 86; o.ai.z = 86; if (o.rd.state !== 'kin') { o.rd.reset(86, 86, 0, false); o.rd.setKinematic(); } }
+    // 십자 산책로(+X 방향)를 따라 46m: 카메라가 z=0.62 만큼 옆으로 비켜 서므로 더미도 (-0.62 대신) z=0.62 에 세운다
+    dm.hp = 400; dm.maxHp = 400; dm.grace = 99; dm.ai.state = 'idle'; dm.ai.waitT = 999; dm.ai.x = 60; dm.ai.z = 0.62; dm.ai.facing = Math.PI / 2; // 팔이 조준선에 걸리지 않게 옆을 보게
+    if (dm.rd.state !== 'kin') { dm.rd.reset(60, 0.62, 0, false); dm.rd.setKinematic(); }
+    const pl = sb.player; pl.x = 14; pl.z = 0; pl.y = 0; pl.vx = 0; pl.vz = 0;
+    g.selectTool('sniper'); g.setAds(false); g.adsT = 0;
+    g.cam.yaw = -Math.PI / 2; g.cam.pitch = 0.005; g.cam.zoomMul = 1; g.cam.target.set(14, 1.42, 0);
+    for (let i = 0; i < 20; i++) g.update(1 / 60);
+    const aimed = g.aimInfo && g.aimInfo.dummy && g.aimInfo.dummy.id === dm.id;
+    const hp0 = dm.hp; g.cooldowns.sniper = 0; g.fireTool();
+    for (let i = 0; i < 10; i++) g.update(1 / 60);
+    const out = { aimed, dist: Math.hypot(dm.rd.center().x - pl.x, dm.rd.center().z - pl.z), hp0, hp1: dm.hp, state: dm.rd.state, cd: g.cooldowns.sniper };
+    g.renderer.render = orig;
+    return out;
+  });
+  check(longShot.aimed && longShot.hp0 - longShot.hp1 > 100 && longShot.state !== 'kin', `🎯 저격총 ${longShot.dist.toFixed(0)}m 초장거리 실사격: 한 방에 ${(longShot.hp0 - longShot.hp1).toFixed(0)} 데미지 · 강한 넉백으로 날아감 (state=${longShot.state})`);
+  check(longShot.cd > 0.9 && longShot.cd <= 1.1, `🎯 저격총 볼트 당기기 쿨다운 ${longShot.cd.toFixed(2)}s`);
+  await evalG(() => { __ragdol.cam.pitch = 0.22; });
+}
+
+// ── 11. 위험지대 4곳 (용암 · 산성 · 얼음 · 사자) ───────────────
+console.log('\n── 11. 위험지대 4곳 ──');
+{
+  await evalG(() => { __ragdol.resetPark(); });
+  await waitFrames(4);
+  const hzInfo = await evalG(() => {
+    const g = __ragdol, sb = g.sandbox, L = g.stageInfo.layout;
+    const H = sb.hazards || [];
+    return {
+      types: H.map((h) => h.type), dists: H.map((h) => +Math.hypot(h.x, h.z - 12.5).toFixed(0)),
+      lions: sb.lions.length, lionViews: g.lionViews.length,
+    };
+  });
+  check(hzInfo.types.join(',') === 'lava,acid,ice,lion' && hzInfo.dists.every((d) => d <= 45), `🗺️ 위험지대 4곳 (용암·산성·얼음·사자) · 스폰 지점에서 ${hzInfo.dists.join('m · ')}m`);
+  check(hzInfo.lions >= 1 && hzInfo.lionViews >= 1, `🦁 사자 ${hzInfo.lions}마리 3D 모델 배치`);
+  await p.screenshot({ path: `${OUT}/h01-park-200m.png` });
+  // 용암
+  const lavaRes = await evalG(() => {
+    const g = __ragdol, sb = g.sandbox; const orig = g.renderer.render; g.renderer.render = () => {};
+    const lava = sb.hazards.find((h) => h.type === 'lava');
+    const dm = sb.dummies[0];
+    dm.hp = 100; dm.grace = 99; dm.ai.state = 'idle'; dm.ai.waitT = 999; dm.ai.x = lava.x; dm.ai.z = lava.z;
+    if (dm.rd.state !== 'kin') { dm.rd.reset(lava.x, lava.z, 0, false); dm.rd.setKinematic(); }
+    const pl = sb.player; pl.x = lava.x + lava.r + 8; pl.z = lava.z + lava.r + 8;
+    for (let i = 0; i < 60; i++) g.update(1 / 60);
+    const out = { hp: dm.hp, burning: dm.burning, state: dm.rd.state };
+    g.renderer.render = orig;
+    return out;
+  });
+  check(lavaRes.hp < 75 && (lavaRes.burning > 0 || lavaRes.hp <= 0) && lavaRes.state !== 'kin', `🔥 용암 지대: 들어간 더미가 타오르며 지속 화상 (hp 100 → ${lavaRes.hp.toFixed(0)}, burning ${lavaRes.burning.toFixed(1)}, state=${lavaRes.state})`);
+  await evalG(() => { __ragdol.resetPark(); });
+  await waitFrames(3);
+  // 산성
+  const acidRes = await evalG(() => {
+    const g = __ragdol, sb = g.sandbox; const orig = g.renderer.render; g.renderer.render = () => {};
+    const acid = sb.hazards.find((h) => h.type === 'acid');
+    const dm = sb.dummies[0];
+    dm.hp = 100; dm.grace = 99; dm.ai.state = 'idle'; dm.ai.waitT = 999; dm.ai.x = acid.x; dm.ai.z = acid.z;
+    if (dm.rd.state !== 'kin') { dm.rd.reset(acid.x, acid.z, 0, false); dm.rd.setKinematic(); }
+    const pl = sb.player; pl.x = 0; pl.z = 12.5;
+    for (let i = 0; i < 72; i++) g.update(1 / 60);
+    const out = { hp: dm.hp };
+    g.renderer.render = orig;
+    return out;
+  });
+  check(acidRes.hp < 75, `🧪 산성 웅덩이: 강한 지속 부식 데미지 (hp 100 → ${acidRes.hp.toFixed(0)})`);
+  await evalG(() => { __ragdol.resetPark(); });
+  await waitFrames(3);
+  // 얼음: 플레이어 미끄러짐 + 더미 마찰력 급감
+  const iceRes = await evalG(() => {
+    const g = __ragdol, sb = g.sandbox; const orig = g.renderer.render; g.renderer.render = () => {};
+    const ice = sb.hazards.find((h) => h.type === 'ice');
+    const pl = sb.player; pl.x = ice.x; pl.z = ice.z; pl.y = 0; pl.vx = 0; pl.vz = 0; g.keys.clear(); g.joy.x = 0; g.joy.y = 0;
+    g.cam.yaw = 0; g.keys.add('KeyW');
+    for (let i = 0; i < 40; i++) g.update(1 / 60);
+    const vOn = pl.speed;
+    g.keys.delete('KeyW');
+    for (let i = 0; i < 14; i++) g.update(1 / 60);
+    const vRelease = pl.speed;
+    const dm = sb.dummies[0]; dm.grace = 99;
+    dm.rd.reset(ice.x, ice.z, 0, false); dm.rd.wake(); dm.ai.x = ice.x; dm.ai.z = ice.z;
+    for (let i = 0; i < 3; i++) g.update(1 / 60);
+    const fricIce = dm.rd.friction;
+    g.renderer.render = orig; g.keys.clear();
+    return { vOn, vRelease, onIce: !!sb._playerOnIce, fricIce };
+  });
+  check(iceRes.onIce && iceRes.vOn > 2 && iceRes.vRelease > 1.2, `❄️ 얼음 지대: 플레이어가 손을 떼도 쭈욱 미끄러짐 (${iceRes.vOn.toFixed(1)} → ${iceRes.vRelease.toFixed(1)} m/s)`);
+  check(iceRes.fricIce < 0.1, `❄️ 얼음 위 더미는 마찰력 급감 (friction ${iceRes.fricIce})`);
+  await evalG(() => { __ragdol.resetPark(); });
+  await waitFrames(3);
+  // 사자: 구역 안에 더미가 들어가면 포효 → 달려들어 물고 날림
+  const lionRes = await evalG(() => {
+    const g = __ragdol, sb = g.sandbox; const orig = g.renderer.render; g.renderer.render = () => {};
+    const h = sb.hazards.find((x) => x.type === 'lion');
+    const lion = sb.lions[0];
+    for (let i = 1; i < sb.dummies.length; i++) { const o = sb.dummies[i]; o.ai.state = 'idle'; o.ai.waitT = 999; o.ai.x = 86; o.ai.z = 86; }
+    const dm = sb.dummies[0]; dm.hp = 300; dm.maxHp = 300; dm.grace = 0; dm.ai.state = 'idle'; dm.ai.waitT = 999;
+    dm.ai.x = h.x + 3; dm.ai.z = h.z - 3;
+    if (dm.rd.state !== 'kin') { dm.rd.reset(h.x + 3, h.z - 3, 0, false); dm.rd.setKinematic(); }
+    const pl = sb.player; pl.x = 0; pl.z = 12.5;
+    const l0 = { x: lion.x, z: lion.z };
+    let maxChase = 0, pounces = 0;
+    for (let i = 0; i < 150; i++) {
+      g.update(1 / 60);
+      if (lion.state === 'chase') maxChase++;
+      const evs = window.__evLog || [];
+    }
+    const out = { hp: dm.hp, state: dm.rd.state, moved: Math.hypot(lion.x - l0.x, lion.z - l0.z), chase: maxChase, anim: lion.anim, pounced: false };
+    g.renderer.render = orig;
+    return out;
+  });
+  check(lionRes.hp < 300 && lionRes.state !== 'kin' && lionRes.moved > 0.5, `🦁 사자 출몰 지역: 사자가 달려들어 더미를 물고 날려 버림 (hp 300 → ${lionRes.hp.toFixed(0)}, state=${lionRes.state}, 추격 ${lionRes.chase}프레임)`);
+  await evalG(() => { __ragdol.resetPark(); });
+  await waitFrames(3);
+}
+
+// ── 12. KO 폭발 없음 (자연스럽게 쓰러지는 래그돌) ─────────────
+console.log('\n── 12. 더미 KO 시 폭발 없음 ──');
+{
+  await lane();
+  const koRes = await evalG(() => {
+    const g = __ragdol, sb = g.sandbox; const orig = g.renderer.render; g.renderer.render = () => {};
+    const dm = sb.dummies[0]; sb.reviveDummy(dm); dm.hp = 8; dm.maxHp = 100; dm.grace = 99;
+    if (dm.rd.state !== 'kin') { dm.rd.reset(-0.62, -14, 0, false); dm.rd.setKinematic(); }
+    dm.ai.x = -0.62; dm.ai.z = -14; dm.ai.state = 'idle'; dm.ai.waitT = 9;
+    const counters = { vfxExplosion: 0, audioExplosion: 0, audioKo: 0, slowmo: 0 };
+    const oe = g.vfx.explosion.bind(g.vfx), oa = g.audio.explosion.bind(g.audio), ok = g.audio.ko.bind(g.audio);
+    g.vfx.explosion = (...a) => { counters.vfxExplosion++; return oe(...a); };
+    g.audio.explosion = (...a) => { counters.audioExplosion++; return oa(...a); };
+    g.audio.ko = (...a) => { counters.audioKo++; return ok(...a); };
+    g.slowmo = 0; g.selectTool('gun'); g.adsT = 0; g.setAds(false); g.cooldowns.gun = 0;
+    g.cam.yaw = Math.PI; g.cam.pitch = 0.22; g.cam.target.set(0, 1.42, -16);
+    const before = { y: dm.rd.node('chest').y };
+    g.fireTool();
+    for (let i = 0; i < 30; i++) g.update(1 / 60);
+    const out = { alive: dm.alive, hp: dm.hp, state: dm.rd.state, y: dm.rd.node('chest').y, counters, slowmo: g.slowmo, before: before.y };
+    g.vfx.explosion = oe; g.audio.explosion = oa; g.audio.ko = ok;
+    g.renderer.render = orig;
+    return out;
+  });
+  check(koRes.alive === false && koRes.state !== 'kin' && koRes.y < koRes.before - 0.25, `💀 총으로 KO → 폭발 없이 자연스럽게 힘이 풀려 쓰러짐 (가슴 높이 ${koRes.before.toFixed(2)} → ${koRes.y.toFixed(2)}m, state=${koRes.state})`);
+  check(koRes.counters.vfxExplosion === 0 && koRes.counters.audioExplosion === 0 && koRes.counters.audioKo === 0 && koRes.slowmo === 0, `🚫 KO 폭발 연출·폭발음·느려짐 없음 (vfx.explosion ${koRes.counters.vfxExplosion} · audio.explosion ${koRes.counters.audioExplosion} · audio.ko ${koRes.counters.audioKo} · slowmo ${koRes.slowmo})`);
+  await evalG(() => { __ragdol.resetPark(); });
+  await waitFrames(3);
+}
+
+// ── 13. 약한 넉백 움찔 · 카타나 절단 (게임 내) ──────────────────
+console.log('\n── 13. 약한 넉백 움찔 · 카타나 절단 ──');
+{
+  await lane();
+  const flinchRes = await evalG(() => {
+    const g = __ragdol, sb = g.sandbox; const orig = g.renderer.render; g.renderer.render = () => {};
+    const dm = sb.dummies[0]; sb.reviveDummy(dm); dm.hp = 400; dm.maxHp = 400; dm.grace = 99;
+    dm.ai.x = -0.62; dm.ai.z = -14; dm.ai.state = 'idle'; dm.ai.waitT = 9; dm.ai.fleeT = 0; dm.ai.facing = 0;
+    if (dm.rd.state !== 'kin') { dm.rd.reset(-0.62, -14, 0, false); dm.rd.setKinematic(); }
+    g.selectTool('ar'); g.setAds(false); g.cooldowns.ar = 0; g.cam.yaw = Math.PI; g.cam.pitch = 0.22; g.cam.target.set(0, 1.42, -16);
+    g.fireTool();
+    for (let i = 0; i < 12; i++) g.update(1 / 60);
+    const out = { state: dm.rd.state, hp: dm.hp, flinch: dm.flinch };
+    g.renderer.render = orig;
+    return out;
+  });
+  check(flinchRes.state === 'kin' && flinchRes.hp < 400 && flinchRes.flinch > 0, `🪖 돌격소총(약한 넉백) 적중 → 넘어지지 않고 서서 움찔 (state=${flinchRes.state}, hp ${flinchRes.hp.toFixed(0)}, flinch ${flinchRes.flinch.toFixed(2)})`);
+  await lane();
+  const cutRes = await evalG(() => {
+    const g = __ragdol, sb = g.sandbox; const orig = g.renderer.render; g.renderer.render = () => {};
+    const dm = sb.dummies[0]; sb.reviveDummy(dm); dm.hp = 300; dm.maxHp = 300; dm.grace = 99;
+    dm.ai.x = -0.62; dm.ai.z = -14; dm.ai.state = 'idle'; dm.ai.waitT = 9; dm.ai.fleeT = 0; dm.ai.facing = 0;
+    if (dm.rd.state !== 'kin') { dm.rd.reset(-0.62, -14, 0, false); dm.rd.setKinematic(); }
+    // 더미의 오른팔(오른손) 옆에 서서 그 팔을 향해 베기 — 가장 가까운 부위(오른팔)가 잘린다
+    const pl = sb.player; pl.x = 1.28; pl.z = -14; pl.y = 0; pl.vx = 0; pl.vz = 0;
+    g.selectTool('katana'); g.setAds(false); g.cooldowns.katana = 0;
+    g.cam.yaw = Math.PI / 2; g.cam.pitch = 0.22; g.cam.zoomMul = 1; g.cam.target.set(1.28, 1.42, -14); // -X(더미의 오른팔 쪽) 바라봄
+    g.aimInfo = null;
+    for (let i = 0; i < 5; i++) g.update(1 / 60);
+    g.cooldowns.katana = 0;
+    g.fireTool();
+    for (let i = 0; i < 14; i++) g.update(1 / 60);
+    const out = { broken: Object.keys(dm.rd.broken).slice(), state: dm.rd.state, alive: dm.alive, partState: { ...dm.partState }, chestY: dm.rd.node('chest').y };
+    g.renderer.render = orig;
+    return out;
+  });
+  check(cutRes.broken.length >= 1 && cutRes.alive && cutRes.state === 'kin', `🗡️ 카타나 슬래시 → 맞은 부위 절단(${cutRes.broken.join(', ')}) · 약한 넉백이라 서서 계속 움직임 (state=${cutRes.state})`);
+  await evalG(() => { __ragdol.resetPark(); });
+  await waitFrames(3);
+  await evalG(() => { for (const id of ['punch', 'hammer', 'bat', 'katana', 'gun', 'ar', 'railgun', 'sniper', 'flame', 'medkit']) if (!__ragdol.save.unlocked.includes(id)) __ragdol.save.unlocked.push(id); __ragdol.ui.refreshAll(); });
 }
 
 console.log('\nCONSOLE ERRORS:', errs.length);

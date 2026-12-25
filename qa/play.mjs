@@ -73,7 +73,7 @@ await shot('01-boot');
     cross: !!document.getElementById('crosshair'),
   }));
   check(st.stage === 'park' && st.stageName === '공원', `기본 진입 맵 = 공원 (${st.stageName})`);
-  check(st.n === 10 && st.alive === 10 && st.views === 10 && st.hudAlive === '10/10', `더미 10마리 + 뷰 10개 (${st.hudAlive})`);
+  check(st.n === 28 && st.alive === 28 && st.views === 28 && st.hudAlive === '28/28', `더미 28마리 + 뷰 28개 (${st.hudAlive})`);
   check(st.coins === 150 && st.hudCoin === '150', `시작 코인 150 (${st.hudCoin})`);
   check(st.tools === 4 && st.equipped === 'grab,punch,hammer,bat', `4칸 인벤토리 핫바 (${st.tools}칸 · [${st.equipped}])`);
   check(st.view === 'third' && st.cross, '기본 3인칭 시점 + 조준선');
@@ -85,8 +85,8 @@ await shot('01-boot');
   await waitGame(2.2);
   const moved = await evalG((p0) => __ragdol.sandbox.dummies.filter((d, i) => Math.hypot(d.ai.x - p0[i].x, d.ai.z - p0[i].z) > 0.4).length, p0);
   const anim = await evalG((p0) => __ragdol.sandbox.dummies.filter((d, i) => d.ai.phase > p0[i].ph + 0.5).length, p0);
-  check(moved >= 7, `2.2초 동안 ${moved}/10마리 더미가 공원을 걸어 다님`);
-  check(anim >= 8, `팔다리 스윙 애니메이션 동작 ${anim}/10마리`);
+  check(moved >= 20, `2.2초 동안 ${moved}/28마리 더미가 공원을 걸어 다님`);
+  check(anim >= 22, `팔다리 스윙 애니메이션 동작 ${anim}/28마리`);
   await shot('02-walking-dummies');
 }
 

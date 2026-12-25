@@ -1,7 +1,7 @@
 // stages.js — 스테이지 절차 생성 (🌳 공원 기본 + 테스트 실험실 · 철골 아레나 · 우주기지)
 import * as THREE from '../vendor/three.module.js';
-import { STAGES } from './config.js';
-import { getLayout } from './layout.js';
+import { STAGES } from './config.js?v=5';
+import { getLayout } from './layout.js?v=5';
 
 function tex(size, draw, repeat) {
   const c = document.createElement('canvas');
@@ -10,7 +10,7 @@ function tex(size, draw, repeat) {
   draw(g, size);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 4;
+  t.anisotropy = 8;
   if (repeat) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(repeat[0], repeat[1]); }
   return t;
 }
@@ -752,9 +752,183 @@ function buildPark(group, st, layout) {
   // ── 파괴 가능 오브젝트 ──
   const breakables = buildPoolBreakables(group, layout);
 
+  // ── 작은 위험지대 4곳 (초현실적인 래그돌 놀이용: 용암 · 산성 · 얼음 · 사자 출몰) ──
+  const hazardFx = { lava: [], acid: [], ice: [], signs: [] };
+  {
+    const signWood = new THREE.MeshStandardMaterial({ color: 0x6b4a2f, roughness: 0.85 });
+    const makeWarnSign = (text, sub, x, z, yaw, bg, fg, border) => {
+      const g = new THREE.Group(); g.position.set(x, 0, z); g.rotation.y = yaw; group.add(g);
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.11, 1.35, 0.11), signWood);
+      post.position.y = 0.68; post.castShadow = true; g.add(post);
+      const boardTex = tex(256, (c, sz) => {
+        c.fillStyle = bg; c.fillRect(0, 0, sz, sz);
+        c.strokeStyle = border; c.lineWidth = 14; rr(c, 12, 12, sz - 24, sz - 24, 22); c.stroke();
+        c.fillStyle = fg; c.textAlign = 'center'; c.textBaseline = 'middle';
+        c.font = '900 58px system-ui, sans-serif'; c.fillText(text, sz / 2, sz * 0.4);
+        c.font = '800 34px system-ui, sans-serif'; c.fillText(sub, sz / 2, sz * 0.7);
+      });
+      const board = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.95, 0.06), [signWood, signWood, signWood, signWood, new THREE.MeshStandardMaterial({ map: boardTex, roughness: 0.8 }), signWood]);
+      board.position.y = 1.55; board.castShadow = true; g.add(board);
+      hazardFx.signs.push(g);
+      return g;
+    };
+    const rockMat = new THREE.MeshStandardMaterial({ color: 0x4b4a52, roughness: 0.92, flatShading: true });
+    const rockXf = [], crystalXf = [], postXf = [], savRockXf = [];
+    const onRing = (h, ang) => ({ x: h.x + Math.cos(ang), z: h.z + Math.sin(ang) });
+
+    for (const h of layout.hazards || []) {
+      if (h.type === 'lava' || h.type === 'acid') {
+        const isLava = h.type === 'lava';
+        const hTex = tex(512, (c, sz) => {
+          const cx = sz / 2;
+          if (isLava) {
+            c.fillStyle = '#7a1d06'; c.fillRect(0, 0, sz, sz);
+            for (let i = 0; i < 70; i++) {
+              const a = rng() * Math.PI * 2, rr0 = Math.sqrt(rng()) * sz * 0.48;
+              const px = cx + Math.cos(a) * rr0, py = cx + Math.sin(a) * rr0, rad = 8 + rng() * 34;
+              const gr = c.createRadialGradient(px, py, 0, px, py, rad);
+              gr.addColorStop(0, '#fff3a8'); gr.addColorStop(0.35, '#ffb02e'); gr.addColorStop(0.7, 'rgba(255,90,10,0.7)'); gr.addColorStop(1, 'rgba(150,30,0,0)');
+              c.fillStyle = gr; c.beginPath(); c.arc(px, py, rad, 0, Math.PI * 2); c.fill();
+            }
+            for (let i = 0; i < 14; i++) {
+              const a = rng() * Math.PI * 2, rr0 = rng() * sz * 0.42;
+              c.fillStyle = 'rgba(50,16,8,0.75)';
+              c.beginPath(); c.ellipse(cx + Math.cos(a) * rr0, cx + Math.sin(a) * rr0, 14 + rng() * 26, 7 + rng() * 12, rng() * 3, 0, Math.PI * 2); c.fill();
+            }
+          } else {
+            c.fillStyle = '#1f7a1a'; c.fillRect(0, 0, sz, sz);
+            for (let i = 0; i < 90; i++) {
+              const a = rng() * Math.PI * 2, rr0 = Math.sqrt(rng()) * sz * 0.48;
+              const px = cx + Math.cos(a) * rr0, py = cx + Math.sin(a) * rr0, rad = 6 + rng() * 26;
+              const gr = c.createRadialGradient(px, py, 0, px, py, rad);
+              gr.addColorStop(0, '#eaff7a'); gr.addColorStop(0.4, '#9dff2e'); gr.addColorStop(0.8, 'rgba(60,200,40,0.7)'); gr.addColorStop(1, 'rgba(20,110,20,0)');
+              c.fillStyle = gr; c.beginPath(); c.arc(px, py, rad, 0, Math.PI * 2); c.fill();
+            }
+            for (let i = 0; i < 22; i++) {
+              const a = rng() * Math.PI * 2, rr0 = Math.sqrt(rng()) * sz * 0.4;
+              c.strokeStyle = 'rgba(220,255,180,0.55)'; c.lineWidth = 2.5;
+              c.beginPath(); c.arc(cx + Math.cos(a) * rr0, cx + Math.sin(a) * rr0, 5 + rng() * 11, 0, Math.PI * 2); c.stroke();
+            }
+          }
+        });
+        hTex.anisotropy = 8;
+        const mat = new THREE.MeshStandardMaterial({
+          map: hTex, roughness: isLava ? 0.45 : 0.25, metalness: 0.05,
+          emissive: isLava ? 0xff5a14 : 0x4dff2a, emissiveIntensity: isLava ? 0.85 : 0.55,
+          emissiveMap: hTex,
+        });
+        const disc = new THREE.Mesh(new THREE.CircleGeometry(h.r, 44), mat);
+        disc.rotation.x = -Math.PI / 2; disc.position.set(h.x, 0.055, h.z); group.add(disc);
+        // 바위 테두리
+        const nRocks = Math.round(h.r * 1.9);
+        for (let k = 0; k < nRocks; k++) {
+          const a = (k / nRocks) * Math.PI * 2 + rng() * 0.2;
+          const rad = h.r + 0.15 + rng() * 0.35;
+          rockXf.push([h.x + Math.cos(a) * rad, 0.16 + rng() * 0.12, h.z + Math.sin(a) * rad, 0.38 + rng() * 0.34, rng() * 3, rng() * 3, rng() * 3]);
+        }
+        // 불똥/기포 (작은 구체 몇 개를 update 에서 둥둥)
+        const nBub = isLava ? 6 : 8;
+        const bubMat = new THREE.MeshBasicMaterial({ color: isLava ? 0xffd45a : 0xd8ff7a, transparent: true, opacity: 0.85, toneMapped: false });
+        for (let k = 0; k < nBub; k++) {
+          const b = new THREE.Mesh(new THREE.SphereGeometry(isLava ? 0.16 : 0.2, 8, 6), bubMat);
+          const a = rng() * Math.PI * 2, rr0 = Math.sqrt(rng()) * h.r * 0.82;
+          b.position.set(h.x + Math.cos(a) * rr0, 0.1, h.z + Math.sin(a) * rr0);
+          b.userData = { x: b.position.x, z: b.position.z, ph: rng(), sp: isLava ? 0.7 + rng() * 0.6 : 0.45 + rng() * 0.4 };
+          group.add(b);
+          (isLava ? hazardFx.lava : hazardFx.acid).push(b);
+        }
+        // 경고 표지판 (광장 쪽을 바라보게)
+        const toC = Math.atan2(-h.x, -h.z);
+        const sp = onRing(h, Math.atan2(-h.x, -h.z));
+        makeWarnSign(isLava ? '🔥 용암' : '☣️ 산성', isLava ? '들어가면 타요!' : '부식 위험!', h.x + Math.sin(toC) * (h.r + 1.2) * -1 * 0 + Math.cos(Math.atan2(h.z, h.x)) * (h.r + 1.4), h.z + Math.sin(Math.atan2(h.z, h.x)) * (h.r + 1.4), toC, isLava ? '#3a0d05' : '#0c2f10', isLava ? '#ffb347' : '#c8ff6a', isLava ? '#ff6a2a' : '#7dff4a');
+        void sp;
+      } else if (h.type === 'ice') {
+        const iTex = tex(512, (c, sz) => {
+          const cx = sz / 2;
+          const gr = c.createRadialGradient(cx, cx, 0, cx, cx, sz / 2);
+          gr.addColorStop(0, '#e6fbff'); gr.addColorStop(0.55, '#a8e6ff'); gr.addColorStop(1, '#6cc6ee');
+          c.fillStyle = gr; c.fillRect(0, 0, sz, sz);
+          c.strokeStyle = 'rgba(255,255,255,0.75)'; c.lineWidth = 3;
+          for (let i = 0; i < 26; i++) {
+            const a = rng() * Math.PI * 2, rr0 = Math.sqrt(rng()) * sz * 0.4;
+            const x0 = cx + Math.cos(a) * rr0, y0 = cx + Math.sin(a) * rr0, len = 20 + rng() * 70;
+            const a2 = rng() * Math.PI * 2;
+            c.beginPath(); c.moveTo(x0, y0); c.lineTo(x0 + Math.cos(a2) * len, y0 + Math.sin(a2) * len); c.stroke();
+          }
+          for (let i = 0; i < 90; i++) {
+            c.fillStyle = `rgba(255,255,255,${0.35 + rng() * 0.5})`;
+            c.beginPath(); c.arc(rng() * sz, rng() * sz, 1 + rng() * 3, 0, Math.PI * 2); c.fill();
+          }
+        });
+        iTex.anisotropy = 8;
+        const mat = new THREE.MeshStandardMaterial({ map: iTex, roughness: 0.06, metalness: 0.15, transparent: true, opacity: 0.9, emissive: 0x2a6f96, emissiveIntensity: 0.35 });
+        const disc = new THREE.Mesh(new THREE.CircleGeometry(h.r, 46), mat);
+        disc.rotation.x = -Math.PI / 2; disc.position.set(h.x, 0.05, h.z); disc.receiveShadow = true; group.add(disc);
+        const iceMat = new THREE.MeshStandardMaterial({ color: 0xcdf3ff, roughness: 0.08, metalness: 0.1, transparent: true, opacity: 0.86, emissive: 0x3e8fb8, emissiveIntensity: 0.4, flatShading: true });
+        for (let k = 0; k < 7; k++) {
+          const a = (k / 7) * Math.PI * 2 + rng() * 0.3, rad = h.r - 0.2 + rng() * 0.35;
+          crystalXf.push([h.x + Math.cos(a) * rad, 0.3, h.z + Math.sin(a) * rad, 0.24 + rng() * 0.16, 0.7 + rng() * 0.6, rng() * 3, (rng() - 0.5) * 0.3]);
+        }
+        const toC = Math.atan2(-h.x, -h.z), ang = Math.atan2(h.z, h.x);
+        makeWarnSign('❄️ 얼음', '미끄럼 주의!', h.x + Math.cos(ang) * (h.r + 1.4), h.z + Math.sin(ang) * (h.r + 1.4), toC, '#0b2c3f', '#d6f6ff', '#6fd4ff');
+      } else if (h.type === 'lion') {
+        const sTex = tex(512, (c, sz) => {
+          c.fillStyle = '#c9b24c'; c.fillRect(0, 0, sz, sz);
+          for (let i = 0; i < 900; i++) {
+            c.fillStyle = rng() < 0.5 ? 'rgba(150,125,50,0.35)' : 'rgba(220,205,110,0.4)';
+            c.fillRect(rng() * sz, rng() * sz, 2 + rng() * 6, 1 + rng() * 3);
+          }
+          c.strokeStyle = 'rgba(110,80,30,0.55)'; c.lineWidth = 14; c.strokeRect(7, 7, sz - 14, sz - 14);
+        });
+        sTex.anisotropy = 8;
+        const groundPatch = new THREE.Mesh(new THREE.PlaneGeometry(h.hw * 2, h.hd * 2), new THREE.MeshStandardMaterial({ map: sTex, roughness: 0.95 }));
+        groundPatch.rotation.x = -Math.PI / 2; groundPatch.position.set(h.x, 0.045, h.z); groundPatch.receiveShadow = true; group.add(groundPatch);
+        // 작은 바위·아카시아풍 더미 (모서리)
+        for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+          for (let k = 0; k < 2; k++) {
+            savRockXf.push([h.x + sx * (h.hw - 0.4 + rng() * 0.3), 0.2, h.z + sz * (h.hd - 0.4 + rng() * 0.3), 0.38 + rng() * 0.3, rng() * 3, rng() * 3, rng() * 3]);
+          }
+        }
+        // 낮은 나무 울타리 기둥 (통행은 자유롭게 — 사이가 띄워져 있다)
+        for (let k = 0; k < 4; k++) {
+          for (const sgn of [-1, 1]) {
+            const px = k % 2 === 0 ? sgn * h.hw : -h.hw + (k / 3) * h.hw * 2;
+            const pz = k % 2 === 0 ? -h.hd + ((k + 1) / 3) * h.hd * 2 * (sgn > 0 ? 1 : 0) : sgn * h.hd;
+            void px; void pz;
+          }
+        }
+        const postM = new THREE.MeshStandardMaterial({ color: 0x7a5a34, roughness: 0.85 });
+        const edgePosts = [];
+        for (let k = 0; k <= 4; k++) { const t = -h.hw + (k / 4) * h.hw * 2; edgePosts.push([t, -h.hd], [t, h.hd]); }
+        for (let k = 1; k <= 3; k++) { const t = -h.hd + (k / 4) * h.hd * 2; edgePosts.push([-h.hw, t], [h.hw, t]); }
+        for (const [ox, oz] of edgePosts) postXf.push([h.x + ox, 0.36, h.z + oz]);
+        void postM;
+        const toC = Math.atan2(-h.x, -h.z), ang = Math.atan2(h.z, h.x);
+        makeWarnSign('🦁 사자', '출몰 구역!', h.x + Math.cos(ang) * (h.hw + 1.6), h.z + Math.sin(ang) * (h.hd + 1.6), toC, '#2c1e0c', '#ffd27a', '#e09a2a');
+      }
+    }
+    // 바위·얼음 결정·울타리 기둥은 InstancedMesh 로 묶어 드로우 콜 절약 (아이패드·아이폰 Safari 부담 ↓)
+    const dummyM = new THREE.Matrix4(), dummyQ = new THREE.Quaternion(), dummyE = new THREE.Euler(), dummyP = new THREE.Vector3(), dummyS = new THREE.Vector3();
+    const buildInstanced = (geo, mat, list, shadow = true) => {
+      if (!list.length) return;
+      const im = new THREE.InstancedMesh(geo, mat, list.length);
+      list.forEach((t, i) => {
+        if (t.length === 3) { dummyP.set(t[0], t[1], t[2]); dummyE.set(0, 0, 0); dummyS.set(1, 1, 1); }
+        else if (mat === rockMat || list === savRockXf) { dummyP.set(t[0], t[1], t[2]); dummyE.set(t[4], t[5], t[6]); dummyS.setScalar(t[3]); }
+        else { dummyP.set(t[0], t[1], t[2]); dummyE.set(0, t[5], t[6]); dummyS.set(t[3], t[4], 1); }
+        dummyQ.setFromEuler(dummyE); dummyM.compose(dummyP, dummyQ, dummyS); im.setMatrixAt(i, dummyM);
+      });
+      im.instanceMatrix.needsUpdate = true; im.castShadow = shadow; im.receiveShadow = shadow; group.add(im);
+    };
+    buildInstanced(new THREE.DodecahedronGeometry(1, 0), rockMat, rockXf);
+    buildInstanced(new THREE.DodecahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ color: 0x8a7a5c, roughness: 0.95, flatShading: true }), savRockXf);
+    buildInstanced(new THREE.ConeGeometry(1, 1, 5), new THREE.MeshStandardMaterial({ color: 0xcdf3ff, roughness: 0.08, metalness: 0.1, transparent: true, opacity: 0.86, emissive: 0x3e8fb8, emissiveIntensity: 0.4, flatShading: true }), crystalXf);
+    buildInstanced(new THREE.BoxGeometry(0.14, 0.72, 0.14), new THREE.MeshStandardMaterial({ color: 0x7a5a34, roughness: 0.85 }), postXf);
+  }
+
   return {
     ambient: 0.98, hemiSky: 0xdcf1ff, hemiGround: 0x6f9a4f, sunColor: 0xfff3dc, sunIntensity: 2.35, sunPos: [14, 24, 12],
-    fill: null, bg: 0x9fd4f5, fog: [0xcfe8fa, 95, 250], shadowSize: 13,
+    fill: null, bg: 0x9fd4f5, fog: [0xcfe8fa, 130, 360], shadowSize: 15,
     breakables,
     retexture() {
       // WebGL 컨텍스트 복구 시 캔버스 텍스처 재업로드 (나머지 재질 텍스처는 Game 쪽 traverse에서 처리)
@@ -784,6 +958,14 @@ function buildPark(group, st, layout) {
       for (const c of clouds) {
         c.position.x += c.userData.speed * dt;
         if (c.position.x > 240) c.position.x = -240;
+      }
+      // 위험지대: 용암 불똥 · 산성 기포가 둥둥 올라왔다 사라짐
+      for (const arr of [hazardFx.lava, hazardFx.acid]) {
+        for (const b of arr) {
+          const k = ((t * b.userData.sp + b.userData.ph) % 1);
+          b.position.y = 0.08 + k * 0.75;
+          b.scale.setScalar(Math.max(0.05, 1 - k * 0.8));
+        }
       }
     },
   };

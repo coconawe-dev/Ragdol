@@ -105,6 +105,8 @@ export class Ragdoll {
     this.constraints = BONES.map(([a, b, stiff, group, mode, scale]) => ({
       a: NODE_INDEX[a], b: NODE_INDEX[b], rest: poseDist(a, b) * scale,
       stiff, group, mode, enabled: true,
+      // 몸통과 이어 주는 관절(cross) — 절단 시 이 제약만 끊어 팔·다리·머리가 한 덩어리째 떨어져 나간다
+      cross: NODE_DEFS[NODE_INDEX[a]][1] !== NODE_DEFS[NODE_INDEX[b]][1],
     }));
 
     // 셀프 콜리전 쌍 (직접 연결되지 않고 다른 부위끼리만)
@@ -120,6 +122,7 @@ export class Ragdoll {
     }
 
     this.broken = {};
+    this._loose = false;   // 서 있는(kin) 채로 잘려 나간 부위가 있어 따로 물리 업데이트가 필요한지
     this.state = 'stand'; // 'stand' | 'limbo' | 'rest' | 'getup' | 'ko'
     this.baseX = 0; this.baseZ = 0;
     this.frozen = false;
@@ -160,7 +163,7 @@ export class Ragdoll {
 
   reset(x = 0, z = 0, dropY = 0, drop = false) {
     this.baseX = x; this.baseZ = z;
-    this.broken = {};
+    this.broken = {}; this._loose = false;
     this.frozen = false; this.rigid = null;
     this.grabbed = -1; this.grabTarget = null;
     this.stillTime = 0; this.getupT = 0;
@@ -264,13 +267,73 @@ export class Ragdoll {
     }
   }
 
-  // 부위 분리 (머리/팔/다리)
+  // 부위 분리 (머리/팔/다리) — 몸통과 이어 주는 관절만 끊어, 잘린 부위가 한 덩어리째 떨어져 나간다
   breakGroup(group) {
     if (!BREAKABLE_GROUPS.includes(group) || this.broken[group]) return false;
     this.broken[group] = true;
-    for (const c of this.constraints) if (c.group === group) c.enabled = false;
-    if (this.state === 'stand' || this.state === 'getup' || this.state === 'rest' || this.state === 'kin') this.state = 'limbo';
+    for (const c of this.constraints) if (c.group === group && c.cross) c.enabled = false;
+    // 머리·다리는 균형을 잃어 래그돌로. 팔이 잘려도 서 있는 자세(kin/stand)는 유지된다.
+    if ((group === 'head' || group === 'legL' || group === 'legR') && (this.state === 'stand' || this.state === 'getup' || this.state === 'rest' || this.state === 'kin')) {
+      this.state = 'limbo';
+    } else if (this.state === 'kin') {
+      this._loose = true; // 서 있는 채로 잘린 팔만 따로 떨어뜨린다
+    }
     return true;
+  }
+
+  clearBroken() {
+    this.broken = {}; this._loose = false;
+    for (const c of this.constraints) c.enabled = true;
+  }
+
+  // kin(포즈) 상태에서 잘려 나간 부위만 따로 떨어뜨린다 (남은 몸은 서서 계속 걷는다)
+  stepLoose(dt = STEP_DT) {
+    const G = this.gravity, hx = this.halfX, hz = this.halfZ, nodes = this.nodes;
+    this.impacts.length = 0;
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i];
+      if (!this.broken[n.group]) continue;
+      const vx = (n.x - n.px) * 0.997, vy = (n.y - n.py) * 0.997, vz = (n.z - n.pz) * 0.997;
+      n.px = n.x; n.py = n.y; n.pz = n.z;
+      n.x += vx; n.y += vy - G * dt * dt; n.z += vz;
+    }
+    // 잘린 부위 내부 뼈 제약(같은 그룹)은 유지 → 팔·다리 한 덩어리로 회전하며 떨어짐
+    for (let it = 0; it < 4; it++) {
+      for (let k = 0; k < this.constraints.length; k++) {
+        const c = this.constraints[k];
+        if (!c.enabled || c.cross || !this.broken[c.group]) continue;
+        const a = nodes[c.a], b = nodes[c.b];
+        const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
+        const dist = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1e-6;
+        if (c.mode === 'min' && dist >= c.rest) continue;
+        if (c.mode === 'max' && dist <= c.rest) continue;
+        const wsum = a.invMass + b.invMass; if (wsum === 0) continue;
+        const corr = ((dist - c.rest) * c.stiff) / wsum / dist;
+        a.x += dx * corr * a.invMass; a.y += dy * corr * a.invMass; a.z += dz * corr * a.invMass;
+        b.x -= dx * corr * b.invMass; b.y -= dy * corr * b.invMass; b.z -= dz * corr * b.invMass;
+      }
+    }
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i];
+      if (!this.broken[n.group]) continue;
+      const r = n.r;
+      if (n.y < r) {
+        const vy = (n.y - n.py) / dt;
+        n.y = r;
+        if (vy < -3.2) this.impacts.push({ node: i, x: n.x, y: 0, z: n.z, nx: 0, ny: 1, nz: 0, speed: -vy, vx: (n.x - n.px) / dt, vz: (n.z - n.pz) / dt });
+        n.py = n.y + (vy < -3.2 ? vy * this.bounce * dt : 0);
+        const f = vy < -3.2 ? 0.86 : (1 - 0.03);
+        n.px = n.x - (n.x - n.px) * f; n.pz = n.z - (n.z - n.pz) * f;
+      }
+      if (n.x < -hx + r) { n.x = -hx + r; n.px = n.x + (n.x - n.px) * this.bounce; } else if (n.x > hx - r) { n.x = hx - r; n.px = n.x + (n.x - n.px) * this.bounce; }
+      if (n.z < -hz + r) { n.z = -hz + r; n.pz = n.z + (n.z - n.pz) * this.bounce; } else if (n.z > hz - r) { n.z = hz - r; n.pz = n.z + (n.z - n.pz) * this.bounce; }
+    }
+    if (this._loose) {
+      // 잘린 부위가 모두 멈추면 추가 비용 없이 종료
+      let moving = false;
+      for (const n of nodes) if (this.broken[n.group] && Math.hypot(n.x - n.px, n.y - n.py, n.z - n.pz) > 0.0008) { moving = true; break; }
+      if (!moving) this._loose = false;
+    }
   }
 
   breakAll() {
@@ -304,6 +367,11 @@ export class Ragdoll {
     this.impacts.length = 0;
     if (this.frozen) { this.stepRigid(dt); return; }
     if (this.state === 'kin') return; // 포즈 상태(외부에서 노드 갱신)
+    if (this.state === 'rest') {
+      // 정지(휴식) 상태: 충격·재해(wake/impulse)로 깨워질 때까지 물리 비용 없음
+      for (let i = 0; i < this.nodes.length; i++) { const n = this.nodes[i]; n.px = n.x; n.py = n.y; n.pz = n.z; }
+      return;
+    }
     if (this.state === 'getup') { this.stepGetUp(dt); return; }
 
     const G = this.gravity;
@@ -495,12 +563,29 @@ export class Ragdoll {
     // 장애물(분수·나무·벤치·가로등 등) 원기둥 충돌
     const obs = this.obstacles;
     if (obs && obs.length) {
+      // 브로드페이즈: 몸 전체 경계 상자에 걸치는 장애물만 추린다 (결과는 동일, 28마리 확장 시 비용 절감)
+      const near = this._nearObs || (this._nearObs = []);
+      near.length = 0;
+      let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+      for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i]; if (n.invMass === 0) continue;
+        if (n.x < minX) minX = n.x; if (n.x > maxX) maxX = n.x;
+        if (n.z < minZ) minZ = n.z; if (n.z > maxZ) maxZ = n.z;
+      }
+      if (maxX >= minX) {
+        const M = 0.35; // 노드 최대 반경(0.23) 여유분
+        for (let k = 0; k < obs.length; k++) {
+          const o = obs[k];
+          if (o.x + o.r + M < minX || o.x - o.r - M > maxX || o.z + o.r + M < minZ || o.z - o.r - M > maxZ) continue;
+          near.push(o);
+        }
+      }
       for (let i = 0; i < nodes.length; i++) {
         const n = nodes[i];
         if (n.invMass === 0) continue;
         const r = n.r;
-        for (let k = 0; k < obs.length; k++) {
-          const o = obs[k];
+        for (let k = 0; k < near.length; k++) {
+          const o = near[k];
           if (n.y - r > o.h) continue;
           const dx = n.x - o.x, dz = n.z - o.z;
           const rr = o.r + r * 0.85;

@@ -2,7 +2,7 @@
 import {
   WEAPONS, WEAPON_BY_ID, WEAPON_IDS, SKINS, SKIN_IDS, STAGES, STAGE_IDS,
   PART_ORDER, PART_LABEL, PART_STATE_LABEL, comboMult, SLOT_COUNT, isRangedWeapon,
-} from './config.js';
+} from './config.js?v=5';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -33,6 +33,10 @@ export class UI {
       loading: $('loading'), camPad: $('cam-pad'),
       attackBtn: $('btn-attack'), attackEmoji: $('attack-emoji'), attackLabel: $('attack-label'),
       jumpBtn: $('btn-jump'), jumpLabel: $('jump-label'),
+      btnParty: $('btn-party'), partyBack: $('party-back'), party: $('party'), partyClose: $('party-close'),
+      partyStatus: $('party-status'), partyRoom: $('party-room'), partyCode: $('party-code'), partyCopy: $('party-copy'),
+      partyCount: $('party-count'), partyPlayers: $('party-players'), partyHostBtn: $('party-host'), partyJoinBtn: $('party-join'),
+      partyCodeInput: $('party-code-input'), partyLeaveBtn: $('party-leave'),
     };
     this._scanSvg = {};
     for (const k of PART_ORDER) this._scanSvg[k] = $(SCAN_SVG[k]);
@@ -107,6 +111,15 @@ export class UI {
     });
     this.el.slotCancel.addEventListener('click', () => { this.closeSlotPicker(); });
     this.el.slotBack.addEventListener('click', (e) => { if (e.target === this.el.slotBack) this.closeSlotPicker(); });
+    // 멀티플레이어(방)
+    this.el.btnParty.addEventListener('click', (e) => { e.stopPropagation(); g.audio.ensure(); g.audio.click(); this.toggleParty(); });
+    this.el.partyClose.addEventListener('click', () => { g.audio.click(); this.closeParty(); });
+    this.el.partyBack.addEventListener('click', () => this.closeParty());
+    this.el.partyHostBtn.addEventListener('click', () => this.clickPartyHost());
+    this.el.partyJoinBtn.addEventListener('click', () => this.clickPartyJoin());
+    this.el.partyCodeInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); this.clickPartyJoin(); } });
+    this.el.partyCopy.addEventListener('click', () => this.copyPartyCode());
+    this.el.partyLeaveBtn.addEventListener('click', () => { g.audio.click(); g.leaveRoom(); });
     // 설정
     this.el.btnSettings.addEventListener('click', () => { g.audio.ensure(); g.audio.click(); this.toggleSettings(); });
     this.el.settingsClose.addEventListener('click', () => { g.audio.click(); this.closeSettings(); });
@@ -702,5 +715,69 @@ export class UI {
     this.refreshAll();
     this.closeSheet();
     this.toast(`${STAGES[id].emoji} ${STAGES[id].name}으로 이동!`);
+  }
+
+  // ── 멀티플레이어(방) 패널 ───────────────────────────────────
+  partyNick() {
+    if (this._nick) return this._nick;
+    let n = '';
+    try { n = localStorage.getItem('ragdol_nick') || ''; } catch (e) { /* ignore */ }
+    if (!n) { n = '용사' + String(Math.floor(Math.random() * 900 + 100)); try { localStorage.setItem('ragdol_nick', n); } catch (e) { /* ignore */ } }
+    this._nick = n;
+    return n;
+  }
+  get partyOpen() { return !this.el.party.classList.contains('hidden'); }
+  toggleParty() { if (this.partyOpen) this.closeParty(); else this.openParty(); }
+  openParty() {
+    this.el.party.classList.remove('hidden');
+    this.el.partyBack.classList.remove('hidden');
+    this.el.party.classList.remove('show'); void this.el.party.offsetWidth; this.el.party.classList.add('show');
+    this.renderParty(this.game.partyInfo());
+  }
+  closeParty() { this.el.party.classList.add('hidden'); this.el.partyBack.classList.add('hidden'); }
+  async clickPartyHost() {
+    const g = this.game; g.audio.ensure();
+    this.el.partyHostBtn.disabled = true;
+    await g.hostRoom();
+    this.el.partyHostBtn.disabled = false;
+    this.renderParty(g.partyInfo());
+  }
+  async clickPartyJoin() {
+    const g = this.game; g.audio.ensure();
+    const code = this.el.partyCodeInput.value;
+    this.el.partyJoinBtn.disabled = true;
+    await g.joinRoom(code);
+    this.el.partyJoinBtn.disabled = false;
+    this.renderParty(g.partyInfo());
+  }
+  async copyPartyCode() {
+    const code = this.el.partyCode.textContent || '';
+    if (!code) return;
+    try { await navigator.clipboard.writeText(code); this.toast(`📋 방 코드 ${code} 복사했어요!`); }
+    catch (e) {
+      try { this.el.partyCodeInput.focus(); this.el.partyCodeInput.select(); document.execCommand('copy'); this.toast(`📋 방 코드 ${code} 복사했어요!`); }
+      catch (e2) { this.toast(`방 코드: ${code}`); }
+    }
+  }
+  renderParty(info) {
+    if (!info) return;
+    const el = this.el;
+    if (el.partyStatus) el.partyStatus.textContent = info.status || '방을 만들거나 친구의 방 코드로 입장해 같은 공원에서 함께 놀아 보세요!';
+    const inRoom = !!info.active;
+    el.partyRoom.classList.toggle('hidden', !inRoom);
+    el.partyLeaveBtn.classList.toggle('hidden', !inRoom);
+    el.partyHostBtn.disabled = inRoom;
+    el.partyJoinBtn.disabled = inRoom;
+    el.partyCodeInput.disabled = inRoom;
+    el.btnParty.classList.toggle('active', inRoom);
+    if (inRoom) {
+      el.partyCode.textContent = info.code || '----';
+      const players = info.players || [];
+      el.partyCount.textContent = `${players.length}명`;
+      el.partyPlayers.innerHTML = players.map((p) => `<li>${p.pid === info.me ? '🙋' : '👤'} ${esc(p.nick)}${p.host ? ' <b>방장</b>' : ''}${p.pid === info.me ? ' (나)' : ''}</li>`).join('');
+    } else {
+      el.partyCount.textContent = '0명';
+      el.partyPlayers.innerHTML = '';
+    }
   }
 }
