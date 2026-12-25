@@ -1,5 +1,9 @@
 // audio.js — Web Audio 프로시저럴 효과음 (외부 음원 없음)
 // 첫 사용자 제스처에서 AudioContext 를 만들고 resume() 으로 iOS/iPadOS 잠금 해제.
+// iOS/iPadOS Safari 대응:
+//  - 'interrupted' 상태(앱 전환·화면 잠금·통화·알림 후)에서도 resume()으로 복구하고 statechange·폴링으로 감시
+//  - navigator.audioSession.type = 'playback' (무음/벨소리 스위치를 켜도 재생)
+//  - pointerdown 뿐 아니라 touchend·pointerup·click·keydown 에서도 언락 + 1샘플 무음 버퍼 재생
 
 export class AudioEngine {
   constructor() {
@@ -13,10 +17,133 @@ export class AudioEngine {
     this._voices = 0;
     this.ready = false;
     this._crackleT = 0;
+    this.onStateChange = null; // UI 상태 표시 갱신 콜백(state)
+    this._lastState = 'none';
+    this._unlocked = false;
+    this._resumeAt = 0;
+    this._watchTimer = null;
+    this._unlockHandlers = null;
+    this._silentBuf = null;
+  }
+
+  // iOS 17+/iPadOS: 벨소리·무음 스위치가 켜져 있어도 Web Audio 가 재생되도록 오디오 세션을 playback 으로.
+  // 음소거 중에는 다른 앱의 오디오를 끊지 않도록 세션을 잡지 않는다.
+  _applyAudioSession() {
+    if (this.muted) return;
+    try {
+      const as = typeof navigator !== 'undefined' ? navigator.audioSession : null;
+      if (as && as.type !== 'playback') as.type = 'playback';
+    } catch { /* audioSession 미지원 브라우저 */ }
+  }
+
+  // 1샘플 무음 버퍼 재생 — iOS Safari 오디오 파이프라인을 확실히 깨운다 (사용자 제스처 안에서 호출)
+  _silentPing() {
+    const ctx = this.ctx;
+    if (!ctx || ctx.state === 'closed' || this.muted) return;
+    try {
+      if (!this._silentBuf) this._silentBuf = ctx.createBuffer(1, 1, ctx.sampleRate || 44100);
+      const src = ctx.createBufferSource();
+      src.buffer = this._silentBuf;
+      src.connect(ctx.destination);
+      src.onended = () => { try { src.disconnect(); } catch { /* ignore */ } };
+      src.start(0);
+    } catch { /* ignore */ }
+  }
+
+  _emitState(st) {
+    if (typeof this.onStateChange === 'function') {
+      try { this.onStateChange(st); } catch { /* ignore */ }
+    }
+  }
+
+  // statechange·폴링에서 상태 전이를 감지해 복구/표시를 갱신한다
+  _handleState() {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const st = ctx.state;
+    if (st === this._lastState) return;
+    this._lastState = st;
+    if (st === 'running') {
+      this._unlocked = true;
+      this._applyAudioSession();
+      this._silentPing();
+      this.disarmUnlock();
+    } else if (st === 'interrupted' || st === 'suspended') {
+      // iOS/iPadOS 는 앱 전환·화면 잠금·통화 후 state 가 'interrupted'/'suspended' 로 남는다.
+      // 이때 resume() 하지 않으면 영구 무음이므로 제스처 리스너를 다시 붙이고 재개를 시도한다.
+      this._unlocked = false;
+      this.armUnlock();
+    }
+    this._emitState(st);
+  }
+
+  // iOS 는 statechange 이벤트가 누락되는 경우가 있어 주기적으로도 상태를 확인한다
+  _watchState() {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const st = ctx.state;
+    if (st !== this._lastState) { this._handleState(); return; }
+    if (st === 'interrupted' || st === 'suspended') {
+      if (st === 'interrupted') this._applyAudioSession();
+      this._tryResume(false);
+    }
+  }
+
+  _tryResume(force = false) {
+    const ctx = this.ctx;
+    if (!ctx || ctx.state === 'running' || ctx.state === 'closed') return;
+    const now = performance.now();
+    if (!force && now - this._resumeAt < 500) return;
+    this._resumeAt = now;
+    try {
+      const p = ctx.resume();
+      if (p && typeof p.then === 'function') {
+        p.then(() => {
+          if (!this.ctx || this.ctx.state !== 'running') return;
+          this._unlocked = true;
+          this._silentPing();
+          this._handleState();
+        }).catch(() => { /* 다음 제스처·폴링에서 재시도 */ });
+      }
+    } catch { /* ignore */ }
+  }
+
+  // 첫 터치 언락 — iOS Safari 일부 버전은 pointerdown 안의 resume() 만으로 잠금이 풀리지 않는다.
+  // touchend·pointerup·click·keydown 까지 모두 잡고, 언락되면 리스너를 정리한다.
+  // (state 가 'running' 이 아니게 되면 _handleState 가 다시 붙인다)
+  armUnlock() {
+    if (this._unlockHandlers || typeof window === 'undefined') return;
+    const onGesture = () => {
+      this.ensure();
+      if (this.ctx && this.ctx.state === 'running') {
+        this._unlocked = true;
+        this.disarmUnlock();
+        this._handleState();
+      }
+    };
+    const evs = ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'];
+    this._unlockHandlers = { onGesture, evs };
+    for (const ev of evs) window.addEventListener(ev, onGesture, { capture: true, passive: true });
+  }
+
+  disarmUnlock() {
+    const h = this._unlockHandlers;
+    if (!h) return;
+    this._unlockHandlers = null;
+    for (const ev of h.evs) window.removeEventListener(ev, h.onGesture, { capture: true });
+  }
+
+  // 화면·앱으로 돌아왔을 때 (제스처 없이도 허용되는 경우) 재개 시도
+  wake() {
+    const ctx = this.ctx;
+    if (!ctx || ctx.state === 'running' || ctx.state === 'closed') return;
+    this._applyAudioSession();
+    this._tryResume(false);
   }
 
   // 사용자 제스처 안에서 호출 → 컨텍스트 생성/재개
   ensure() {
+    this._applyAudioSession();
     if (!this.ctx) {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return false;
@@ -40,9 +167,17 @@ export class AudioEngine {
       const d = buf.getChannelData(0);
       for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
       this.noiseBuf = buf;
+      this._lastState = 'new';
+      ctx.addEventListener('statechange', () => this._handleState());
+      if (!this._watchTimer) this._watchTimer = setInterval(() => this._watchState(), 800);
       this.ready = true;
     }
-    if (this.ctx.state === 'suspended') { this.ctx.resume().catch(() => {}); }
+    const ctx = this.ctx;
+    const st = ctx.state;
+    if (st !== 'running' && st !== 'closed') this._tryResume(true);
+    // 제스처 안에서 1샘플 무음 버퍼를 재생해 iOS 오디오 파이프라인을 깨운다
+    this._silentPing();
+    this._handleState();
     return true;
   }
 
@@ -52,6 +187,7 @@ export class AudioEngine {
       this.master.gain.cancelScheduledValues(this.ctx.currentTime);
       this.master.gain.setTargetAtTime(this.muted ? 0 : 0.85, this.ctx.currentTime, 0.02);
     }
+    if (!this.muted) this._applyAudioSession();
   }
 
   get out() { return this.master || null; }
@@ -331,6 +467,7 @@ export class AudioEngine {
     g.cancelScheduledValues(now);
     g.setTargetAtTime(on ? Math.min(1, intensity) : 0.0001, now, on ? 0.03 : 0.06);
     if (L.timer && !on) { clearInterval(L.timer); L.timer = null; }
+    if (!L.timer && on && L.makeTimer) L.timer = L.makeTimer();
     if (L.timer && on) L.timerOn = true;
   }
 
@@ -340,7 +477,10 @@ export class AudioEngine {
     const ctx = this.ctx;
     const out = ctx.createGain();
     out.gain.value = 0.0001;
+    // 마스터 버스로 연결 — 이 연결이 빠져 루프(태이저·냉동·화염·블랙홀)가 전부 무음이었다
+    out.connect(this.out);
     const nodes = [];
+    let timer = null, makeTimer = null;
     if (name === 'taser') {
       // 고주파 지직 + 60Hz 웅웅
       const o1 = ctx.createOscillator(); o1.type = 'sawtooth'; o1.frequency.value = 78;
@@ -359,14 +499,14 @@ export class AudioEngine {
       const am = ctx.createGain(); am.gain.value = 1;
       bp.connect(am); ng.connect(am); am.connect(out);
       nodes.push(o1, o2, lfo, ns);
-      const L = { gain: out, nodes, timer: null };
-      L.timer = setInterval(() => {
+      makeTimer = () => setInterval(() => {
         if (out.gain.value > 0.05) {
           // 스파크 탁탁
           this._noise({ type: 'bandpass', freq: 3200 + Math.random() * 2500, q: 3, dur: 0.035, gain: 0.32 + Math.random() * 0.2 });
           if (Math.random() < 0.4) this._tone({ type: 'square', freq: 900 + Math.random() * 1600, dur: 0.025, gain: 0.08, lp: 6000 });
         }
       }, 85);
+      timer = makeTimer();
     } else if (name === 'freeze') {
       const o1 = ctx.createOscillator(); o1.type = 'sine'; o1.frequency.value = 1860;
       const o2 = ctx.createOscillator(); o2.type = 'sine'; o2.frequency.value = 2480;
@@ -382,13 +522,13 @@ export class AudioEngine {
       ns.connect(hp); hp.connect(ng);
       g1.connect(out); g2.connect(out); g3.connect(out); ng.connect(out);
       nodes.push(o1, o2, o3, lfo, ns);
-      const L = { gain: out, nodes, timer: null };
-      L.timer = setInterval(() => {
+      makeTimer = () => setInterval(() => {
         if (out.gain.value > 0.05) {
           const f = 2400 + Math.random() * 2400;
           this._tone({ type: 'sine', freq: f, freqTo: f * 1.25, dur: 0.09, gain: 0.045 });
         }
       }, 130);
+      timer = makeTimer();
     } else if (name === 'flame') {
       const ns = ctx.createBufferSource(); ns.buffer = this.noiseBuf; ns.loop = true;
       const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 480; bp.Q.value = 0.55;
@@ -404,12 +544,12 @@ export class AudioEngine {
       o1.connect(olp); olp.connect(og);
       ns.connect(bp); bp.connect(lp); lp.connect(g); g.connect(out); og.connect(out);
       nodes.push(ns, lfo, o1);
-      const L = { gain: out, nodes, timer: null };
-      L.timer = setInterval(() => {
+      makeTimer = () => setInterval(() => {
         if (out.gain.value > 0.05 && Math.random() < 0.75) {
           this._noise({ type: 'bandpass', freq: 1800 + Math.random() * 2500, q: 2.5, dur: 0.03, gain: 0.16 + Math.random() * 0.12 });
         }
       }, 70);
+      timer = makeTimer();
     } else if (name === 'blackhole') {
       const o1 = ctx.createOscillator(); o1.type = 'sine'; o1.frequency.value = 46;
       const o2 = ctx.createOscillator(); o2.type = 'sawtooth'; o2.frequency.value = 69;
@@ -438,7 +578,7 @@ export class AudioEngine {
     } else return null;
     const now = ctx.currentTime;
     for (const n of nodes) { if (n.start) n.start(now); }
-    return { gain: out, nodes, timer: null };
+    return { gain: out, nodes, timer, makeTimer };
   }
 
   // 연소 크래클 (불붙은 더미)

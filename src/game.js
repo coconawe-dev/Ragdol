@@ -6,7 +6,7 @@ import {
 } from './config.js';
 import { Sandbox } from './combat.js';
 import { Ragdoll, clamp, lerp } from './physics.js';
-import { AudioEngine } from './audio.js';
+import { AudioEngine } from './audio.js?v=3';
 import { Vfx, makeLightningPoints } from './effects.js';
 import { DummyView, ViewModel, HandTool } from './models.js';
 import { buildStage } from './stages.js';
@@ -282,7 +282,11 @@ export class Game {
   toggleMute() {
     this.save.mute = !this.save.mute;
     this.audio.setMuted(this.save.mute);
-    if (!this.save.mute) this.audio.click();
+    if (!this.save.mute) {
+      // 음소거 해제는 클릭 제스처 안이므로 여기서 컨텍스트를 만들고/재개해 곧바로 소리가 나게 한다
+      this.audio.ensure();
+      this.audio.click();
+    }
     if (this.ui) this.ui.refreshAll();
     this.persist();
   }

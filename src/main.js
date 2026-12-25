@@ -1,5 +1,5 @@
-import { Game } from './game.js';
-import { UI } from './ui.js';
+import { Game } from './game.js?v=3';
+import { UI } from './ui.js?v=3';
 
 const canvas = document.getElementById('scene');
 try {
@@ -18,9 +18,13 @@ try {
   }, true);
   window.__ui = ui;
   game.start();
-  const unlock = () => { game.audio.ensure(); };
-  window.addEventListener('pointerdown', unlock, { capture: true, passive: true });
-  window.addEventListener('keydown', unlock, { passive: true });
+  // iOS/iPadOS Safari 첫 터치 언락: pointerdown·pointerup·touchend·click·keydown 모두에서
+  // AudioContext 를 생성/재개하고 1샘플 무음 버퍼로 파이프라인을 깨운다 (언락되면 자동 정리, 상태가 풀리면 재부착).
+  game.audio.armUnlock();
+  // 앱 전환·화면 잠금·통화 후 복귀 시 'interrupted'/'suspended' 상태에서 자동 재개 시도
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) game.audio.wake(); });
+  window.addEventListener('pageshow', () => game.audio.wake());
+  window.addEventListener('focus', () => game.audio.wake());
 } catch (err) {
   console.error('RAGDOL boot error', err);
   const ld = document.getElementById('loading');

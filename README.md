@@ -3,7 +3,7 @@
 밝은 낮의 **공원**을 뛰어다니며, **나도 더미 같은 관절형 사람**이 되어 공원을 산책하는 **AI 더미 10마리**를 17종 무기·도구로 날려 버리는 웹 샌드박스 게임.
 (로블록스 *초현실적인 래그돌* 감성 — 부위별 부상·바디 스캔 X-ray·말풍선·잡기/던지기·재해 이벤트)
 
-- **라이브**: https://coconawe-dev.github.io/Ragdol/?v=2
+- **라이브**: https://coconawe-dev.github.io/Ragdol/?v=3
 - **저장소**: https://github.com/coconawe-dev/Ragdol
 - 설치 없이 브라우저에서 바로 실행 — Three.js 0.169 는 저장소에 포함된 로컬 벤더(`vendor/three.module.js`), 모든 3D 모델·무대·이펙트·효과음은 **코드로 절차 생성**(외부 이미지·모델·음원 파일 없음)
 - **아이패드(iPadOS Safari)·스마트폰 터치 최적화** + 데스크톱 마우스/키보드 지원, `localStorage` 자동 저장
@@ -128,12 +128,12 @@ src/
   models.js     더미/히어로 관절 모델 · 도구 17종 3D 모델 · 1인칭 뷰모델 · 3인칭 손 무기 · 표정
   stages.js     공원(절차적 캔버스 텍스처·분수·나무/벤치/가로등 인스턴싱·정자·아치·울타리·꽃밭) + 실험실/아레나/우주기지 + 파괴물
   effects.js    파티클 풀 · 충격파 링 · 스윙 궤적 · 번개 아크 · 빔 · 얼음 파편 · 블랙홀 소용돌이 · 코인/파편
-  audio.js      프로시저럴 Web Audio 효과음(발소리 없는 스윙·타격·폭발·번개·냉동·화염·재해 루프 등)
+  audio.js      프로시저럴 Web Audio 효과음(발소리 없는 스윙·타격·폭발·번개·냉동·화염·재해 루프 등) — iOS/iPadOS Safari: interrupted 복구·무음 스위치 우회(audioSession=playback)·제스처 언락
   game.js       렌더러·3인칭 오버더숄더 카메라·키보드/마우스/터치 입력·무기 17종 발사/빔/잡기·투사체·재해 연출·적응형 해상도
   ui.js         HUD·팝업·말풍선·바디 스캔 패널·재해 메뉴·상점/맵/스킨 시트·구매 모달
   main.js       부팅 · window.__ragdol / window.__ui 노출
 tests/smoke.mjs   DOM/WebGL 없이 시뮬레이션 185개 항목 검증
-qa/               headless Chromium(WebGL2) QA — boot · play · play2 · mobile(iPad/iPhone) · visual
+qa/               headless Chromium(WebGL2) QA — boot · play · play2 · mobile(iPad/iPhone) · visual · audio
 ```
 
 ## ✅ 테스트
@@ -145,7 +145,8 @@ qa/run.sh qa/play.mjs         # PC: 더미 산책·이동/점프/카메라·도�
 qa/run.sh qa/play2.mjs        # PC: 말풍선·바디 스캔·부상 거동·파괴 오브젝트·재해 3종·전체 부활·상점/스킨/맵·시점·음소거
 qa/run.sh qa/mobile.mjs       # iPad 세로/가로 · iPhone 세로/가로: 겹침 없는 레이아웃·조이스틱·카메라 드래그·공격/점프 버튼·홀드 빔·잡기/강던지기·핀치/더블탭 방지·시트
 qa/run.sh qa/visual.mjs       # 비주얼 투어 스크린샷 + 보조 맵 3곳 렌더 확인
-qa/run.sh qa/live.mjs         # 라이브 배포(https://coconawe-dev.github.io/Ragdol/?v=2) HTTP 200 · 부팅 · 타격 · 오류 0
+qa/run.sh qa/audio.mjs        # 오디오: 첫 제스처 언락(터치 포함)·AudioContext running·master→comp→destination 배선·Analyser 실파형·효과음 28종·루프 4종·음소거 버튼·interrupted 복구·audioSession=playback
+qa/run.sh qa/live.mjs         # 라이브 배포(https://coconawe-dev.github.io/Ragdol/?v=3) HTTP 200 · 부팅 · 타격 · 오류 0
 ```
 
 - 세이브 키 `ragdol_save_v1` 유지 · v1 세이브는 자동으로 공원 맵으로 이전되며 코인·해금·스킨·처치 수는 그대로 유지됩니다.

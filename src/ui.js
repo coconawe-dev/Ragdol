@@ -40,6 +40,8 @@ export class UI {
     this._scanOpen = false; this._scanT = 0;
     this.buildToolbar();
     this.bind();
+    // 오디오 상태(running/interrupted/suspended)가 바뀌면 음소거 버튼 표시를 갱신한다
+    this.game.audio.onStateChange = () => this.refreshMute();
     this.refreshAll();
   }
 
@@ -48,7 +50,7 @@ export class UI {
     this.el.btnShop.addEventListener('click', () => { g.audio.ensure(); g.audio.uiOpen(); this.openShop(); });
     this.el.btnReset.addEventListener('click', () => { g.audio.ensure(); g.audio.click(); g.resetPark(); });
     this.el.btnRevive.addEventListener('click', () => { g.audio.ensure(); g.audio.click(); g.reviveAllDummies(); });
-    this.el.btnMute.addEventListener('click', () => { g.toggleMute(); });
+    this.el.btnMute.addEventListener('click', () => { g.audio.ensure(); g.toggleMute(); });
     this.el.btnScan.addEventListener('click', () => { g.audio.ensure(); g.audio.click(); this.toggleScan(); });
     this.el.btnView.addEventListener('click', () => { g.audio.ensure(); g.audio.click(); g.toggleView(); });
     this.el.btnEvent.addEventListener('click', (e) => { e.stopPropagation(); g.audio.ensure(); g.audio.click(); this.toggleEventMenu(); });
@@ -130,14 +132,27 @@ export class UI {
     this.el.coin.textContent = save.coins.toLocaleString('ko-KR');
     this.el.kill.textContent = save.kills.toLocaleString('ko-KR');
     this.el.alive.textContent = `${g.sandbox.aliveCount()}/${g.sandbox.dummies.length}`;
-    this.el.btnMute.textContent = save.mute ? '🔇' : '🔊';
-    this.el.btnMute.classList.toggle('off', save.mute);
+    this.refreshMute();
     this.el.stageEmoji.textContent = g.sandbox.stage.emoji;
     this.el.stageName.textContent = g.sandbox.stage.name;
     this.el.btnScan.classList.toggle('active', this._scanOpen);
     this.el.btnView.textContent = g.viewMode === 'first' ? '👓' : '👁️';
     this.refreshToolbar();
     this.updateHp(true);
+  }
+
+  // 음소거 버튼: 음소거(🔇) · 오디오가 멈춰 있음(🔈, 탭하면 바로 켜짐) · 정상 재생(🔊)
+  refreshMute() {
+    const g = this.game, btn = this.el.btnMute;
+    if (!btn) return;
+    const muted = !!g.save.mute;
+    const st = g.audio.ctx ? g.audio.ctx.state : null;
+    const stalled = !!st && st !== 'running' && st !== 'closed';
+    btn.textContent = muted ? '🔇' : (stalled ? '🔈' : '🔊');
+    btn.classList.toggle('off', muted || stalled);
+    btn.title = muted ? '소리 켜기' : (stalled ? '탭해서 소리 켜기' : '음소거');
+    btn.setAttribute('aria-label', muted ? '소리 켜기' : (stalled ? '탭해서 소리 켜기' : '소리 끄기'));
+    btn.setAttribute('aria-pressed', muted ? 'true' : 'false');
   }
 
   updateHp(force = false) {
