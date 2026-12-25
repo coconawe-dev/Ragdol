@@ -1,0 +1,51 @@
+// RAGDOL 라이브 배포 확인 — 실제 GitHub Pages URL(?v=2) 부팅 · 상태 · 콘솔 오류 0 · 간단한 타격 동작
+import { chromium } from '/workspace/.headless/node_modules/playwright/index.mjs';
+const URL = process.env.URL || 'https://coconawe-dev.github.io/Ragdol/?v=2';
+const b = await chromium.launch({ args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-dev-shm-usage'] });
+const ctx = await b.newContext({ viewport: { width: 1180, height: 820 } });
+const p = await ctx.newPage();
+const errs = [];
+p.on('pageerror', (e) => { errs.push('ERR ' + e.message); console.log('PAGEERROR', e.message); });
+p.on('console', (m) => { if (m.type() === 'error' && !/favicon/.test(m.text())) { errs.push(m.text()); console.log('CONSOLE', m.text().slice(0, 200)); } });
+p.on('response', (r) => { if (r.status() >= 400) console.log('HTTP', r.status(), r.url()); });
+let fail = 0;
+const check = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); if (!c) fail++; };
+const resp = await p.goto(URL, { waitUntil: 'load', timeout: 90000 });
+check(resp.status() === 200, `라이브 HTTP ${resp.status()} (${URL})`);
+await p.waitForFunction(() => window.__ragdol && window.__ragdol._frames > 3, null, { timeout: 180000 });
+await p.waitForTimeout(800);
+const st = await p.evaluate(() => ({
+  stage: __ragdol.sandbox.stage.id, n: __ragdol.sandbox.dummies.length, alive: __ragdol.sandbox.aliveCount(), views: __ragdol.dummyViews.size,
+  tool: __ragdol.tool, view: __ragdol.viewMode, coins: __ragdol.save.coins, tools: document.querySelectorAll('.tool').length,
+  loading: document.getElementById('loading').className, lost: __ragdol.renderer.getContext().isContextLost(),
+  shadows: __ragdol.renderer.shadowMap.enabled, calls: __ragdol.renderer.info.render.calls, frames: __ragdol._frames,
+  hasUi: !!window.__ui, url: location.href,
+}));
+console.log('STATE', JSON.stringify(st));
+check(st.stage === 'park', '라이브 기본 맵 = 공원');
+check(st.n === 10 && st.alive === 10 && st.views === 10, `더미 10마리 · 뷰 10개 (${st.alive}/${st.n})`);
+check(st.tools === 17 && st.view === 'third' && st.tool === 'grab', `도구 17종 · 3인칭 · 기본 도구 잡기`);
+check(/done/.test(st.loading) && st.hasUi, '로딩 완료 · UI 준비됨');
+check(st.shadows === true, '일반 실행: 그림자 렌더링 활성');
+// 간단한 타격 동작 (펀치)
+await p.evaluate(() => {
+  const g = __ragdol, sb = g.sandbox; g.save.unlocked.includes('punch') || g.save.unlocked.push('punch'); g.selectTool('punch');
+  const dm = sb.dummies[0]; dm.ai.x = -0.62; dm.ai.z = -14; dm.ai.state = 'idle'; dm.ai.waitT = 9; dm.ai.fleeT = 0; dm.grace = 99;
+  if (dm.rd.state !== 'kin') { dm.rd.reset(-0.62, -14, 0, false); dm.rd.setKinematic(); }
+  const pl = sb.player; pl.x = 0; pl.z = -16; pl.y = 0; pl.vx = 0; pl.vz = 0; g.playerFacing = 0;
+  g.cam.yaw = Math.PI; g.cam.pitch = 0.22; g.cam.zoomMul = 1; g.cam.target.set(0, 1.42, -16);
+  for (let i = 1; i < sb.dummies.length; i++) { const o = sb.dummies[i]; if (o.alive && Math.hypot(o.ai.x, o.ai.z + 14) < 7) { o.ai.x = i % 2 ? 26 : -26; o.ai.z = i % 3 ? 24 : -24; } }
+});
+await p.waitForFunction(() => __ragdol.aimInfo && __ragdol.aimInfo.dummy && __ragdol.aimInfo.dummy.id === __ragdol.sandbox.dummies[0].id, null, { timeout: 30000 }).catch(() => {})
+;
+console.log('pre', JSON.stringify(await p.evaluate(() => ({ t: +__ragdol.time.toFixed(2), f: __ragdol._frames, aim: __ragdol.aimInfo?.kind, id: __ragdol.aimInfo?.dummy?.id, tool: __ragdol.tool, cd: __ragdol.cooldowns.punch }))));
+await p.mouse.move(590, 410); await p.mouse.down(); await p.waitForTimeout(50); await p.mouse.up();
+const hit = await p.waitForFunction(() => { const dm = __ragdol.sandbox.dummies[0]; return dm.hp < 100 || !dm.alive; }, null, { timeout: 30000 }).then(() => true).catch(() => false);
+console.log('post', JSON.stringify(await p.evaluate(() => ({ t: +__ragdol.time.toFixed(2), f: __ragdol._frames, hp: __ragdol.sandbox.dummies[0].hp, st: __ragdol.sandbox.dummies[0].rd.state, ev: (window.__evLog || []).slice(-5), cd: __ragdol.cooldowns.punch, held: __ragdol.attackHeld, pend: __ragdol.pendingStrikes.length }))));
+const hp = await p.evaluate(() => __ragdol.sandbox.dummies[0].hp);
+check(hit, `👊 펀치 타격 동작 (더미 hp 100 → ${hp.toFixed(1)})`);
+check(errs.length === 0, `라이브 콘솔/페이지 오류 0건 (${errs.length})`);
+check(!(await p.evaluate(() => __ragdol.renderer.getContext().isContextLost())), 'WebGL 컨텍스트 정상');
+console.log(fail === 0 ? '\nLIVE PASS' : `\n${fail} FAILED`);
+await b.close();
+process.exit(fail === 0 ? 0 : 1);

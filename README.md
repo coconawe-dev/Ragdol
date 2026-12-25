@@ -145,6 +145,7 @@ qa/run.sh qa/play.mjs         # PC: 더미 산책·이동/점프/카메라·도�
 qa/run.sh qa/play2.mjs        # PC: 말풍선·바디 스캔·부상 거동·파괴 오브젝트·재해 3종·전체 부활·상점/스킨/맵·시점·음소거
 qa/run.sh qa/mobile.mjs       # iPad 세로/가로 · iPhone 세로/가로: 겹침 없는 레이아웃·조이스틱·카메라 드래그·공격/점프 버튼·홀드 빔·잡기/강던지기·핀치/더블탭 방지·시트
 qa/run.sh qa/visual.mjs       # 비주얼 투어 스크린샷 + 보조 맵 3곳 렌더 확인
+qa/run.sh qa/live.mjs         # 라이브 배포(https://coconawe-dev.github.io/Ragdol/?v=2) HTTP 200 · 부팅 · 타격 · 오류 0
 ```
 
 - 세이브 키 `ragdol_save_v1` 유지 · v1 세이브는 자동으로 공원 맵으로 이전되며 코인·해금·스킨·처치 수는 그대로 유지됩니다.
