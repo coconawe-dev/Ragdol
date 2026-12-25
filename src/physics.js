@@ -576,7 +576,9 @@ export class Ragdoll {
         const M = 0.35; // 노드 최대 반경(0.23) 여유분
         for (let k = 0; k < obs.length; k++) {
           const o = obs[k];
-          if (o.x + o.r + M < minX || o.x - o.r - M > maxX || o.z + o.r + M < minZ || o.z - o.r - M > maxZ) continue;
+          if (o.enabled === false) continue;
+          const orad = o.box ? Math.hypot(o.hw, o.hd) : o.r;
+          if (o.x + orad + M < minX || o.x - orad - M > maxX || o.z + orad + M < minZ || o.z - orad - M > maxZ) continue;
           near.push(o);
         }
       }
@@ -587,6 +589,37 @@ export class Ragdoll {
         for (let k = 0; k < near.length; k++) {
           const o = near[k];
           if (n.y - r > o.h) continue;
+          if (o.box) {
+            // 상자(건물·울타리) 장애물 — 원 ↔ AABB
+            const cx = clamp(n.x, o.x - o.hw, o.x + o.hw), cz = clamp(n.z, o.z - o.hd, o.z + o.hd);
+            let dx = n.x - cx, dz = n.z - cz;
+            const rr = r * 0.85;
+            const d2 = dx * dx + dz * dz;
+            if (d2 >= rr * rr) continue;
+            let nx, nz;
+            if (d2 > 1e-8) {
+              const d = Math.sqrt(d2); nx = dx / d; nz = dz / d;
+              n.x = cx + nx * rr; n.z = cz + nz * rr;
+            } else {
+              const dl = n.x - (o.x - o.hw), dr = (o.x + o.hw) - n.x, dtp = n.z - (o.z - o.hd), db = (o.z + o.hd) - n.z;
+              const m = Math.min(dl, dr, dtp, db);
+              if (m === dl) { nx = -1; nz = 0; n.x = o.x - o.hw - rr; }
+              else if (m === dr) { nx = 1; nz = 0; n.x = o.x + o.hw + rr; }
+              else if (m === dtp) { nx = 0; nz = -1; n.z = o.z - o.hd - rr; }
+              else { nx = 0; nz = 1; n.z = o.z + o.hd + rr; }
+            }
+            const vx = (n.x - n.px) / dt, vz = (n.z - n.pz) / dt;
+            const vn = vx * nx + vz * nz;
+            if (vn < -3.2) {
+              this.impacts.push({ node: i, x: n.x - nx * rr, y: n.y, z: n.z - nz * rr, nx, ny: 0, nz, speed: -vn, vx, vz, obstacle: o.kind || 'obstacle' });
+              const tvx = vx - vn * nx, tvz = vz - vn * nz;
+              const nvx = tvx * 0.86 + (-vn * rest) * nx, nvz = tvz * 0.86 + (-vn * rest) * nz;
+              n.px = n.x - nvx * dt; n.pz = n.z - nvz * dt;
+            } else if (vn < 0) {
+              n.px = n.x - (vx - vn * nx) * dt; n.pz = n.z - (vz - vn * nz) * dt;
+            }
+            continue;
+          }
           const dx = n.x - o.x, dz = n.z - o.z;
           const rr = o.r + r * 0.85;
           if (Math.abs(dx) > rr || Math.abs(dz) > rr) continue;

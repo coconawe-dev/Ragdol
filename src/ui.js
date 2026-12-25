@@ -2,7 +2,7 @@
 import {
   WEAPONS, WEAPON_BY_ID, WEAPON_IDS, SKINS, SKIN_IDS, STAGES, STAGE_IDS,
   PART_ORDER, PART_LABEL, PART_STATE_LABEL, comboMult, SLOT_COUNT, isRangedWeapon,
-} from './config.js?v=5';
+} from './config.js?v=6';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -25,7 +25,10 @@ export class UI {
       modalDesc: $('modal-desc'), modalPrice: $('modal-price'), modalOk: $('modal-ok'), modalCancel: $('modal-cancel'),
       slotBack: $('slot-back'), slotList: $('slot-list'), slotTitle: $('slot-title'), slotCancel: $('slot-cancel'),
       settingsBack: $('settings-back'), settings: $('settings'), btnSettings: $('btn-settings'),
-      settingsClose: $('settings-close'), setNumbers: $('set-numbers'),
+      settingsClose: $('settings-close'), setNumbers: $('set-numbers'), setWanted: $('set-wanted'),
+      wantedWrap: $('wanted-wrap'), wantedStars: $('wanted-stars'), wantedNum: $('wanted-num'),
+      keyPill: $('key-pill'), keyVal: $('key-val'),
+      interactBtn: $('btn-interact'), interactLabel: $('interact-label'),
       aimBtn: $('btn-aim'),
       btnShop: $('btn-shop'), btnReset: $('btn-reset'), btnMute: $('btn-mute'), btnScan: $('btn-scan'),
       btnEvent: $('btn-event'), btnView: $('btn-view'), btnRevive: $('btn-revive'),
@@ -125,6 +128,10 @@ export class UI {
     this.el.settingsClose.addEventListener('click', () => { g.audio.click(); this.closeSettings(); });
     this.el.settingsBack.addEventListener('click', () => this.closeSettings());
     this.el.setNumbers.addEventListener('click', () => { g.audio.ensure(); this.toggleNumbers(); });
+    if (this.el.setWanted) this.el.setWanted.addEventListener('click', () => { g.audio.ensure(); g.setWantedEnabled(!(g.save.wantedEnabled !== false)); });
+    if (this.el.interactBtn) {
+      this.el.interactBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); g.interactGate(); });
+    }
     // 조준(ADS) 버튼 — 원거리 총기 장착 시 표시, 누를 때마다 토글
     if (this.el.aimBtn) {
       this.el.aimBtn.addEventListener('pointerdown', (e) => {
@@ -207,6 +214,54 @@ export class UI {
     }
   }
 
+  // 지명수배 설정 반영
+  applyWanted() {
+    const on = this.game.save.wantedEnabled !== false;
+    if (this.el.setWanted) {
+      this.el.setWanted.setAttribute('aria-checked', on ? 'true' : 'false');
+      this.el.setWanted.classList.toggle('on', on);
+    }
+  }
+
+  // 상단 지명수배 별 HUD (별 0이면 숨김)
+  refreshWanted() {
+    const g = this.game, sb = g.sandbox, w = sb.wanted;
+    const show = !!w && w.enabled && w.star > 0;
+    if (this.el.wantedWrap) {
+      this.el.wantedWrap.classList.toggle('hidden', !show);
+      if (show) {
+        const s = Math.min(10, w.star);
+        this.el.wantedStars.textContent = '★'.repeat(s) + '☆'.repeat(Math.max(0, 10 - s));
+        this.el.wantedNum.textContent = `★${s}`;
+        this.el.wantedWrap.classList.toggle('hot', s >= 5);
+        this.el.wantedWrap.classList.toggle('max', s >= 10);
+      }
+    }
+    this.applyWanted();
+  }
+
+  // 우리 문 앞 상호작용 버튼 (문 열기 / 열쇠로 해금 / 문 닫기)
+  refreshInteract() {
+    const btn = this.el.interactBtn, g = this.game;
+    if (!btn) return;
+    const ng = g._nearGate;
+    if (!ng) {
+      if (!btn.classList.contains('hidden')) btn.classList.add('hidden');
+      this._lastInteract = '';
+      return;
+    }
+    let label;
+    if (ng.open) label = '🚪 문 닫기';
+    else if (ng.locked) label = g.sandbox.keys > 0 ? `🔑 열쇠로 해금 (보유 ${g.sandbox.keys})` : '🔒 보안 열쇠 필요';
+    else label = '🚪 문 열기';
+    if (this._lastInteract !== label) {
+      this._lastInteract = label;
+      if (this.el.interactLabel) this.el.interactLabel.textContent = label;
+    }
+    btn.classList.toggle('locked', !!ng.locked && !ng.open);
+    btn.classList.remove('hidden');
+  }
+
   // ── HUD ─────────────────────────────────────────────────────
   refreshAll() {
     const g = this.game;
@@ -221,6 +276,9 @@ export class UI {
     this.el.btnView.textContent = g.viewMode === 'first' ? '👓' : '👁️';
     this.refreshToolbar();
     this.applyNumbers();
+    this.applyWanted();
+    this.refreshWanted();
+    this._lastKeys = null;
     this.updateHp(true);
   }
 
@@ -271,6 +329,17 @@ export class UI {
 
   update(dt) {
     const g = this.game, sb = g.sandbox;
+    // 지명수배 별 · 보유 열쇠 HUD 갱신
+    const star = sb.wanted ? sb.wanted.star : 0;
+    if (this._lastStar !== star) { this._lastStar = star; this.refreshWanted(); }
+    const keys = sb.keys || 0;
+    if (this._lastKeys !== keys) {
+      this._lastKeys = keys;
+      if (this.el.keyPill) {
+        this.el.keyPill.classList.toggle('hidden', keys <= 0);
+        if (this.el.keyVal) this.el.keyVal.textContent = String(keys);
+      }
+    }
     if (this._last.coins !== sb.save.coins) { this._last.coins = sb.save.coins; this.el.coin.textContent = sb.save.coins.toLocaleString('ko-KR'); this.refreshToolbar(); }
     if (this._last.kills !== sb.save.kills) { this._last.kills = sb.save.kills; this.el.kill.textContent = sb.save.kills.toLocaleString('ko-KR'); }
     const aliveTxt = `${sb.aliveCount()}/${sb.dummies.length}`;

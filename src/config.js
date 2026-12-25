@@ -36,7 +36,43 @@ export const HERO_SKIN = {
   body: '#4f8ef7', joint: '#1e2a44', pad: '#ffd23f', accent: '#ffffff',
   desc: '공원을 누비는 주인공',
 };
-export const SKIN_LOOKS = { ...SKINS, hero: HERO_SKIN };
+// ── 특수 인물 외형 (상점 판매 스킨 아님 — 경찰·군인·의사·보안요원 등 내부용) ──
+// style: 모자·헬멧·조끼 등 머리/몸통 장식을 결정한다 (models.js dummyTemplate)
+export const EXTRA_LOOKS = {
+  police: {
+    id: 'police', name: '경찰', emoji: '👮', hp: 110, coinMult: 0.5, style: 'police',
+    body: '#27428f', joint: '#16264f', pad: '#1b2f66', accent: '#ffd23f',
+  },
+  swat: {
+    id: 'swat', name: '특수경찰', emoji: '🚓', hp: 220, coinMult: 0.6, style: 'swat',
+    body: '#23272f', joint: '#15181d', pad: '#12151a', accent: '#9aa4b2',
+  },
+  soldier: {
+    id: 'soldier', name: '군인', emoji: '🎖️', hp: 180, coinMult: 0.6, style: 'soldier',
+    body: '#566a3e', joint: '#3c4a2b', pad: '#3f4f2e', accent: '#d9c98a',
+  },
+  special: {
+    id: 'special', name: '특수부대', emoji: '🥷', hp: 260, coinMult: 0.7, style: 'special',
+    body: '#2b2e35', joint: '#17191d', pad: '#1c1f24', accent: '#7ef0a0',
+  },
+  usforce: {
+    id: 'usforce', name: '특수미군부대', emoji: '🦅', hp: 340, coinMult: 0.9, style: 'usforce',
+    body: '#b59a6a', joint: '#7d6643', pad: '#8a7346', accent: '#c8102e',
+  },
+  doctor: {
+    id: 'doctor', name: '의사', emoji: '👨‍⚕️', hp: 80, coinMult: 0.3, style: 'doctor',
+    body: '#f1f5f9', joint: '#cbd5e1', pad: '#dbe4ec', accent: '#e11d48',
+  },
+  security: {
+    id: 'security', name: '보안요원', emoji: '🛡️', hp: 130, coinMult: 0.6, style: 'security',
+    body: '#3b414b', joint: '#20242b', pad: '#2a2f37', accent: '#fbbf24',
+  },
+};
+export const SKIN_LOOKS = { ...SKINS, hero: HERO_SKIN, ...EXTRA_LOOKS };
+
+// ── 카메라 시점 각도 제한 ─────────────────────────────────────
+// pitch>0 = 아래를 내려다봄, pitch<0 = 위를 올려다봄. 위로는 180°(π)까지 돌려 머리 위를 지나 뒤쪽을 볼 수 있다.
+export const CAMERA_PITCH = { min: -Math.PI, max: 1.12 };
 
 // ── 무기·도구 18종 ─────────────────────────────────────────
 // kind: 'grab' | 'instant' | 'beam' | 'projectile' | 'place' | 'sky' | 'heal'
@@ -157,9 +193,9 @@ export function isRangedWeapon(id) { return !!(WEAPON_BY_ID[id] && WEAPON_BY_ID[
 // ── 맵(스테이지) — 기본 진입 맵은 공원 ─────────────────────
 export const STAGES = {
   park: {
-    id: 'park', name: '공원', emoji: '🌳', gravity: 18, halfX: 100, halfZ: 100, height: 24,
-    bounce: 0.3, friction: 0.46, sky: 0x9fd4f5, fog: 0xcfe8fa, dummyCount: 28, open: true,
-    desc: '넓은 잔디밭·분수대·둘레 산책로와 작은 위험지대 4곳(용암·산성·얼음·사자)이 있는 공원 (200m × 200m) · 더미 28마리',
+    id: 'park', name: '공원', emoji: '🌳', gravity: 18, halfX: 150, halfZ: 100, height: 24,
+    bounce: 0.3, friction: 0.46, sky: 0x9fd4f5, fog: 0xcfe8fa, dummyCount: 28, cityPeople: 26, open: true,
+    desc: '공원(200m) 동쪽 🏙️ 도시 구역(건물 50여 채·사람 26명·지명수배) + 서쪽 🦖 쥬라기 공원(육식공룡 10우리)이 붙은 300m × 200m 맵 · 공원 더미 28마리',
   },
   lab: {
     id: 'lab', name: '테스트 실험실', emoji: '🧪', gravity: 18, halfX: 7.5, halfZ: 7.5, height: 7.2,
@@ -197,6 +233,42 @@ export const PART_LABEL = {
   head: '머리', body: '몸통', armL: '왼팔', armR: '오른팔', legL: '왼다리', legR: '오른다리',
 };
 
+// ── 🚨 지명수배 (도시 구역 전용, 0~10별) ─────────────────────
+export const WANTED = {
+  maxStars: 10,
+  scorePerKill: 1.0,     // 도시에서 더미 1명 KO당 점수
+  perStar: 2.5,          // 별 1개에 필요한 점수 (2~3명당 1별 — 천천히 상승)
+  decayDelay: 10.0,      // 마지막 사건 뒤 이 시간(초) 동안 조용하면
+  decayRate: 0.35,       // 초당 점수 감소 (아주 천천히 해제)
+};
+// 출동 병력 단계 — star 이상이 되면 출동 (누적)
+export const UNIT_TYPES = {
+  police: { id: 'police', name: '경찰', emoji: '👮', look: 'police', minStar: 1, count: 2, hp: 110, speed: 4.3, range: 15, fireCd: 1.45, damage: 5, accuracy: 0.5, score: 55 },
+  swat: { id: 'swat', name: '특수경찰', emoji: '🚓', look: 'swat', minStar: 3, count: 2, hp: 230, speed: 4.1, range: 13, fireCd: 1.8, damage: 9, accuracy: 0.56, score: 110 },
+  soldier: { id: 'soldier', name: '군인', emoji: '🎖️', look: 'soldier', minStar: 5, count: 3, hp: 180, speed: 4.5, range: 23, fireCd: 1.25, damage: 8, accuracy: 0.58, score: 120 },
+  special: { id: 'special', name: '특수부대', emoji: '🥷', look: 'special', minStar: 7, count: 3, hp: 260, speed: 4.9, range: 19, fireCd: 0.7, damage: 12, accuracy: 0.64, score: 170 },
+  usforce: { id: 'usforce', name: '특수미군부대', emoji: '🦅', look: 'usforce', minStar: 10, count: 4, hp: 340, speed: 5.1, range: 25, fireCd: 0.6, damage: 14, accuracy: 0.7, score: 220 },
+};
+export const UNIT_ORDER = ['police', 'swat', 'soldier', 'special', 'usforce'];
+// 헬리콥터: 별 5 이상 1대, 별 10 이상 추가 1대 (총 2대)
+export const HELI_TIERS = [{ minStar: 5, count: 1 }, { minStar: 10, count: 2 }];
+
+// ── 🦖 쥬라기 공원 — 육식공룡 10종(우리) ─────────────────────
+// feature: models.js DinoView 가 등·머리 장식을 만드는 데 사용
+export const DINO_SPECIES = [
+  { id: 'trex', name: '티라노사우루스', emoji: '🦖', feature: 'rex', color: '#7a5230', belly: '#c9a86a', accent: '#3d2a18', scale: 1.0, speed: 6.2, eat: 2.6, locked: false, count: 1 },
+  { id: 'spino', name: '스피노사우루스', emoji: '🦖', feature: 'sail', color: '#4f6b57', belly: '#a9c39a', accent: '#c2553a', scale: 0.96, speed: 5.8, eat: 2.5, locked: false, count: 1 },
+  { id: 'raptor', name: '랩터 군단', emoji: '🦖', feature: 'raptor', color: '#8a6b3c', belly: '#d9c08a', accent: '#3a2a16', scale: 0.42, speed: 8.4, eat: 2.1, locked: false, count: 4 },
+  { id: 'baryonyx', name: '바리오닉스', emoji: '🦖', feature: 'longsnout', color: '#5d6f4a', belly: '#c2c78f', accent: '#2f3a22', scale: 0.78, speed: 6.4, eat: 2.3, locked: false, count: 1 },
+  { id: 'carno', name: '카르노타우루스', emoji: '🦖', feature: 'horns', color: '#8f3f2c', belly: '#e2b78a', accent: '#4a1e12', scale: 0.76, speed: 7.0, eat: 2.2, locked: false, count: 1 },
+  { id: 'giga', name: '기가노토사우루스', emoji: '🦖', feature: 'giga', color: '#6b5a44', belly: '#cdbb96', accent: '#352a1d', scale: 0.95, speed: 6.6, eat: 2.5, locked: false, count: 1 },
+  { id: 'allo', name: '알로사우루스', emoji: '🦖', feature: 'crest', color: '#7d6a3f', belly: '#d6c690', accent: '#b3402c', scale: 0.78, speed: 6.8, eat: 2.2, locked: false, count: 1 },
+  { id: 'dilo', name: '딜로포사우루스', emoji: '🦖', feature: 'frill', color: '#4f7a4a', belly: '#cfd98a', accent: '#d9483b', scale: 0.52, speed: 6.9, eat: 2.0, locked: false, count: 1 },
+  { id: 'indominus', name: '인도미누스 렉스', emoji: '🦖', feature: 'indominus', color: '#d8d8d2', belly: '#f1efe6', accent: '#6b6f78', scale: 1.14, speed: 6.6, eat: 2.8, locked: true, count: 1 },
+  { id: 'drex', name: 'D-렉스', emoji: '🦖', feature: 'drex', color: '#2e2c36', belly: '#5a5666', accent: '#c0392b', scale: 1.32, speed: 6.0, eat: 3.0, locked: true, count: 1 },
+];
+export const SECURITY_KEY_DROP = 0.4; // 보안요원 처치 시 열쇠 드롭 확률
+
 // ── 재해 이벤트 ─────────────────────────────────────────────
 export const DISASTERS = {
   tornado: {
@@ -209,9 +281,9 @@ export const DISASTERS = {
     desc: '하늘에서 운석이 줄줄이 연속 낙하!',
   },
   blackhole: {
-    id: 'blackhole', emoji: '🕳️', name: '초대형 블랙홀', duration: 4.5, strength: 200, radius: 62,
+    id: 'blackhole', emoji: '🕳️', name: '초대형 블랙홀', duration: 4.5, strength: 200, radius: 230,
     pullAccel: 34, spin: 5.5, expRadius: 14.0, damage: 70, impulse: 46, cooldown: 4,
-    desc: '넓어진 공원 한가운데 열린 초대형 특이점 · 모든 더미를 흡입한 뒤 대폭발',
+    desc: '확장된 맵(공원+도시+쥬라기 공원) 전체를 흡입하는 초대형 특이점 · 모든 더미를 빨아들인 뒤 대폭발',
   },
 };
 export const DISASTER_IDS = Object.keys(DISASTERS);
@@ -273,6 +345,7 @@ export function defaultSave() {
     bestCombo: 0,
     mute: false,
     showNumbers: true,
+    wantedEnabled: true,
     seenHint: false,
   };
 }
@@ -326,6 +399,8 @@ export function sanitizeSave(raw) {
   out.slot = slot;
   // 숫자 팝업 표시 (기본 true)
   out.showNumbers = src.showNumbers === undefined ? true : !!src.showNumbers;
+  // 경찰·군인 출동 (지명수배) ON/OFF — 기본 true
+  out.wantedEnabled = src.wantedEnabled === undefined ? true : !!src.wantedEnabled;
   return out;
 }
 

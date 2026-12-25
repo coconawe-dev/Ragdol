@@ -3,18 +3,19 @@ import * as THREE from '../vendor/three.module.js';
 import {
   WEAPON_BY_ID, WEAPON_IDS, SKINS, STAGES, SAVE_KEY, sanitizeSave, saveToString,
   buyWeapon, buySkin, selectSkin, selectStage, comboMult, PART_LABEL, PLAYER, DISASTERS,
-  equipWeapon, unequipWeapon, isRangedWeapon, SLOT_COUNT,
-} from './config.js?v=5';
-import { Sandbox } from './combat.js?v=5';
-import { Ragdoll, clamp, lerp } from './physics.js?v=5';
-import { AudioEngine } from './audio.js?v=5';
-import { Vfx, makeLightningPoints } from './effects.js?v=5';
-import { DummyView, ViewModel, HandTool, LionView } from './models.js?v=5';
-import { buildStage } from './stages.js?v=5';
-import { writeHumanPose, lerpAngle } from './humanoid.js?v=5';
-import { Party, normalizeRoomCode, isValidRoomCode } from './party.js?v=5';
+  equipWeapon, unequipWeapon, isRangedWeapon, SLOT_COUNT, CAMERA_PITCH, DINO_SPECIES,
+} from './config.js?v=6';
+import { Sandbox } from './combat.js?v=6';
+import { Ragdoll, clamp, lerp } from './physics.js?v=6';
+import { AudioEngine } from './audio.js?v=6';
+import { Vfx, makeLightningPoints } from './effects.js?v=6';
+import { DummyView, ViewModel, HandTool, LionView, DinoView, HeliView } from './models.js?v=6';
+import { buildStage } from './stages.js?v=6';
+import { writeHumanPose, lerpAngle } from './humanoid.js?v=6';
+import { Party, normalizeRoomCode, isValidRoomCode } from './party.js?v=6';
 
 const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3();
+const _camEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 
 const SKIN_FX = {
   crash: { palette: [1, 0.82, 0.38], debrisColors: [0xffc233, 0x2d3142, 0xff6b35, 0xf2e3c6] },
@@ -128,9 +129,11 @@ export class Game {
     this.dummyViews = new Map();
     this.pitchRecoil = 0;             // 조준 중 반동으로 아직 시선(pitch)에 얹히는 중인 양(rad)
     this.party = null; this.partyStatus = ''; this.remoteAvatars = new Map(); this.lionViews = [];
+    this.dinoViews = []; this.heliViews = new Map(); this.keyViews = new Map(); this._nearGate = null;
 
     this.applyStage(this.sandbox.stage.id);
     this.faceAnimT = 0;
+    this.syncStageExtras();
     // 4칸 인벤토리: 저장된 슬롯(없으면 첫 번째 장착 칸)의 도구로 시작
     const startSlot = (this.save.equipped[this.save.slot ?? 0]) ? (this.save.slot ?? 0) : Math.max(0, this.save.equipped.findIndex((x) => !!x));
     this._applySlot(startSlot);
@@ -211,7 +214,62 @@ export class Game {
     this.vfx.clearAll();
     this.cam.zoomMul = 1;
     this.syncLionViews();
+    this.syncStageExtras();
     this.warmup();
+  }
+
+  // 공룡·헬기·열쇠 드롭 3D 뷰를 시뮬레이션 상태에 맞춘다 (스테이지 전환·리셋 때 호출)
+  syncStageExtras() {
+    for (const v of this.dinoViews) v.dispose();
+    this.dinoViews = [];
+    const spById = Object.fromEntries(DINO_SPECIES.map((s) => [s.id, s]));
+    for (const dn of (this.sandbox.dinos || [])) {
+      const sp = dn.sp || spById[dn.speciesId] || DINO_SPECIES[0];
+      this.dinoViews.push(new DinoView(this.scene, sp));
+    }
+    for (const v of this.heliViews.values()) v.dispose();
+    this.heliViews.clear();
+    for (const h of (this.sandbox.helis || [])) { const v = new HeliView(this.scene); this.heliViews.set(h.id, v); }
+    for (const v of this.keyViews.values()) this.removeObj(v);
+    this.keyViews.clear();
+    for (const k of (this.sandbox.keyDrops || [])) this.addKeyView(k);
+  }
+
+  addKeyView(k) {
+    const g = new THREE.Group();
+    const gold = new THREE.MeshStandardMaterial({ color: 0xffd24a, metalness: 0.85, roughness: 0.22, emissive: 0x664400, emissiveIntensity: 0.6 });
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.045, 8, 18), gold); ring.rotation.y = Math.PI / 2; ring.castShadow = true; g.add(ring);
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.34, 8), gold); stem.rotation.z = Math.PI / 2; stem.position.x = 0.23; g.add(stem);
+    for (const sx of [0.3, 0.4]) { const tooth = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.13, 0.05), gold); tooth.position.set(sx, -0.075, 0); g.add(tooth); }
+    const glow = new THREE.Mesh(new THREE.SphereGeometry(0.3, 10, 8), new THREE.MeshBasicMaterial({ color: 0xffe27a, transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false }));
+    g.add(glow);
+    g.position.set(k.x, 0.75, k.z);
+    this.scene.add(g);
+    this.keyViews.set(k.id, g);
+  }
+
+  updateStageExtras(realDt) {
+    for (let i = 0; i < this.dinoViews.length; i++) {
+      const dn = this.sandbox.dinos[i];
+      if (dn) this.dinoViews[i].update(realDt, dn);
+    }
+    const helis = this.sandbox.helis || [];
+    if (helis.length !== this.heliViews.size || helis.some((h) => !this.heliViews.has(h.id))) {
+      for (const [id, v] of this.heliViews) { if (!helis.some((h) => h.id === id)) { v.dispose(); this.heliViews.delete(id); } }
+      for (const h of helis) if (!this.heliViews.has(h.id)) this.heliViews.set(h.id, new HeliView(this.scene));
+    }
+    for (const h of helis) { const v = this.heliViews.get(h.id); if (v) v.update(realDt, h); }
+    // 열쇠 드롭 뷰
+    const drops = this.sandbox.keyDrops || [];
+    for (const [id, v] of this.keyViews) {
+      if (!drops.some((k) => k.id === id)) { this.removeObj(v); this.keyViews.delete(id); }
+    }
+    for (const k of drops) {
+      if (!this.keyViews.has(k.id)) this.addKeyView(k);
+      const v = this.keyViews.get(k.id);
+      v.position.y = 0.75 + Math.sin(this.time * 3 + k.id) * 0.12;
+      v.rotation.y += realDt * 2.2;
+    }
   }
 
   switchStage(id) {
@@ -339,7 +397,7 @@ export class Game {
   orbitBy(dYaw, dPitch) {
     const s = this.lookScale;
     this.cam.yaw += dYaw * s;
-    this.cam.pitch = clamp(this.cam.pitch + dPitch * s, -0.22, 1.12);
+    this.cam.pitch = clamp(this.cam.pitch + dPitch * s, CAMERA_PITCH.min, CAMERA_PITCH.max);
   }
   zoomBy(dz) {
     this.cam.zoomMul = clamp(this.cam.zoomMul + dz / 6, 0.55, 1.8);
@@ -365,20 +423,30 @@ export class Game {
     if (this.viewMode === 'first') {
       const ex = pl.x + fx * 0.12 + Math.cos(c.yaw) * 0.05 * adsE, ey = pl.y + 1.62, ez = pl.z + fz * 0.12 - Math.sin(c.yaw) * 0.05 * adsE;
       this.camera.position.set(ex + ox, ey + oy, ez);
-      this.camera.lookAt(ex + fx * 10, ey + fy * 10, ez + fz * 10);
-      this.camera.rotateZ(roll);
+      // 쿼터니언(오일러 YXZ)으로 직접 회전 — 위로 180° 돌려도(피치 ±90° 통과) 짐벌락·뒤집힘·NaN 없음
+      this.camera.quaternion.setFromEuler(_camEuler.set(-c.pitch, c.yaw, roll, 'YXZ'));
       this.aimMinT = 0.2;
     } else {
-      // 오버 더 숄더: 플레이어가 조준선을 가리지 않도록 카메라를 오른쪽 어깨 뒤로 비킴 (조준 시 어깨 밖으로 더 부드럽게 이동)
+      // 오버 더 숄더: 플레이어가 조준선을 가리지 않도록 카메라를 오른쪽 어꺼 뒤로 비킴 (조준 시 어꺼 밖으로 더 부드럽게 이동)
       const sh = 0.62 + 0.46 * adsE;
       const sx = Math.cos(c.yaw) * sh, sz = -Math.sin(c.yaw) * sh;
       let cx = c.target.x - fx * c.dist + sx, cy = c.target.y - fy * c.dist, cz = c.target.z - fz * c.dist + sz;
       cy = Math.max(0.4, cy);
       cx = clamp(cx, -st.halfX + 0.4, st.halfX - 0.4);
       cz = clamp(cz, -st.halfZ + 0.4, st.halfZ - 0.4);
+      // 카메라 장애물 충돌: 플레이어에서 카메라로 가는 선이 건물·울타리·문에 막히면 그 앞으로 당긴다
+      {
+        const ox0 = c.target.x, oy0 = c.target.y, oz0 = c.target.z;
+        let tx = 1;
+        for (let k = 1; k <= 10; k++) {
+          const f = k / 10;
+          if (this._pointBlocked(ox0 + (cx - ox0) * f, oy0 + (cy - oy0) * f, oz0 + (cz - oz0) * f)) { tx = Math.max(0.1, (k - 1) / 10 - 0.05); break; }
+        }
+        if (tx < 1) { cx = ox0 + (cx - ox0) * tx; cy = oy0 + (cy - oy0) * tx; cz = oz0 + (cz - oz0) * tx; }
+        this._camDist3 = Math.hypot(cx - ox0, cy - oy0, cz - oz0);
+      }
       this.camera.position.set(cx + ox, cy + oy, cz);
-      this.camera.lookAt(cx + fx * 10, cy + fy * 10, cz + fz * 10);
-      this.camera.rotateZ(roll);
+      this.camera.quaternion.setFromEuler(_camEuler.set(-c.pitch, c.yaw, roll, 'YXZ'));
       this.aimMinT = Math.max(0.3, Math.hypot(cx - pl.x, cy - (pl.y + 1.42), cz - pl.z) - 1.1);
     }
     const wCur = WEAPON_BY_ID[this.tool];
@@ -388,6 +456,24 @@ export class Game {
   }
 
   addShake(v) { this.trauma = Math.min(1, this.trauma + v * 0.62); }
+
+  // 카메라가 장애물(건물·울타리·나무 등) 안에 들어가는지 검사
+  _pointBlocked(x, y, z) {
+    if (y < 0.3) return true;
+    const obs = this.sandbox.obstacles;
+    for (let i = 0; i < obs.length; i++) {
+      const o = obs[i];
+      if (o.enabled === false) continue;
+      if (y > o.h + 0.25) continue;
+      if (o.box) {
+        if (x > o.x - o.hw - 0.24 && x < o.x + o.hw + 0.24 && z > o.z - o.hd - 0.24 && z < o.z + o.hd + 0.24) return true;
+      } else {
+        const dx = x - o.x, dz = z - o.z, rr = o.r + 0.24;
+        if (dx * dx + dz * dz < rr * rr) return true;
+      }
+    }
+    return false;
+  }
 
   // ── 조준 ────────────────────────────────────────────────────
   _rayCylinder(o, d, cx, cz, R, h, minT) {
@@ -408,13 +494,65 @@ export class Game {
     return -1;
   }
 
+  // ── 우리 게이트 상호작용 (근접 시 열기/열쇠 해금 · 모바일 버튼/PC E) ──
+  getNearGate() {
+    const sb = this.sandbox;
+    if (!sb.gates || !sb.gates.length) return null;
+    const pl = sb.player; let best = null, bd = 2.8;
+    for (const g of sb.gates) { const d = Math.hypot(pl.x - g.x, pl.z - g.z); if (d < bd) { bd = d; best = g; } }
+    return best;
+  }
+
+  interactGate() {
+    const g = this.getNearGate();
+    if (!g) return false;
+    this.audio.ensure();
+    const sb = this.sandbox;
+    if (g.open) {
+      const r = sb.closeGate(g.penIdx);
+      if (r.ok) { this.audio.click(); if (this.ui) this.ui.toast('🚪 우리 문을 닫았어요'); }
+      return r.ok;
+    }
+    const res = sb.openGate(g.penIdx);
+    if (res.ok) this.audio.equip();
+    else if (res.reason === 'needKey') {
+      this.audio.deny();
+      if (this.ui) this.ui.toast(`🔒 보안 열쇠가 필요해요! (보유 ${sb.keys}개) — 쥬라기 공원 보안요원을 처치해 얻으세요`);
+    }
+    return res.ok;
+  }
+
+  setWantedEnabled(on) {
+    const en = !!on;
+    this.save.wantedEnabled = en;
+    this.sandbox.setWantedEnabled(en);
+    this.persist();
+    if (this.ui) this.ui.refreshAll();
+    if (this.ui) this.ui.toast(en ? '🚨 경찰·군인 출동 ON — 도시에서 더미를 KO하면 지명수배가 오릅니다' : '🚫 경찰·군인 출동 OFF — 출동한 병력이 즉시 철수했어요');
+  }
+
+  // 상자(건물·울타리) 레이 → 거리 (없으면 -1)
+  _rayBox(o, d, b, minT) {
+    let tmin = -Infinity, tmax = Infinity;
+    const tests = [[o.x, d.x, b.x - b.hw, b.x + b.hw], [o.y, d.y, -0.05, b.h], [o.z, d.z, b.z - b.hd, b.z + b.hd]];
+    for (const [oo, dd, lo, hi] of tests) {
+      if (Math.abs(dd) < 1e-7) { if (oo < lo || oo > hi) return -1; continue; }
+      let t1 = (lo - oo) / dd, t2 = (hi - oo) / dd;
+      if (t1 > t2) { const tt = t1; t1 = t2; t2 = tt; }
+      tmin = Math.max(tmin, t1); tmax = Math.min(tmax, t2);
+      if (tmin > tmax) return -1;
+    }
+    if (tmax < minT) return -1;
+    return tmin >= minT ? tmin : tmax;
+  }
+
   computeAim() {
     const o = this.camera.position, d = this.camFwd;
     const minT = this.aimMinT;
     let best = null;
     const consider = (t, info) => { if (t < minT || t > 75) return; if (!best || t < best.t) best = { t, ...info }; };
-    // 더미 노드 구체
-    for (const dm of this.sandbox.dummies) {
+    // 더미·특수 인물(경찰·군인·의사·보안요원) 노드 구체
+    for (const dm of this.sandbox.allHumans()) {
       if (!dm.alive) continue;
       const rd = dm.rd;
       let hit = null;
@@ -437,9 +575,10 @@ export class Game {
       const t = this._rayCylinder(o, d, b.x, b.z, Math.max(b.radius * 0.85, 0.42), b.height, minT);
       if (t > 0) consider(t, { dummy: null, nodeIndex: -1, breakable: b, kind: 'breakable', point: new THREE.Vector3(o.x + d.x * t, o.y + d.y * t, o.z + d.z * t), normal: null });
     }
-    // 장애물
+    // 장애물 (원기둥 + 건물·울타리 상자)
     for (const ob of this.sandbox.obstacles) {
-      const t = this._rayCylinder(o, d, ob.x, ob.z, ob.r, ob.h, minT);
+      if (ob.enabled === false) continue;
+      const t = ob.box ? this._rayBox(o, d, ob, minT) : this._rayCylinder(o, d, ob.x, ob.z, ob.r, ob.h, minT);
       if (t > 0) consider(t, { dummy: null, nodeIndex: -1, breakable: null, kind: 'obstacle', point: new THREE.Vector3(o.x + d.x * t, Math.max(0.02, o.y + d.y * t), o.z + d.z * t), normal: { x: -d.x, y: 0.05, z: -d.z } });
     }
     // 지면
@@ -461,7 +600,7 @@ export class Game {
     rc.setFromCamera(ndc, this.camera);
     const o = rc.ray.origin, d = rc.ray.direction;
     let best = null;
-    for (const dm of this.sandbox.dummies) {
+    for (const dm of this.sandbox.allHumans()) {
       if (!dm.alive || dm.frozen) continue;
       const rd = dm.rd;
       for (let i = 0; i < rd.nodes.length; i++) {
@@ -483,7 +622,7 @@ export class Game {
     if (aim && aim.dummy && aim.dummy.alive) return aim.dummy;
     const pl = this.sandbox.player;
     let best = null, bd = 1e9;
-    for (const dm of this.sandbox.dummies) {
+    for (const dm of this.sandbox.allHumans()) {
       if (!dm.alive) continue;
       const d = Math.hypot(dm.ai.x - pl.x, dm.ai.z - pl.z);
       if (d < bd) { bd = d; best = dm; }
@@ -496,7 +635,7 @@ export class Game {
     if (aim && aim.dummy) return aim.dummy;
     const pl = this.sandbox.player;
     let best = null, bd = 1e9;
-    for (const dm of this.sandbox.dummies) {
+    for (const dm of this.sandbox.allHumans()) {
       const d = Math.hypot(dm.ai.x - pl.x, dm.ai.z - pl.z);
       if (d < bd) { bd = d; best = dm; }
     }
@@ -516,7 +655,8 @@ export class Game {
       } else if (e.code === 'KeyV') {
         if (this.ui) this.ui.toggleScan();
       } else if (e.code === 'KeyE') {
-        this.onAttackDown();
+        // 우리 게이트 앞이면 E = 문 열기/닫기(상호작용), 아니면 평소처럼 공격
+        if (this.getNearGate()) this.interactGate(); else this.onAttackDown();
       } else if (e.code === 'KeyQ') {
         this.toggleView();
       } else if (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3' || e.code === 'Digit4') {
@@ -605,14 +745,14 @@ export class Game {
         this.cam.zoomMul = clamp(this.pinch.zoom * (this.pinch.dist / d), 0.55, 1.8);
         const ps = this.pinch.sens ?? 1;
         this.cam.yaw = this.pinch.yaw - (mx - this.pinch.mx) * 0.006 * ps;
-        this.cam.pitch = clamp(this.pinch.pitch + (my - this.pinch.my) * 0.004 * ps, -0.22, 1.12);
+        this.cam.pitch = clamp(this.pinch.pitch + (my - this.pinch.my) * 0.004 * ps, CAMERA_PITCH.min, CAMERA_PITCH.max);
         return;
       }
       if (pt.mode === 'pending' && pt.moved > 8) pt.mode = 'orbit';
       if (pt.mode === 'orbit') {
         const sens = this.lookScale; // 조준 확대(FOV 축소) 시 드래그 감도 자동 축소
         this.cam.yaw -= dx * 0.0048 * sens;
-        this.cam.pitch = clamp(this.cam.pitch + dy * 0.0036 * sens, -0.22, 1.12);
+        this.cam.pitch = clamp(this.cam.pitch + dy * 0.0036 * sens, CAMERA_PITCH.min, CAMERA_PITCH.max);
       }
     });
 
@@ -831,7 +971,7 @@ export class Game {
       const d = Math.min(this.pitchRecoil, this.pitchRecoil * kp + 1e-5);
       this.pitchRecoil -= d;
       if (this.pitchRecoil < 1e-5) this.pitchRecoil = 0;
-      this.cam.pitch = clamp(this.cam.pitch - d, -0.22, 1.12);
+      this.cam.pitch = clamp(this.cam.pitch - d, CAMERA_PITCH.min, CAMERA_PITCH.max);
     }
   }
   adsSpreadFor(w) {
@@ -1479,7 +1619,7 @@ export class Game {
   // ── 투사체/설치물/운석 업데이트 ──────────────────────────────
   updateProjectiles(dt) {
     const st = this.sandbox.stage;
-    const dummies = this.sandbox.dummies;
+    const dummies = this.sandbox.allHumans();
     // 투사체
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const pr = this.projectiles[i];
@@ -1883,6 +2023,9 @@ export class Game {
           this.dummyViews.clear();
           for (const b of this.sandbox.breakables) this.stageInfo?.setBreakable?.(b.id, false);
           this.clearTransient();
+          // 쥬라기 공원 게이트 문도 모두 닫힌 상태로
+          for (const g of (this.sandbox.gates || [])) this.stageInfo?.setGate?.(g.penIdx, g.open);
+          this.syncStageExtras();
           break;
         }
         case 'hazardTick': {
@@ -1917,6 +2060,69 @@ export class Game {
           if (ui.el.hpWrap) {} // 더미 HP 바와 무관 — 플레이어는 피해를 입어도 쓰러지지 않는다
           break;
         }
+        case 'wanted': {
+          const star = ev.star;
+          if (ev.off || star === 0) { if (ui && ev.prev > 0) ui.toast('🚔 지명수배 해제 — 출동 병력이 철수했어요'); if (ui) ui.refreshWanted?.(); break; }
+          if (star > ev.prev) {
+            const msg = star >= 10 ? '특수미군부대 · 헬기 2대 출동!!' : star >= 7 ? '특수부대 출동!' : star >= 5 ? '군인 · 헬리콥터 출동!' : star >= 3 ? '특수경찰(SWAT) 출동!' : '경찰 출동!';
+            ui.toast(`🚨 지명수배 ${'★'.repeat(star)}${'☆'.repeat(Math.max(0, 10 - star))} — ${msg}`);
+            ui.flashOverlay('255,60,60', 0.2);
+            if (au._gate && au._gate('wantedSiren', 500)) {
+              au._noise({ type: 'bandpass', freq: 700, freqTo: 950, q: 3, dur: 0.35, gain: 0.15 });
+              au._noise({ type: 'bandpass', freq: 950, freqTo: 700, q: 3, dur: 0.35, gain: 0.15, delay: 0.35 });
+            }
+          }
+          if (ui) ui.refreshWanted?.();
+          break;
+        }
+        case 'unitShot': {
+          vfx.tracer({ x: ev.fx, y: ev.fy, z: ev.fz }, { x: ev.tx, y: ev.ty, z: ev.tz }, ev.hit ? 0xff6a52 : 0xffe08a, 0.07, 1.1);
+          vfx.flash({ x: ev.fx, y: ev.fy, z: ev.fz }, { star: true, color: 0xffd9a0, from: 0.2, to: 0.9, dur: 0.07 });
+          if (au._gate && au._gate('unitShot', 60)) au._noise({ type: 'bandpass', freq: 900, freqTo: 320, q: 0.9, dur: 0.09, gain: 0.2 });
+          break;
+        }
+        case 'heliShot': {
+          vfx.tracer({ x: ev.fx, y: ev.fy, z: ev.fz }, { x: ev.tx, y: ev.ty, z: ev.tz }, ev.missile ? 0xff8a3a : 0xfff2a8, 0.09, 1.4);
+          if (au._gate && au._gate('heliShot', 160)) au._noise({ type: 'bandpass', freq: 500, freqTo: 180, q: 0.8, dur: 0.14, gain: 0.18 });
+          if (ev.missile) vfx.ring({ x: ev.tx, y: 0.1, z: ev.tz }, { floor: true, color: 0xffa04a, from: 0.3, to: 2.2, dur: 0.3 });
+          break;
+        }
+        case 'gateOpen': {
+          this.stageInfo?.setGate?.(ev.penIdx, true);
+          const pen = (this.sandbox.layout.pens || [])[ev.penIdx];
+          const sp = pen ? DINO_SPECIES.find((x) => x.id === pen.speciesId) : null;
+          ui.toast(`🚪 ${sp ? sp.emoji + ' ' + sp.name : '공룡'} 우리 문이 열렸어요!`);
+          au.equip();
+          if (au._gate && au._gate('gateOpen', 300)) au._noise({ type: 'lowpass', freq: 260, freqTo: 90, dur: 0.4, gain: 0.24 });
+          break;
+        }
+        case 'gateClose':
+          this.stageInfo?.setGate?.(ev.penIdx, false);
+          if (au._gate && au._gate('gateClose', 200)) au._noise({ type: 'lowpass', freq: 200, freqTo: 120, dur: 0.2, gain: 0.18 });
+          break;
+        case 'keyUsed': ui.toast(`🔑 보안 열쇠 사용! (남은 열쇠 ${ev.keys}개)`); break;
+        case 'keyDrop':
+          if (!this.keyViews.has(ev.id)) this.addKeyView({ id: ev.id, x: ev.x, z: ev.z });
+          ui.toast('🔑 황금 보안 열쇠가 떨어졌어요!');
+          break;
+        case 'keyPickup': ui.toast(`🔑 보안 열쇠 획득! (보유 ${ev.keys}개)`); au.heal(); break;
+        case 'dinoRoar': {
+          if (au._gate && au._gate('dinoRoar', 500)) {
+            au._noise({ type: 'lowpass', freq: 380, freqTo: 120, dur: 0.85, gain: 0.5, attack: 0.06 });
+            au._tone({ type: 'sawtooth', freq: 86, freqTo: 46, dur: 0.8, gain: 0.3, lp: 420, attack: 0.06 });
+          }
+          ui.toast('🦖 공룡이 우리 밖으로 나왔어요!!');
+          this.addShake(0.3);
+          break;
+        }
+        case 'dinoEat': {
+          if (au._gate && au._gate('dinoEat', 400)) {
+            au._noise({ type: 'bandpass', freq: 320, freqTo: 140, q: 1.2, dur: 0.22, gain: 0.4 });
+            au._tone({ type: 'sine', freq: 70, freqTo: 38, dur: 0.24, gain: 0.45 });
+          }
+          break;
+        }
+        case 'doctorCalled': ui.infoPopup(ev.x, 1.7, ev.z, '👨‍⚕️ 의사 출동!', 'info'); break;
         case 'blast': case 'comboEnd': case 'flee': case 'wakeup': case 'reviveAll': case 'skin': case 'stage': break;
       }
     }
@@ -2108,7 +2314,7 @@ export class Game {
   }
 
   updateHandTool(realDt) {
-    const show = this.viewMode === 'third';
+    const show = this.viewMode === 'third' && !(this._camDist3 !== undefined && this._camDist3 < 0.95);
     this.handTool.root.visible = show;
     this.playerView.root.visible = show;
     this.viewModel.root.visible = !show;
@@ -2144,7 +2350,7 @@ export class Game {
   syncDummyViews(dt) {
     let anyBurning = false;
     const pl = this.sandbox.player;
-    for (const dm of this.sandbox.dummies) {
+    for (const dm of this.sandbox.allHumans()) {
       const view = this.dummyViews.get(dm.id);
       if (!view) continue;
       // 원거리 LOD: 멀리서 지친(포즈 상태) 더미는 AI·포즈가 그대로인 프레임에 뷰 동기화·표정/틴트·파티클을 생략
@@ -2312,6 +2518,10 @@ export class Game {
     this.updateRemoteAvatars(realDt);
     this.updateLions(realDt);
     this.updatePlayerHazard(realDt);
+    // 공룡 · 헬리콥터 · 열쇠 드롭 · 우리 문 상호작용 프롬프트
+    this.updateStageExtras(realDt);
+    this._nearGate = this.getNearGate();
+    if (this.ui && this.ui.refreshInteract) this.ui.refreshInteract();
 
     // 그림자 태양이 플레이어를 따라가게
     const pl = this.sandbox.player;

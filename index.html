@@ -11,7 +11,7 @@
 <meta name="theme-color" content="#7cc0f2" />
 <meta name="description" content="공원에서 움직이는 더미들을 17종 무기와 재해로 날려버리는 3인칭 3D 래그돌 샌드박스 게임." />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E💥%3C/text%3E%3C/svg%3E" />
-<link rel="stylesheet" href="./styles.css?v=5" />
+<link rel="stylesheet" href="./styles.css?v=6" />
 </head>
 <body>
 <div id="app">
@@ -59,6 +59,11 @@
     </div>
     <div class="hud-row2">
       <button id="stage-btn" class="chip stage-chip" aria-label="맵 전환"><span id="stage-emoji">🌳</span><span id="stage-name">공원</span><i>▾</i></button>
+      <div id="wanted-wrap" class="wanted-wrap hidden" aria-label="지명수배">
+        <span id="wanted-stars" class="wanted-stars">☆☆☆☆☆☆☆☆☆☆</span>
+        <b id="wanted-num">★0</b>
+      </div>
+      <div id="key-pill" class="pill key-pill hidden" title="보유한 보안 열쇠"><span>🔑</span><b id="key-val">0</b></div>
       <div id="hp-wrap">
         <div id="hp-bar">
           <div id="hp-fill"></div>
@@ -134,6 +139,7 @@
   </div>
 
   <!-- 하단 도구 바 -->
+  <button id="btn-interact" class="interact-btn hidden" aria-label="우리 문 열기"><span id="interact-label">🚪 문 열기</span></button>
   <footer id="toolbar-wrap"><div id="toolbar"></div></footer>
 
   <!-- 상점/방/더미 시트 -->
@@ -206,6 +212,10 @@
         <div class="set-main"><b>🔢 숫자 표시</b><small>데미지·코인처럼 화면에 뜨는 숫자 팝업을 보여 줍니다</small></div>
         <button id="set-numbers" class="switch" role="switch" aria-checked="true" aria-label="숫자 표시"><i></i></button>
       </div>
+      <div class="set-row">
+        <div class="set-main"><b>🚨 경찰·군인 출동</b><small>도시에서 더미를 KO하면 지명수배가 오르고 경찰·특수경찰·군인·헬기·특수부대·특수미군이 출동합니다. 끄면 바로 철수합니다</small></div>
+        <button id="set-wanted" class="switch" role="switch" aria-checked="true" aria-label="경찰·군인 출동"><i></i></button>
+      </div>
     </div>
   </section>
 
@@ -215,6 +225,6 @@
     <div class="load-sub">공원 준비 중…</div>
   </div>
 </div>
-<script type="module" src="./src/main.js?v=5"></script>
+<script type="module" src="./src/main.js?v=6"></script>
 </body>
 </html>

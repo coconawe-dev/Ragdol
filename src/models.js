@@ -1,6 +1,6 @@
 // models.js — 3D 휴먼 모델(스킨·히어로·표정·재질 틴트) + 손에 든 무기 모델(3인칭) + 1인칭 뷰모델
 import * as THREE from '../vendor/three.module.js';
-import { SKINS, SKIN_LOOKS } from './config.js?v=5';
+import { SKINS, SKIN_LOOKS } from './config.js?v=6';
 
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
 const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3();
@@ -115,6 +115,45 @@ function dummyTemplate(skinId) {
     coreRing.position.set(0, 0.05, torsoZ(0.05) + 0.006); deco.add(coreRing);
     const core = mk(new THREE.SphereGeometry(0.055 * R, 14, 12), 'cyanBasic', 'coreMesh'); core.castShadow = false;
     core.position.set(0, 0.05, torsoZ(0.05) + 0.01); core.scale.set(1, 1, 0.5); deco.add(core);
+  } else if (look.style) {
+    // ── 특수 인물(경찰·특수경찰·군인·특수부대·특수미군·의사·보안요원) 가슴 장식 ──
+    const style = look.style;
+    const addBox = (w, h, d, matKey, x, y, z) => { const m = mk(new THREE.BoxGeometry(w, h, d), matKey); m.castShadow = false; m.position.set(x, y, z); deco.add(m); return m; };
+    const addCyl = (r0, matKey, x, y, z) => { const m = mk(new THREE.CylinderGeometry(r0, r0, 0.02, 16), matKey); m.castShadow = false; m.rotation.x = Math.PI / 2; m.position.set(x, y, z); deco.add(m); return m; };
+    const front = torsoZ(0.07);
+    if (style === 'police' || style === 'security') {
+      addBox(0.4 * R, 0.3 * R, 0.36 * R, 'joint', 0, 0.07, 0); // 경비 조끼
+      addCyl(0.05, 'accent', 0.1, 0.13, front + 0.012);        // 가슴 배지
+      addCyl(0.05, 'accent', -0.1, 0.13, front + 0.012);
+      addBox(0.34 * R, 0.05 * R, 0.375 * R, 'white', 0, -0.02, 0); // 반사띠
+    } else if (style === 'swat') {
+      addBox(0.42 * R, 0.34 * R, 0.37 * R, 'joint', 0, 0.06, 0);
+      for (let k = -1; k <= 1; k++) addBox(0.09, 0.11, 0.04, 'pad', k * 0.12, 0.02, front + 0.03); // 전술 파우치
+      addBox(0.12, 0.05, 0.03, 'white', 0.1, 0.19, front + 0.02); // SWAT 패치
+    } else if (style === 'soldier') {
+      addBox(0.42 * R, 0.32 * R, 0.37 * R, 'joint', 0, 0.06, 0);
+      for (let k = -1; k <= 1; k++) addBox(0.085, 0.14, 0.04, 'pad', k * 0.12, 0.0, front + 0.03);
+      addBox(0.09, 0.06, 0.03, 'accent', -0.11, 0.18, front + 0.02); // 깃발 패치
+    } else if (style === 'special') {
+      addBox(0.42 * R, 0.34 * R, 0.37 * R, 'joint', 0, 0.06, 0);
+      addCyl(0.045, 'accent', 0, 0.1, front + 0.03); // 야시경 전술등
+      for (let k = -1; k <= 1; k++) addBox(0.08, 0.1, 0.04, 'pad', k * 0.14, 0.0, front + 0.03);
+    } else if (style === 'usforce') {
+      addBox(0.42 * R, 0.34 * R, 0.37 * R, 'joint', 0, 0.06, 0);
+      // 미국 성조기 색 포인트 패치 (파란 별밭 + 빨간 줄무늬)
+      addBox(0.13, 0.09, 0.03, 'white', -0.1, 0.17, front + 0.025);
+      addBox(0.13, 0.03, 0.035, 'red', -0.1, 0.185, front + 0.028);
+      addBox(0.13, 0.03, 0.035, 'red', -0.1, 0.155, front + 0.028);
+      addBox(0.05, 0.05, 0.04, 'joint', -0.14, 0.18, front + 0.032);
+      for (let k = -1; k <= 1; k++) addBox(0.085, 0.13, 0.04, 'pad', k * 0.12, -0.02, front + 0.03);
+    } else if (style === 'doctor') {
+      // 흰 가운 + 빨간 십자 마크 + 청진기
+      addBox(0.07, 0.2, 0.02, 'red', 0, 0.11, front + 0.014);
+      addBox(0.2, 0.07, 0.02, 'red', 0, 0.11, front + 0.014);
+      addBox(0.03, 0.28, 0.02, 'joint', 0.02, 0.02, front + 0.012);
+      const scope = mk(new THREE.TorusGeometry(0.06, 0.012, 6, 14), 'joint'); scope.castShadow = false; scope.position.set(-0.13, 0.06, front + 0.01); deco.add(scope);
+      addBox(0.05, 0.06, 0.06, 'joint', -0.13, -0.03, front + 0.03); // 구급 가방 고리
+    }
   }
 
   // 골반(반바지 톤) · 목
@@ -168,6 +207,39 @@ function dummyTemplate(skinId) {
     for (const sx of [-1, 1]) {
       const ear = mk(new THREE.CylinderGeometry(0.055, 0.055, 0.05, 10), 'pad'); ear.castShadow = false;
       ear.rotation.z = Math.PI / 2; ear.position.set(sx * 0.19, 0.02, 0); head.add(ear);
+    }
+  } else if (look.style) {
+    // ── 특수 인물 모자·헬멧·마스크 ──
+    const style = look.style;
+    const hb = (geo, matKey, x, y, z, sx = 1, sy = 1, sz = 1) => { const m = mk(geo, matKey); m.castShadow = false; m.position.set(x, y, z); m.scale.set(sx, sy, sz); head.add(m); return m; };
+    if (style === 'police' || style === 'security') {
+      const capM = style === 'police' ? 'pad' : 'joint';
+      hb(new THREE.CylinderGeometry(0.205, 0.245, 0.13, 22), capM, 0, 0.135, 0);
+      hb(new THREE.BoxGeometry(0.32, 0.028, 0.2), 'joint', 0, 0.085, 0.2).rotation.x = 0.12; // 챙
+      hb(new THREE.SphereGeometry(0.045, 10, 8), 'accent', 0, 0.15, 0.205, 1, 1, 0.35);  // 모자 배지
+      if (style === 'police') hb(new THREE.CylinderGeometry(0.052, 0.052, 0.018, 16), 'white', 0, 0.245, 0).rotation.x = 0;
+      hb(new THREE.CylinderGeometry(0.07, 0.07, 0.05, 12), 'accent', 0.24, 0.06, 0.04).rotation.z = Math.PI / 2; // 어깨 무전기
+    } else if (style === 'swat' || style === 'soldier' || style === 'special' || style === 'usforce') {
+      const helmR = style === 'swat' ? 0.258 : 0.25;
+      hb(new THREE.SphereGeometry(helmR, 22, 14), style === 'swat' ? 'pad' : (style === 'usforce' ? 'pad' : 'pad'), 0, 0.075, -0.01, 1, 0.9, 1.05);
+      hb(new THREE.TorusGeometry(helmR * 0.99, 0.02, 8, 26), 'joint', 0, 0.075, -0.01).rotation.x = Math.PI / 2;
+      if (style === 'swat' || style === 'special') {
+        hb(new THREE.BoxGeometry(0.3, 0.075, 0.05), 'visorBasic', 0, 0.05, 0.19); // 고글/바이저
+      }
+      if (style === 'special') {
+        hb(new THREE.BoxGeometry(0.16, 0.055, 0.09), 'joint', 0, 0.19, 0.17);
+        for (const sx of [-1, 1]) { const len = hb(new THREE.CylinderGeometry(0.032, 0.032, 0.09, 10), 'accent', sx * 0.05, 0.19, 0.23); len.rotation.x = Math.PI / 2; }
+      }
+      if (style === 'usforce') {
+        hb(new THREE.BoxGeometry(0.07, 0.05, 0.02), 'red', 0.12, 0.19, 0.2);
+        hb(new THREE.BoxGeometry(0.07, 0.05, 0.02), 'white', 0.12, 0.16, 0.2);
+      }
+      if (style === 'soldier') hb(new THREE.BoxGeometry(0.06, 0.06, 0.02), 'accent', 0, 0.2, 0.22);
+    } else if (style === 'doctor') {
+      hb(new THREE.CylinderGeometry(0.2, 0.235, 0.11, 22), 'white', 0, 0.15, 0);
+      hb(new THREE.BoxGeometry(0.07, 0.07, 0.02), 'red', 0, 0.15, 0.225);
+      hb(new THREE.BoxGeometry(0.16, 0.022, 0.02), 'red', 0, 0.155, 0.225);
+      hb(new THREE.BoxGeometry(0.23, 0.1, 0.06), 'white', 0, -0.055, 0.19); // 마스크
     }
   }
 
@@ -969,4 +1041,257 @@ export class LionView {
     this.tail.rotation.y = Math.sin(ph * 0.8 + 1) * 0.5;
     this.tail.rotation.x = Math.sin(ph * 0.5) * 0.12;
   }
+}
+
+// ── 🦖 육식공룡 3D 뷰 (쥬라기 공원 우리 — 종별 절차 생성 관절 모델) ──────────
+// sp: DINO_SPECIES 항목 { id, feature, color, belly, accent, scale }
+export class DinoView {
+  constructor(scene, sp) {
+    this.scene = scene;
+    this.sp = sp;
+    this.time = 0;
+    const bodyMat = new THREE.MeshStandardMaterial({ color: sp.color, roughness: 0.78, metalness: 0.04 });
+    const bellyMat = new THREE.MeshStandardMaterial({ color: sp.belly, roughness: 0.82 });
+    const accentMat = new THREE.MeshStandardMaterial({ color: sp.accent, roughness: 0.7 });
+    const darkMat = new THREE.MeshStandardMaterial({ color: 0x1d1d22, roughness: 0.6 });
+    const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf5f0e0, roughness: 0.5, emissive: 0xfff1c8, emissiveIntensity: 0.25 });
+    const eyeMat = new THREE.MeshStandardMaterial({ color: sp.feature === 'drex' ? 0xff3b30 : 0xffd23f, emissive: sp.feature === 'drex' ? 0x7a0f0a : 0x664400, emissiveIntensity: 0.9 });
+    this.mats = { bodyMat, bellyMat, accentMat };
+    const cast = (m) => { m.castShadow = true; m.receiveShadow = true; return m; };
+    const feat = sp.feature || 'rex';
+    const longSnout = feat === 'longsnout';
+    const smallArms = feat === 'rex' || feat === 'giga' || feat === 'carno';
+    const bigArms = feat === 'indominus' || feat === 'drex' || feat === 'raptor';
+
+    const root = new THREE.Group(); this.root = root;
+    const body = new THREE.Group(); body.position.y = 1.45; root.add(body); this.body = body;
+
+    // 몸통 (앞 +Z)
+    const torso = cast(new THREE.Mesh(new THREE.CapsuleGeometry(0.56, 1.5, 6, 14), bodyMat));
+    torso.rotation.x = Math.PI / 2; torso.position.set(0, 0.05, 0); body.add(torso);
+    const belly = cast(new THREE.Mesh(new THREE.CapsuleGeometry(0.46, 1.35, 5, 12), bellyMat));
+    belly.rotation.x = Math.PI / 2; belly.position.set(0, -0.16, 0.05); belly.scale.set(0.92, 1, 0.85); body.add(belly);
+    const chestM = cast(new THREE.Mesh(new THREE.SphereGeometry(0.62, 14, 12), bodyMat));
+    chestM.position.set(0, 0.08, 0.78); chestM.scale.set(1, 1.02, 1.05); body.add(chestM);
+
+    // 목 + 머리
+    const neck = new THREE.Group(); neck.position.set(0, 0.3, 1.25); body.add(neck); this.neck = neck;
+    const neckLen = feat === 'raptor' ? 0.75 : feat === 'drex' ? 0.55 : 0.62;
+    const neckM = cast(new THREE.Mesh(new THREE.CapsuleGeometry(0.33, neckLen, 5, 12), bodyMat));
+    neckM.rotation.x = 1.05; neckM.position.set(0, 0.28, 0.22); neck.add(neckM);
+    const head = new THREE.Group(); head.position.set(0, 0.56, 0.52); neck.add(head); this.head = head;
+    const headScale = feat === 'rex' ? 1.28 : feat === 'drex' ? 1.45 : feat === 'indominus' ? 1.15 : feat === 'carno' ? 1.1 : feat === 'raptor' ? 0.92 : 1.0;
+    const hs = headScale;
+    const skull = cast(new THREE.Mesh(new THREE.SphereGeometry(0.36, 14, 12), bodyMat));
+    skull.position.set(0, 0.08, 0.05); skull.scale.set(0.95 * (longSnout ? 0.7 : 1), 0.9 * hs, 1.05 * hs); head.add(skull);
+    const snoutLen = longSnout ? 0.95 : feat === 'raptor' ? 0.42 : 0.56 * hs;
+    const snoutW = longSnout ? 0.24 : 0.3 * (feat === 'raptor' ? 0.8 : 1);
+    const snout = cast(new THREE.Mesh(new THREE.BoxGeometry(snoutW, 0.26 * hs, snoutLen), bodyMat));
+    snout.position.set(0, 0.02, 0.3 + snoutLen * 0.35); head.add(snout);
+    if (longSnout) {
+      const snoutTip = cast(new THREE.Mesh(new THREE.SphereGeometry(0.17, 10, 8), bodyMat));
+      snoutTip.position.set(0, 0.02, 0.3 + snoutLen * 0.85); snoutTip.scale.set(1.1, 0.85, 1.15); head.add(snoutTip);
+    }
+    // 아래턱 (열고 닫기 + 물기/먹기)
+    const jaw = new THREE.Group(); jaw.position.set(0, -0.1, 0.12); head.add(jaw); this.jaw = jaw;
+    const jawM = cast(new THREE.Mesh(new THREE.BoxGeometry(snoutW * 0.9, 0.14 * hs, snoutLen * 0.95), bellyMat));
+    jawM.position.set(0, -0.03, 0.16 + snoutLen * 0.35); jaw.add(jawM);
+    // 이빨
+    for (let k = 0; k < 6; k++) {
+      const z = 0.22 + (k / 5) * (snoutLen * 0.85);
+      for (const sx of [-1, 1]) {
+        const tooth = new THREE.Mesh(new THREE.ConeGeometry(0.035, 0.15, 5), whiteMat);
+        tooth.position.set(sx * snoutW * 0.42, -0.09, z); tooth.rotation.x = Math.PI; head.add(tooth);
+        const tooth2 = new THREE.Mesh(new THREE.ConeGeometry(0.03, 0.12, 5), whiteMat);
+        tooth2.position.set(sx * snoutW * 0.38, 0.04, z); jaw.add(tooth2);
+      }
+    }
+    // 눈
+    for (const sx of [-1, 1]) {
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.065, 10, 8), eyeMat);
+      eye.position.set(sx * 0.26 * (longSnout ? 0.8 : 1), 0.16 * hs, 0.16); head.add(eye);
+    }
+    // 종별 머리 장식
+    if (feat === 'horns') { // 카르노타우루스: 눈 위 뿔 2개
+      for (const sx of [-1, 1]) {
+        const horn = cast(new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.42, 8), accentMat));
+        horn.position.set(sx * 0.2, 0.36, 0.12); horn.rotation.x = -0.7; head.add(horn);
+      }
+    } else if (feat === 'crest') { // 알로사우루스: 눈 위 머리 볏
+      for (const sx of [-1, 1]) {
+        const crest = cast(new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.34, 6), accentMat));
+        crest.position.set(sx * 0.16, 0.03, -0.06); crest.rotation.x = -0.35; crest.scale.set(0.6, 1, 1.1); head.add(crest);
+      }
+    } else if (feat === 'frill') { // 딜로포사우루스: 목 프릴(목 둘레 부채 — 먹이/위협 때 펼침)
+      const frill = new THREE.Group(); frill.position.set(0, 0.1, -0.1); head.add(frill); this.frill = frill;
+      const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.62, 0.06, 18), new THREE.MeshStandardMaterial({ color: sp.accent, roughness: 0.7, emissive: 0x3a0f0a, emissiveIntensity: 0.35 }));
+      disc.rotation.x = Math.PI / 2; frill.add(disc);
+      frill.scale.setScalar(0.55);
+    } else if (feat === 'indominus') { // 등 가시 + 이마 뿔
+      for (let k = 0; k < 4; k++) { const spike = cast(new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.3, 6), accentMat)); spike.position.set(0, 0.38, -0.1 - k * 0.14); head.add(spike); }
+      const horn = cast(new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.24, 6), accentMat)); horn.position.set(0, 0.4, 0.06); head.add(horn);
+    } else if (feat === 'drex') { // 기괴하게 찌그러진 두개골 — 이마 돌기와 비대칭 턱
+      const lump = cast(new THREE.Mesh(new THREE.DodecahedronGeometry(0.3, 0), bodyMat)); lump.position.set(0.08, 0.34, 0.02); lump.scale.set(1, 0.8, 1); head.add(lump);
+      const lump2 = cast(new THREE.Mesh(new THREE.DodecahedronGeometry(0.2, 0), accentMat)); lump2.position.set(-0.15, 0.3, 0.1); head.add(lump2);
+      const horn2 = cast(new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.36, 6), accentMat)); horn2.position.set(-0.18, 0.42, 0.02); horn2.rotation.z = 0.4; head.add(horn2);
+    }
+
+    // 등 장식
+    if (feat === 'sail') { // 스피노사우루스: 등 돛
+      const sail = new THREE.Group(); body.add(sail);
+      for (let k = 0; k < 6; k++) {
+        const h = 0.62 + Math.sin((k / 5) * Math.PI) * 0.55;
+        const spike = cast(new THREE.Mesh(new THREE.ConeGeometry(0.26, h, 4), accentMat));
+        spike.position.set(0, 0.55 + h * 0.35, 0.62 - k * 0.3); spike.rotation.x = 0; spike.scale.set(0.22, 1, 1); sail.add(spike);
+      }
+    } else if (feat === 'giga' || feat === 'indominus' || feat === 'drex' || feat === 'rex') {
+      const n = feat === 'drex' ? 7 : 5;
+      for (let k = 0; k < n; k++) {
+        const spike = cast(new THREE.Mesh(new THREE.ConeGeometry(0.1, feat === 'drex' ? 0.42 : 0.28, 6), accentMat));
+        spike.position.set(0, 0.58, 0.85 - k * 0.36); body.add(spike);
+      }
+    } else if (feat === 'raptor') {
+      for (let k = 0; k < 3; k++) { const spike = cast(new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.2, 6), accentMat)); spike.position.set(0, 0.5, 0.4 - k * 0.4); body.add(spike); }
+    }
+
+    // 꼬리
+    const tail = new THREE.Group(); tail.position.set(0, 0.1, -0.95); body.add(tail); this.tail = tail;
+    const t1 = cast(new THREE.Mesh(new THREE.CapsuleGeometry(0.36, 1.0, 4, 10), bodyMat)); t1.rotation.x = Math.PI / 2; t1.position.set(0, 0, -0.55); tail.add(t1);
+    const tailTip = new THREE.Group(); tailTip.position.set(0, 0, -1.15); tail.add(tailTip); this.tailTip = tailTip;
+    const t2Len = feat === 'raptor' ? 1.4 : 1.1;
+    const t2 = cast(new THREE.Mesh(new THREE.CapsuleGeometry(0.22, t2Len, 4, 8), bodyMat)); t2.rotation.x = Math.PI / 2; t2.position.set(0, 0, -t2Len * 0.55); tailTip.add(t2);
+    const t3 = cast(new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.8, 8), bodyMat)); t3.rotation.x = -Math.PI / 2; t3.position.set(0, 0, -t2Len - 0.35); tailTip.add(t3);
+
+    // 다리 (두 발 — 공룡형) — 몸통 뒤/옆에 붙인다
+    this.legs = [];
+    for (const sx of [-1, 1]) {
+      const hip = new THREE.Group(); hip.position.set(sx * 0.44, -0.02, 0.05); body.add(hip);
+      const thigh = cast(new THREE.Mesh(new THREE.CapsuleGeometry(0.3, 0.55, 5, 10), bodyMat)); thigh.position.set(0, -0.35, 0.02); hip.add(thigh);
+      const shin = new THREE.Group(); shin.position.set(0, -0.72, 0); hip.add(shin);
+      const shinM = cast(new THREE.Mesh(new THREE.CapsuleGeometry(0.2, 0.5, 4, 8), bellyMat)); shinM.position.set(0, -0.32, 0); shin.add(shinM);
+      const foot = cast(new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.14, 0.56), bodyMat)); foot.position.set(0, -0.64, 0.16); shin.add(foot);
+      for (let c = 0; c < 3; c++) { const claw = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.14, 5), whiteMat); claw.position.set((c - 1) * 0.11, -0.66, 0.44); claw.rotation.x = 1.4; shin.add(claw); }
+      this.legs.push({ hip, shin });
+    }
+
+    // 앞발 (티라노·기가 등은 아주 작게, 인도미누스·D-렉스·랩터는 길게)
+    this.arms = [];
+    for (const sx of [-1, 1]) {
+      const sh = new THREE.Group(); sh.position.set(sx * 0.56, 0.05, 0.95); body.add(sh);
+      const armLen = bigArms ? (feat === 'drex' ? 0.95 : feat === 'indominus' ? 0.8 : 0.55) : 0.34;
+      const armM = cast(new THREE.Mesh(new THREE.CapsuleGeometry(bigArms ? 0.13 : 0.09, armLen, 4, 8), bodyMat));
+      armM.position.set(0, -armLen * 0.5, 0.06); armM.rotation.x = 0.45; sh.add(armM);
+      const claw = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.22, 5), whiteMat);
+      claw.position.set(0, -armLen - 0.05, 0.2); claw.rotation.x = 1.5; sh.add(claw);
+      this.arms.push(sh);
+    }
+
+    root.scale.setScalar(sp.scale);
+    scene.add(root);
+  }
+
+  update(dt, dn) {
+    this.time += dt;
+    const t = this.time;
+    this.root.position.set(dn.x, 0, dn.z);
+    this.root.rotation.y = dn.yaw;
+    const ph = dn.phase || 0;
+    const anim = dn.anim || 'idle';
+    const run = anim === 'run' ? 1 : anim === 'walk' ? 0.5 : 0;
+    const sw = anim === 'idle' ? 0 : (0.35 + run * 0.5);
+    // 다리 걸음
+    const s0 = Math.sin(ph), s1 = Math.sin(ph + Math.PI);
+    this.legs[0].hip.rotation.x = s0 * sw;
+    this.legs[1].hip.rotation.x = s1 * sw;
+    this.legs[0].shin.rotation.x = Math.max(0, -Math.cos(ph)) * sw * 0.9 + run * 0.15;
+    this.legs[1].shin.rotation.x = Math.max(0, -Math.cos(ph + Math.PI)) * sw * 0.9 + run * 0.15;
+    // 몸통 흔들림
+    this.body.position.y = 1.45 + Math.abs(Math.sin(ph)) * 0.06 * run + Math.sin(t * 1.6) * 0.02;
+    this.body.rotation.x = run * 0.06 + Math.sin(ph * 2) * 0.02 * run;
+    // 목·머리 기본 자세 + 포효/물기/먹기
+    let jawOpen = 0.03, headPitch = 0.06, headYaw = Math.sin(t * 0.8) * 0.06, neckPitch = 0, frill = 0.55;
+    const roar = dn.roarT > 0 ? Math.min(1, dn.roarT / 0.4) : 0;
+    if (roar > 0) { jawOpen = 0.42 * roar; headPitch = -0.35 * roar; neckPitch = -0.25 * roar; frill = 1; }
+    if (anim === 'bite' || dn.state === 'bite') {
+      const k = Math.max(0, Math.min(1, (dn.biteT || 0.42) / 0.42));
+      const lunge = Math.sin((1 - k) * Math.PI);
+      jawOpen = 0.1 + 0.55 * lunge; headPitch = 0.35 * lunge; neckPitch = 0.3 * lunge; frill = 1;
+    }
+    if (anim === 'eat') {
+      jawOpen = 0.3 + Math.sin(t * 16) * 0.22;
+      headPitch = 0.28 + Math.sin(t * 8) * 0.08;
+      headYaw = Math.sin(t * 17) * 0.55;
+      neckPitch = 0.22;
+      frill = 1;
+    }
+    this.jaw.rotation.x = jawOpen;
+    this.head.rotation.x = headPitch;
+    this.head.rotation.y = headYaw;
+    this.neck.rotation.x = neckPitch + Math.sin(t * 1.1) * 0.02;
+    if (this.frill) this.frill.scale.setScalar(frill);
+    // 꼬리 흔들
+    this.tail.rotation.y = Math.sin(ph * 0.5 + t * 0.8) * (0.12 + run * 0.18);
+    this.tail.rotation.x = Math.sin(t * 1.3) * 0.04 + run * 0.08;
+    this.tailTip.rotation.y = Math.sin(ph * 0.5 + t * 0.8 + 0.6) * (0.15 + run * 0.2);
+    // 앞발 흔들
+    for (let i = 0; i < this.arms.length; i++) this.arms[i].rotation.x = Math.sin(t * 2 + i * 3) * 0.08 - (anim === 'eat' ? 0.3 : 0);
+  }
+
+  dispose() {
+    this.scene.remove(this.root);
+    this.root.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
+    for (const m of Object.values(this.mats)) m.dispose();
+  }
+}
+
+// ── 🚁 헬리콥터 3D 뷰 (지명수배 별 5 이상 — 선회 + 스포트라이트) ──────────────
+export class HeliView {
+  constructor(scene) {
+    this.scene = scene;
+    this.root = new THREE.Group();
+    const bodyMat = new THREE.MeshStandardMaterial({ color: 0x2f3b32, roughness: 0.55, metalness: 0.35 });
+    const darkMat = new THREE.MeshStandardMaterial({ color: 0x1b2020, roughness: 0.5, metalness: 0.4 });
+    const glassMat = new THREE.MeshStandardMaterial({ color: 0x9fd8ff, roughness: 0.1, metalness: 0.3, transparent: true, opacity: 0.75 });
+    const cast = (m) => { m.castShadow = true; return m; };
+    const body = cast(new THREE.Mesh(new THREE.CapsuleGeometry(1.0, 2.6, 6, 14), bodyMat));
+    body.rotation.x = Math.PI / 2; body.scale.set(1, 1, 0.88); this.root.add(body);
+    const cabin = new THREE.Mesh(new THREE.SphereGeometry(0.85, 14, 12), glassMat);
+    cabin.position.set(0, 0.15, 1.5); cabin.scale.set(0.95, 0.8, 1.15); this.root.add(cabin);
+    const boom = cast(new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.32, 3.6, 10), bodyMat));
+    boom.rotation.x = Math.PI / 2; boom.position.set(0, 0.2, -3.1); this.root.add(boom);
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.1, 0.9), darkMat); fin.position.set(0, 0.65, -4.85); this.root.add(fin);
+    // 메인 로터
+    this.rotor = new THREE.Group(); this.rotor.position.set(0, 0.95, 0); this.root.add(this.rotor);
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.5, 8), darkMat); mast.position.y = -0.25; this.rotor.add(mast);
+    for (let i = 0; i < 4; i++) {
+      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.04, 5.4), darkMat);
+      blade.rotation.y = (i * Math.PI) / 2; blade.position.set(0, 0, 0); blade.translateZ(2.7);
+      this.rotor.add(blade);
+    }
+    // 테일 로터
+    this.tailRotor = new THREE.Group(); this.tailRotor.position.set(0.2, 0.65, -4.85); this.root.add(this.tailRotor);
+    for (let i = 0; i < 2; i++) { const b = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1.3, 0.14), darkMat); b.rotation.x = (i * Math.PI) / 2; this.tailRotor.add(b); }
+    // 착륙 스키드
+    for (const sx of [-1, 1]) {
+      const skid = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.8, 6), darkMat); skid.rotation.x = Math.PI / 2; skid.position.set(sx * 0.8, -0.95, 0.2); this.root.add(skid);
+      for (const sz of [-0.8, 0.9]) { const strut = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.6, 0.07), darkMat); strut.position.set(sx * 0.75, -0.65, sz); this.root.add(strut); }
+    }
+    // 스포트라이트 빛기둥 (아래로 비추는 반투명 원뿔)
+    const beamMat = new THREE.MeshBasicMaterial({ color: 0xfff4c0, transparent: true, opacity: 0.12, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
+    const beam = new THREE.Mesh(new THREE.ConeGeometry(2.4, 11, 16, 1, true), beamMat);
+    beam.position.set(0, -6.6, 0.6); beam.rotation.x = Math.PI; this.root.add(beam); this.beam = beam;
+    this.light = new THREE.PointLight(0xfff1c0, 0, 0, 1);
+    this.root.add(this.light);
+    this.root.scale.setScalar(1.35);
+    scene.add(this.root);
+  }
+  update(dt, h) {
+    this.root.position.set(h.x, h.y, h.z);
+    this.root.rotation.y = h.yaw;
+    this.root.rotation.z = Math.sin(h.t * 0.9) * 0.08;
+    this.root.rotation.x = -0.06;
+    this.rotor.rotation.y += dt * 34;
+    this.tailRotor.rotation.x += dt * 46;
+  }
+  dispose() { this.scene.remove(this.root); this.root.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); }); }
 }

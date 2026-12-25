@@ -147,6 +147,46 @@ export function writeHumanPose(rd, o = {}) {
   applyNodes(rd, L, x, y, z, yaw);
 }
 
+// ── 무릎 굽혀 치료하기 (의사·구급요원) ───────────────────────
+// o = { x, y, z, yaw, time, work(0..1: 팔을 앞뒤로 움직이는 치료 동작) }
+export function writeKneelPose(rd, o = {}) {
+  const x = o.x || 0, y = o.y || 0, z = o.z || 0, yaw = o.yaw || 0;
+  const time = o.time || 0;
+  const work = o.work !== undefined ? o.work : 0.5 + 0.5 * Math.sin(time * 7.5);
+  const sway = Math.sin(time * 2.6) * 0.015;
+  const pelvis = [sway, 0.5 + Math.sin(time * 2.2) * 0.012, -0.06];
+  const chest = [sway * 0.5, pelvis[1] + 0.34, 0.16];
+  const neck = [chest[0], chest[1] + 0.16, 0.25];
+  const head = [neck[0], neck[1] + 0.16, 0.34];
+  const leg = (side) => {
+    const geo = -side;
+    return {
+      hip: [pelvis[0] + geo * 0.14, pelvis[1] - 0.05, pelvis[2]],
+      knee: [geo * 0.17, 0.13, 0.33],
+      foot: [geo * 0.17, 0.1, -0.32],
+    };
+  };
+  const arm = (side) => {
+    const geo = -side;
+    const sh = [chest[0] + geo * 0.28, chest[1] + 0.03, chest[2] + 0.02];
+    const sw = 0.95 + work * 0.42 + (side > 0 ? 0.06 : -0.04);
+    const ed = limbDir(sw, 0.28, geo);
+    const elbow = [sh[0] + ed[0] * 0.31, Math.max(0.17, sh[1] + ed[1] * 0.31), sh[2] + ed[2] * 0.31];
+    const hd = limbDir(sw + 0.5, 0.2, geo);
+    const hand = [elbow[0] + hd[0] * 0.27, Math.max(0.1, elbow[1] + hd[1] * 0.27), elbow[2] + hd[2] * 0.27];
+    return { sh, elbow, hand };
+  };
+  const lL = leg(-1), lR = leg(1), aL = arm(-1), aR = arm(1);
+  const L = {
+    pelvis, chest, neck, head,
+    shoulderL: aL.sh, elbowL: aL.elbow, handL: aL.hand,
+    shoulderR: aR.sh, elbowR: aR.elbow, handR: aR.hand,
+    hipL: lL.hip, kneeL: lL.knee, footL: lL.foot,
+    hipR: lR.hip, kneeR: lR.knee, footR: lR.foot,
+  };
+  applyNodes(rd, L, x, y, z, yaw);
+}
+
 // ── 기어가기(양다리 골절/파손) ────────────────────────────────
 export function writeCrawlPose(rd, o = {}) {
   const x = o.x || 0, y = o.y || 0, z = o.z || 0, yaw = o.yaw || 0;

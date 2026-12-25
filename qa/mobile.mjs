@@ -214,7 +214,7 @@ const inView = (r, L) => !r || (r.l >= -1 && r.t >= -1 && r.r <= L.vw + 1 && r.b
   await p.tap('#stage-btn'); await p.waitForTimeout(400);
   await p.tap('#sheet .tabs button[data-tab="stages"]').catch(() => {}); await p.waitForTimeout(150);
   await p.tap('#sheet-body [data-act="stage"][data-id="park"]'); await p.waitForTimeout(1300);
-  check(await p.evaluate(() => __ragdol.sandbox.stage.id === 'park' && __ragdol.sandbox.dummies.length === 28), 'ipad: 터치로 공원 맵 복귀 (더미 28마리)');
+  check(await p.evaluate(() => __ragdol.sandbox.stage.id === 'park' && __ragdol.sandbox.dummies.length === 28 + __ragdol.sandbox.stage.cityPeople), `ipad: 터치로 공원 맵 복귀 (더미 ${await p.evaluate(() => __ragdol.sandbox.dummies.length)}마리 — 공원 28 + 도시 ${await p.evaluate(() => __ragdol.sandbox.stage.cityPeople)})`);
   console.log('INFO ipad-portrait ctx:', JSON.stringify(await p.evaluate(() => window.__ctxLog)));
   check(errs.length === 0, `ipad-portrait: 오류 0건 (${errs.length})`);
   await ctx.close();

@@ -1,8 +1,11 @@
 // layout.js — 스테이지별 순수 데이터(장애물·웨이포인트·스폰·파괴 가능 오브젝트). three.js 의존 없음
-import { STAGES } from './config.js?v=5';
-import { mulberry32, clamp } from './physics.js?v=5';
+import { STAGES } from './config.js?v=6';
+import { mulberry32, clamp } from './physics.js?v=6';
 
-// 원형 충돌체(플레이어·더미)를 경계와 장애물 밖으로 밀어낸다
+// 장애물의 대략 반경 — 원기둥은 o.r, 상자(o.box)는 외접 반지름
+function obsRadius(o) { return o.box ? Math.hypot(o.hw, o.hd) : o.r; }
+
+// 원형 충돌체(플레이어·더미)를 경계와 장애물 밖으로 밀어낸다 (원기둥 + 직사각 상자 장애물 지원)
 export function resolveCircle(x, z, r, obstacles, halfX, halfZ) {
   let px = clamp(x, -halfX + r, halfX - r);
   let pz = clamp(z, -halfZ + r, halfZ - r);
@@ -10,6 +13,28 @@ export function resolveCircle(x, z, r, obstacles, halfX, halfZ) {
     for (let it = 0; it < 2; it++) {
       for (let i = 0; i < obstacles.length; i++) {
         const o = obstacles[i];
+        if (o.enabled === false) continue;
+        if (o.box) {
+          // 원 ↔ 축 정렬 상자(AABB) 충돌
+          const cx = clamp(px, o.x - o.hw, o.x + o.hw);
+          const cz = clamp(pz, o.z - o.hd, o.z + o.hd);
+          const dx = px - cx, dz = pz - cz;
+          const d2 = dx * dx + dz * dz;
+          if (d2 >= r * r) continue;
+          if (d2 > 1e-8) {
+            const d = Math.sqrt(d2);
+            px = cx + (dx / d) * r; pz = cz + (dz / d) * r;
+          } else {
+            // 상자 안에 파고든 경우 가장 가까운 모서리로 밀어낸다
+            const dl = px - (o.x - o.hw), dr = (o.x + o.hw) - px, dt = pz - (o.z - o.hd), db = (o.z + o.hd) - pz;
+            const m = Math.min(dl, dr, dt, db);
+            if (m === dl) px = o.x - o.hw - r;
+            else if (m === dr) px = o.x + o.hw + r;
+            else if (m === dt) pz = o.z - o.hd - r;
+            else pz = o.z + o.hd + r;
+          }
+          continue;
+        }
         const dx = px - o.x, dz = pz - o.z;
         const rr = o.r + r;
         if (Math.abs(dx) > rr || Math.abs(dz) > rr) continue;
@@ -32,11 +57,30 @@ export function resolveCircle(x, z, r, obstacles, halfX, halfZ) {
 function distToObstacles(x, z, obstacles) {
   let best = Infinity;
   for (const o of obstacles) {
+    if (o.box || o.enabled === false) continue;
     const d = Math.hypot(x - o.x, z - o.z) - o.r;
     if (d < best) best = d;
   }
   return best;
 }
+
+// ── 맵 구역 상수 (공원 200m + 동쪽 도시 48m + 서쪽 쥬라기 공원 48m = 300m × 200m) ──
+export const WORLD_HALF_X = 150;
+export const CITY_ZONE = { x0: 102, x1: 149, z0: -98, z1: 98, roadZ0: -4.5, roadZ1: 4.5, streetX0: 118, streetX1: 124 };
+export const JURASSIC_ZONE = { x0: -149, x1: -102, z0: -98, z1: 98, pathZ0: -3, pathZ1: 3 };
+// 도시 구역 안인지 (지명수배는 도시에서 더미를 KO했을 때만 오른다)
+export function isCityZone(x, z) {
+  return x >= 101 && x <= WORLD_HALF_X && z >= -100 && z <= 100;
+}
+export function isJurassicZone(x, z) {
+  return x <= -101 && x >= -WORLD_HALF_X && z >= -100 && z <= 100;
+}
+
+// ── 쥬라기 공원 우리 배치(10개) ───────────────────────────────
+// 서쪽 구역(x -148..-104) 북쪽 절반(z -96..-8)에 2열 × 5줄 우리, 가운데 복도(x -128..-124)로 연결.
+const PEN_ROWS = [[-96, -80], [-78, -62], [-60, -44], [-42, -26], [-24, -8]];
+// 종 순서: 입구에 가까운 남쪽 줄부터 (티라노·스피노·랩터·바리오닉스·카르노·기가·알로·딜로, 가장 북쪽 두 우리가 잠긴 인도미누스/D-렉스)
+export const PEN_SPECIES_ORDER = ['trex', 'spino', 'raptor', 'baryonyx', 'carno', 'giga', 'allo', 'dilo', 'indominus', 'drex'];
 
 // ── 🌳 공원 (기본 맵, 200m × 200m) ───────────────────────────
 // 중앙 분수 광장(반지름 9.6m) · 십자 산책로 · 둘레 산책로(42m) 밖으로 200m 확장.
@@ -257,10 +301,130 @@ function buildPark() {
   for (let k = 0; k < 12; k++) { const a = (k * 30) * Math.PI / 180; trySpawn(Math.cos(a) * 86, Math.sin(a) * 86); }
   for (const d of [42, 58, 76, 92]) for (const [x, z] of [[-d, 0], [d, 0], [0, -d], [0, d]]) trySpawn(x, z);
 
+  // ══════════════════════════════════════════════════════════
+  // 🏙️ 도시 구역 (동쪽 x 102..149) — 건물 54채 · 도로 · 인도 · 횡단보도 · 신호등 · 사람 26명
+  // ══════════════════════════════════════════════════════════
+  const cityBuildings = [], cityLamps = [], signals = [], citySpawns = [], cityWaypoints = [];
+  {
+    const CZ = CITY_ZONE;
+    const blockDefs = [
+      { x0: 104, x1: 116, z0: -96, z1: -6.5, cols: 1, south: false },
+      { x0: 126, x1: 148, z0: -96, z1: -6.5, cols: 2, south: false },
+      { x0: 104, x1: 116, z0: 6.5, z1: 96, cols: 1, south: true },
+      { x0: 126, x1: 148, z0: 6.5, z1: 96, cols: 2, south: true },
+    ];
+    const palette = ['#b8b0a2', '#a8b6c6', '#c9a98a', '#9fb7a5', '#c4b7c9', '#d3c3a3', '#a9a5a0', '#8ea6b8', '#bfa48d', '#b2c1b0'];
+    const heights = [10, 15, 20, 25, 12, 17, 22, 13, 9];
+    let bi = 0;
+    for (let bIdx = 0; bIdx < blockDefs.length; bIdx++) {
+      const bd = blockDefs[bIdx];
+      const colXs = bd.cols === 1 ? [110.0] : [131.4, 141.6];
+      const hw = bd.cols === 1 ? 4.7 : 4.6;
+      const hd = 4.5;
+      for (let col = 0; col < colXs.length; col++) {
+        for (let r = 0; r < 9; r++) {
+          const z = bd.south ? (10.6 + r * 10.1) : (-92.0 + r * 10.1);
+          const h = heights[(r + col * 4 + bIdx * 3) % heights.length];
+          let color = palette[(r * 3 + col * 5 + bIdx) % palette.length];
+          if (bIdx === 0 && r === 4 && col === 0) color = '#3b5ba9'; // 경찰서 건물
+          if (bIdx === 2 && r === 6 && col === 0) color = '#c95050'; // 소방서 건물
+          const b = { x: colXs[col], z, hw, hd, h, color, tier: h <= 12 ? 0 : h <= 17 ? 1 : 2, seed: bi++ };
+          cityBuildings.push(b);
+          obstacles.push({ x: b.x, z: b.z, hw, hd, h, kind: 'building', box: true, r: 0 });
+        }
+      }
+    }
+    // 도시 가로등 (대로 양쪽 인도 + 남북 거리 양쪽)
+    const streetLamps = [];
+    for (const x of [106, 114, 128, 136, 144]) { streetLamps.push([x, -6.9], [x, 6.9]); }
+    for (const z of [-90, -75, -60, -45, -30, -15, 15, 30, 45, 60, 75, 90]) { streetLamps.push([116.8, z], [125.2, z]); }
+    for (const [x, z] of streetLamps) {
+      cityLamps.push({ x, z });
+      obstacles.push({ x, z, r: 0.24, h: 3.3, kind: 'lamp' });
+    }
+    // 신호등 (교차로 모서리 4개 + 공원 입구 2개)
+    for (const [x, z] of [[117.1, -5.6], [124.9, 5.6], [116.8, 5.6], [125.2, -5.6], [103.2, -5.8], [103.2, 5.8]]) {
+      signals.push({ x, z });
+      obstacles.push({ x, z, r: 0.22, h: 3.7, kind: 'signal' });
+    }
+    // 도시 사람 스폰 지점 (인도·대로변·남북 거리)
+    const tryCitySpawn = (x, z) => {
+      const res = resolveCircle(x, z, 0.6, obstacles, WORLD_HALF_X - 1.2, 99);
+      if (Math.hypot(res.x - x, res.z - z) > 0.8) return;
+      citySpawns.push({ x: res.x, z: res.z });
+    };
+    for (let x = 106; x <= 146; x += 4) { tryCitySpawn(x, -5.6); tryCitySpawn(x, 5.6); }
+    for (let z = -86; z <= 86; z += 8) { tryCitySpawn(117.0, z); tryCitySpawn(125.0, z); }
+    for (const z of [-70, -40, -12, 14, 44, 72]) { tryCitySpawn(121.0, z); tryCitySpawn(111.0, z + 3); }
+    // 도시 웨이포인트 (인도·대로·남북 거리)
+    const tryCityWay = (x, z) => {
+      const res = resolveCircle(x, z, 0.6, obstacles, WORLD_HALF_X - 1.2, 99);
+      if (Math.hypot(res.x - x, res.z - z) < 0.8) cityWaypoints.push({ x: res.x, z: res.z });
+    };
+    for (let x = 105; x <= 147; x += 4.2) { tryCityWay(x, -5.4); tryCityWay(x, 5.4); }
+    for (let z = -90; z <= 90; z += 7.5) { tryCityWay(117.0, z); tryCityWay(125.0, z); tryCityWay(121, z); }
+    for (const x of [105.5, 113.0, 128.0, 146.5]) for (const z of [-50, -20, 20, 50, 80]) tryCityWay(x, z);
+    void CZ;
+  }
+
+  // ══════════════════════════════════════════════════════════
+  // 🦖 쥬라기 공원 구역 (서쪽 x -149..-102) — 우리 10개 · 전기 울타리 · 게이트
+  // ══════════════════════════════════════════════════════════
+  const pens = [], gates = [], guardSpawns = [], guardWaypoints = [], dinoHomes = [];
+  {
+    const PEN_W = 20, GATE_HALF = 2.0;
+    for (let row = 0; row < PEN_ROWS.length; row++) {
+      for (let col = 0; col < 2; col++) {
+        // col 0 = 서쪽 열(게이트가 동쪽 복도 쪽), col 1 = 동쪽 열(게이트가 서쪽 복도 쪽)
+        const west = col === 0;
+        const idx = row * 2 + col; // 남쪽 줄(row 4)이 먼저 번호를 갖도록 아래에서 뒤집는다
+        void idx;
+        const z0 = PEN_ROWS[PEN_ROWS.length - 1 - row][0], z1 = PEN_ROWS[PEN_ROWS.length - 1 - row][1];
+        const x0 = west ? -148 : -124, x1 = west ? -128 : -104;
+        const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+        const penIdx = row * 2 + col;
+        const speciesId = PEN_SPECIES_ORDER[penIdx];
+        if (west) {
+        }
+        const gateX = west ? -128 : -124;
+        const gateZ = cz;
+        const outSign = west ? 1 : -1; // 게이트 밖(복도) 방향
+        const gate = {
+          penIdx, x: gateX, z: gateZ, yaw: west ? 0 : Math.PI, width: GATE_HALF * 2,
+          outX: outSign, outZ: 0,
+        };
+        const pen = {
+          idx: penIdx, speciesId, west, x0, x1, z0, z1, cx, cz, gate, locked: speciesId === 'indominus' || speciesId === 'drex',
+        };
+        pens.push(pen);
+        // 울타리(상자 장애물) — 네 면, 복도 쪽 면은 게이트 자리를 비운 두 토막
+        const addWall = (wx, wz, hw, hd) => obstacles.push({ x: wx, z: wz, hw, hd, h: 2.8, kind: 'fence', box: true, r: 0 });
+        addWall(cx, z0, PEN_W / 2, 0.18); // 북벽
+        addWall(cx, z1, PEN_W / 2, 0.18); // 남벽
+        addWall(west ? x0 : x1, cz, 0.18, (z1 - z0) / 2); // 바깥벽
+        const segA = (gateZ - GATE_HALF - z0) / 2;
+        addWall(gateX, z0 + segA, 0.18, segA);
+        const segB = (z1 - (gateZ + GATE_HALF)) / 2;
+        addWall(gateX, gateZ + GATE_HALF + segB, 0.18, segB);
+        // 게이트 문(닫혀 있을 때만 충돌 — 열면 enabled=false)
+        const gateObs = { x: gateX, z: gateZ, hw: 0.22, hd: GATE_HALF, h: 2.9, kind: 'gate', gateIdx: penIdx, box: true, r: 0, enabled: true };
+        obstacles.push(gateObs);
+        gates.push({ penIdx, speciesId, locked: pen.locked, x: gateX, z: gateZ, width: GATE_HALF * 2, outX: outSign, outZ: 0, obstacle: gateObs });
+        dinoHomes.push({ penIdx, cx, cz });
+      }
+    }
+    // 보안요원 초소(남쪽) + 순찰 지점
+    obstacles.push({ x: -140, z: 34, hw: 4.2, hd: 3.2, h: 4.2, kind: 'station', box: true, r: 0 });
+    guardSpawns.push({ x: -112, z: 14 }, { x: -133, z: 22 }, { x: -126, z: -6 }, { x: -126, z: -46 });
+    for (const p of [[-112, 14], [-120, 26], [-132, 14], [-138, 46], [-141, 66], [-128, 58], [-112, 52], [-108, 80], [-132, 86], [-126, 20], [-126, -8], [-126, -34], [-126, -62], [-126, -92]]) guardWaypoints.push({ x: p[0], z: p[1] });
+  }
+
   return {
-    id: 'park', half: H, plazaR: PLAZA_R, pathHalf: PATH_HALF, ringR: RING_R, ringHalf: RING_HALF,
+    id: 'park', half: H, halfX: WORLD_HALF_X, halfZ: H, plazaR: PLAZA_R, pathHalf: PATH_HALF, ringR: RING_R, ringHalf: RING_HALF,
     obstacles, waypoints, spawns, playerStart: { x: 0, z: 12.5 },
     trees, lamps, benches, bins, flowerBeds, gazebo, arch, breakables, hazards,
+    cityBuildings, cityLamps, signals, citySpawns, cityWaypoints,
+    pens, gates, guardSpawns, guardWaypoints, dinoHomes,
   };
 }
 
@@ -281,9 +445,11 @@ function buildArenaLike(stageId) {
   }
   waypoints.push({ x: 0, z: 0 }, { x: m * 0.3, z: 0 }, { x: -m * 0.3, z: 0 }, { x: 0, z: m * 0.3 }, { x: 0, z: -m * 0.3 });
   return {
-    id: stageId, half: m, obstacles, waypoints, spawns,
+    id: stageId, half: m, halfX: hx, halfZ: hz, obstacles, waypoints, spawns,
     playerStart: { x: 0, z: m * 0.62 },
     trees: [], lamps: [], benches: [], bins: [], flowerBeds: [], gazebo: null, arch: null, breakables: [], hazards: [],
+    cityBuildings: [], cityLamps: [], signals: [], citySpawns: [], cityWaypoints: [],
+    pens: [], gates: [], guardSpawns: [], guardWaypoints: [], dinoHomes: [],
   };
 }
 

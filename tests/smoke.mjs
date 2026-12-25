@@ -5,7 +5,7 @@ import {
   SAVE_KEY, SAVE_VERSION, START_COINS, PART_HP, PART_ORDER, PART_LABEL, INJURY, COMBO_WINDOW, PLAYER, DEFAULT_STAGE,
   defaultSave, sanitizeSave, saveToString, buyWeapon, buySkin, selectSkin, selectStage,
   equipWeapon, unequipWeapon, defaultEquipped, SLOT_COUNT, RANGED_WEAPONS,
-  coinGain, koReward, comboMult,
+  coinGain, koReward, comboMult, SECURITY_KEY_DROP,
 } from '../src/config.js';
 import { Ragdoll, STEP_DT, STAND_POSE, NODE_DEFS } from '../src/physics.js';
 import { Sandbox, RESPAWN_DELAY, CORPSE_TIME, LOD_FAR_DIST, LOD_FAR_INTERVAL } from '../src/combat.js';
@@ -56,7 +56,7 @@ check(RANGED_WEAPONS.join() === 'gun,ar,railgun,sniper', `조준 지원 원거�
 check(WEAPON_BY_ID.medkit && WEAPON_BY_ID.medkit.kind === 'heal' && WEAPON_BY_ID.medkit.price === 0, '🩹 구급상자 무료 도구');
 check(SKIN_IDS.length === 4 && ['crash', 'wood', 'gold', 'robot'].every((s) => SKINS[s]), '더미 스킨 4종(크래시·나무·골드·로봇)');
 check(STAGE_IDS.length === 4 && STAGE_IDS[0] === 'park' && DEFAULT_STAGE === 'park', '스테이지 4곳 · 기본 맵은 공원');
-check(STAGES.park.halfX === 100 && STAGES.park.halfZ === 100, `공원 크기 ${STAGES.park.halfX * 2}m × ${STAGES.park.halfZ * 2}m (200m · 기존 140m에서 더 확장)`);
+check(STAGES.park.halfX === 150 && STAGES.park.halfZ === 100, `공원 맵 크기 ${STAGES.park.halfX * 2}m × ${STAGES.park.halfZ * 2}m (공원 200m + 동쪽 도시 + 서쪽 쥬라기 공원)`);
 check(WEAPON_BY_ID.sniper && WEAPON_BY_ID.sniper.price >= 640 && WEAPON_BY_ID.sniper.price <= 680 && WEAPON_BY_ID.sniper.range >= 200 && WEAPON_BY_ID.sniper.cooldown >= 1.0 && WEAPON_BY_ID.sniper.cooldown <= 1.2 && WEAPON_BY_ID.sniper.ads.fov >= 16 && WEAPON_BY_ID.sniper.ads.fov <= 18 && WEAPON_BY_ID.sniper.adsKick >= 0.10 && WEAPON_BY_ID.sniper.adsKick <= 0.13, `🎯 저격총: 가격 ${WEAPON_BY_ID.sniper?.price} · 사거리 ${WEAPON_BY_ID.sniper?.range}m · 쿨다운 ${WEAPON_BY_ID.sniper?.cooldown}s · 스코프 FOV ${WEAPON_BY_ID.sniper?.ads?.fov}° · 조준 반동 ${WEAPON_BY_ID.sniper?.adsKick}rad`);
 check(WEAPON_BY_ID.katana.dismember === true && WEAPON_BY_ID.gun.topple === true && WEAPON_BY_ID.sniper.topple === true, '🗡️ 카타나 절단(dismember) · 샷건·저격총 강제 넘어뜨림(topple) 설정');
 check(WEAPON_BY_ID.gun.adsKick >= 0.075 && WEAPON_BY_ID.gun.adsKick <= 0.11 && WEAPON_BY_ID.railgun.adsKick >= 0.09 && WEAPON_BY_ID.railgun.adsKick <= 0.12 && WEAPON_BY_ID.ar.adsKick >= 0.008 && WEAPON_BY_ID.ar.adsKick <= 0.015, `🎯 조준 반동 세기: 샷건 ${WEAPON_BY_ID.gun.adsKick} · 레일건 ${WEAPON_BY_ID.railgun.adsKick} · AR ${WEAPON_BY_ID.ar.adsKick} rad`);
@@ -182,7 +182,7 @@ section('4. 3인칭 플레이어 이동 · 점프 · 충돌');
 section('5. 다수 움직이는 AI 더미 (28마리)');
 {
   const sb = new Sandbox({ seed: 11 });
-  check(sb.dummies.length === 28 && sb.aliveCount() === 28, `공원에 더미 ${sb.dummies.length}마리 스폰`);
+  check(sb.dummies.length === 28 + STAGES.park.cityPeople && sb.aliveCount() === sb.dummies.length, `공원 더미 28 + 도시 사람 ${STAGES.park.cityPeople} = ${sb.dummies.length}마리 스폰`);
   check(sb.dummies.every((d) => d.rd.state === 'kin' && d.alive), '모든 더미가 포즈(kin) 상태로 대기');
   // 골고루 배치: 안쪽(광장 주변)부터 먼 구역까지 고르게 퍼졌는지 + 플레이어 바로 주변에도 보임
   {
@@ -199,9 +199,10 @@ section('5. 다수 움직이는 AI 더미 (28마리)');
   const moved = sb.dummies.filter((d, i) => Math.hypot(d.ai.x - starts[i].x, d.ai.z - starts[i].z) > 0.8).length;
   const animated = sb.dummies.filter((d, i) => d.ai.phase > phases0[i] + 1).length;
   const walking = sb.dummies.filter((d) => d.ai.state === 'walk' || d.ai.state === 'idle' || d.ai.state === 'flee').length;
-  check(moved >= 22, `3.5초 동안 ${moved}/28마리가 걸어서 이동`);
-  check(animated >= 25, `팔다리 스윙 애니메이션(phase 진행) ${animated}/28마리`);
-  check(walking === 28, `AI 상태 정상 (${[...new Set(sb.dummies.map((d) => d.ai.state))].join(', ')})`);
+  const TOT = sb.dummies.length;
+  check(moved >= TOT - 6, `3.5초 동안 ${moved}/${TOT}마리가 걸어서 이동`);
+  check(animated >= TOT - 4, `팔다리 스윙 애니메이션(phase 진행) ${animated}/${TOT}마리`);
+  check(walking === TOT, `AI 상태 정상 (${[...new Set(sb.dummies.map((d) => d.ai.state))].join(', ')})`);
   run(sb, 10);
   let inObs = 0;
   for (const d of sb.dummies) for (const o of sb.obstacles) if (Math.hypot(d.ai.x - o.x, d.ai.z - o.z) < o.r + 0.25) inObs++;
@@ -240,7 +241,7 @@ section('5. 다수 움직이는 AI 더미 (28마리)');
   run(sb, RESPAWN_DELAY + 0.5);
   const fresh = sb.dummies[idx];
   check(fresh && fresh.id !== oldId && fresh.alive && fresh.hp === fresh.maxHp, `KO ${RESPAWN_DELAY}초 후 새 더미(id ${fresh?.id}) 리스폰`);
-  check(sb.aliveCount() === 28, `남은 더미 수 복귀 (${sb.aliveCount()}/28)`);
+  check(sb.aliveCount() === sb.dummies.length, `남은 더미 수 복귀 (${sb.aliveCount()}/${sb.dummies.length})`);
   check(Math.hypot(fresh.ai.x - sb.player.x, fresh.ai.z - sb.player.z) > 5, `새 더미는 플레이어와 떨어진 곳에서 등장 (${Math.hypot(fresh.ai.x - sb.player.x, fresh.ai.z - sb.player.z).toFixed(1)}m)`);
   check(killsAfter >= 1, `처치 수 ${killsAfter}`);
   run(sb, 3.0);
@@ -667,7 +668,7 @@ section('11. 🩹 구급상자 · 전체 부활');
   d2.faint = 3; d2.hp = 20;
   const before = sb.aliveCount();
   const n = sb.reviveAll();
-  check(before < 28 && sb.aliveCount() === 28 && sb.dummies.every((d) => d.alive && d.hp === d.maxHp && d.faint === 0), `↺ 전체 부활: ${n}마리 회복 → ${sb.aliveCount()}/28`);
+  check(before < sb.dummies.length && sb.aliveCount() === sb.dummies.length && sb.dummies.every((d) => d.alive && d.hp === d.maxHp && d.faint === 0), `↺ 전체 부활: ${n}마리 회복 → ${sb.aliveCount()}/${sb.dummies.length}`);
   run(sb, 1.5);
   check(sb.dummies.every((d) => finiteNodes(d.rd)), '부활 후 물리 정상');
 }
@@ -681,7 +682,7 @@ section('12. 맵·스킨 전환');
   check(sb.dummies.every((d) => finiteNodes(d.rd) && inBounds(d.rd, STAGES.arena)), '아레나 물리 정상');
   check(sb.setStage('space') && sb.ragdollGravity === undefined && sb.dummies[0].rd.gravity === 5.5, '우주기지 전환 → 중력 5.5');
   run(sb, 2.5);
-  check(sb.setStage('park') && sb.dummies.length === 28 && sb.stage.id === 'park', '공원 복귀 → 더미 28마리');
+  check(sb.setStage('park') && sb.dummies.length === 28 + STAGES.park.cityPeople && sb.stage.id === 'park', `공원 복귀 → 더미 ${sb.dummies.length}마리`);
   run(sb, 2.5);
   check(sb.setSkin('robot') && sb.dummies.every((d) => d.maxHp === SKINS.robot.hp && d.skinId === 'robot'), `로봇 스킨 전환 → 전원 HP ${SKINS.robot.hp}`);
   run(sb, 2.5);
@@ -990,6 +991,139 @@ section('17. 👥 멀티플레이어 (방 생성 · 방 코드 접속 · 동기�
   try { await g2.join('!!', '친구2'); } catch (e) { badErr = e.message; }
   check(!!badErr && /방 코드/.test(badErr), `👥 잘못된 방 코드 거부 ("${badErr}")`);
   check(normalizeRoomCode('ab-cd23') === 'ABCD23' && !isValidRoomCode('A') && normalizeRoomCode('o0i1') === '', '방 코드 정규화 (대소문자·기호 무시 · 헷갈리는 0/O/1/I 제외)');
+}
+
+// ── 18. 🏙️ 도시 구역 · 🦖 쥬라기 공원 레이아웃 (v6) ─────────────
+section('18. 🏙️ 도시 구역(건물·사람) · 🦖 쥬라기 공원(우리 10개·공룡) 레이아웃');
+{
+  const L = getLayout('park');
+  const kinds = new Set(L.obstacles.map((o) => o.kind));
+  check(L.cityBuildings.length >= 50 && kinds.has('building') && L.cityLamps.length >= 20 && L.signals.length >= 4, `도시 건물 ${L.cityBuildings.length}채(상자 충돌 장애물) · 가로등 ${L.cityLamps.length} · 신호등 ${L.signals.length}`);
+  check(L.citySpawns.length >= 30 && L.cityWaypoints.length >= 30, `도시 사람 스폰 지점 ${L.citySpawns.length} · 웨이포인트 ${L.cityWaypoints.length}`);
+  check(L.pens.length === 10 && L.gates.length === 10 && L.gates.filter((g) => g.locked).map((g) => g.penIdx).join() === '8,9', '쥬라기 공원 우리 10개 · 잠긴 우리 2개(인도미누스 렉스 pen8 · D-렉스 pen9)');
+  const sb = new Sandbox({ seed: 20261225 });
+  const city = sb.dummies.filter((d) => d.city), park = sb.dummies.filter((d) => !d.city);
+  check(park.length === 28 && city.length === STAGES.park.cityPeople && city.every((d) => d.ai.x >= 101 && Math.abs(d.ai.z) <= 100), `공원 더미 28 · 도시 사람 ${city.length} (전부 도시 구역 안)`);
+  check(sb.dinos.length === 13 && ['trex', 'spino', 'raptor', 'baryonyx', 'carno', 'giga', 'allo', 'dilo', 'indominus', 'drex'].every((id) => sb.dinos.some((d) => d.speciesId === id)), `육식공룡 10종 ${sb.dinos.length}마리 (랩터 군단 4마리 무리)`);
+  check(sb.agents.filter((a) => a.kind === 'security').length === 4, '쥬라기 공원 보안요원 4명 배치');
+  // 건물 상자 충돌: 건물 중심에 있으면 밖으로 밀려남
+  const b = L.cityBuildings[0];
+  const rc = resolveCircle(b.x, b.z, 0.38, L.obstacles, 150, 100);
+  check(Math.hypot(rc.x - b.x, rc.z - b.z) >= Math.min(b.hw, b.hd), `건물 상자 충돌 → 밖으로 밀려남 (건물 ${b.hw}×${b.hd}m · 밀려난 거리 ${Math.hypot(rc.x - b.x, rc.z - b.z).toFixed(2)}m)`);
+  // 울타리·게이트가 공룡 우리를 가둔다: 플레이어를 우리 안에 넣으면 밖으로 못 나감(게이트 닫힘)
+  const pen = L.pens[0];
+  const inside = resolveCircle(pen.cx, pen.cz, 0.38, L.obstacles, 150, 100);
+  check(Math.abs(inside.x - pen.cx) < 6 && Math.abs(inside.z - pen.cz) < 6, '우리 안은 장애물로 막혀 있음(게이트 닫힘)');
+}
+
+// ── 19. 🚨 지명수배 1~10별 · 출동 병력 · 설정 OFF ────────────────
+section('19. 🚨 지명수배(도시 KO만) · 별 1~10 단계별 출동 병력 · 헬리콥터 · OFF 즉시 철수');
+{
+  check(defaultSave().wantedEnabled === true && sanitizeSave({ wantedEnabled: false }).wantedEnabled === false && sanitizeSave({}).wantedEnabled === true, '설정 wantedEnabled 기본 true · 저장/복원(sanitizeSave) 유지');
+  const sb = new Sandbox({ seed: 20261225 });
+  sb.player.x = 121; sb.player.z = 0; // 도시 대로 한가운데 — 출동 병력이 바로 주변에서 출발
+  const kill = (dm) => { for (let i = 0; i < 14 && dm.alive; i++) hitPart(sb, dm, 'body', 40, { impulse: 8 }); return !dm.alive; };
+  // 공원 더미 KO → 별 없음
+  kill(sb.dummies.find((d) => !d.city));
+  check(sb.wanted.star === 0 && sb.wanted.score === 0, '공원에서 더미를 KO해도 지명수배는 오르지 않음');
+  const cnt = (k) => sb.agents.filter((a) => a.kind === k && a.alive).length;
+  const killCity = () => kill(sb.dummies.find((d) => d.city && d.alive));
+  killCity(); killCity();
+  check(sb.wanted.star === 0, '도시 1~2명 KO → 아직 ★0 (빠르게 오르지 않음)');
+  killCity();
+  check(sb.wanted.star === 1 && cnt('police') === 2, `도시 3명째 KO → ★1 · 경찰 ${cnt('police')}명 출동`);
+  let k = 3;
+  while (k < 8 && killCity()) k++;
+  check(sb.wanted.star === 3 && cnt('swat') === 2, `★3 → 특수경찰(SWAT) ${cnt('swat')}명 추가`);
+  while (k < 13 && killCity()) k++;
+  check(sb.wanted.star === 5 && cnt('soldier') === 3 && sb.helis.length === 1, `★5 → 군인 ${cnt('soldier')}명 + 헬리콥터 ${sb.helis.length}대`);
+  while (k < 18 && killCity()) k++;
+  check(sb.wanted.star === 7 && cnt('special') === 3, `★7 → 특수부대 ${cnt('special')}명 추가`);
+  while (k < 25 && killCity()) k++;
+  check(sb.wanted.star === 10 && cnt('usforce') === 4 && sb.helis.length === 2, `★10 → 특수미군부대 ${cnt('usforce')}명 + 헬리콥터 ${sb.helis.length}대`);
+  // 병력 추격·사격
+  const evs = []; sb.drainEvents();
+  for (let i = 0; i < 60 * 9; i++) { sb.step(1 / 60); for (const e of sb.drainEvents()) evs.push(e); }
+  check(evs.some((e) => e.type === 'unitShot') && evs.some((e) => e.type === 'playerHurt'), `출동 병력이 플레이어를 추격·사격 (발사 ${evs.filter((e) => e.type === 'unitShot').length} · 피격 ${evs.filter((e) => e.type === 'playerHurt').length} · 유닛 피해 건수 ${evs.filter((e) => e.type === 'heliShot').length})`);
+  // 사건이 없으면 천천히 해제
+  const s0 = sb.wanted.score; sb.wanted.quietT = 0;
+  run(sb, 16);
+  check(sb.wanted.score < s0 - 1 && sb.wanted.star < 10, `한동안 사건이 없으면 서서히 해제 (${s0.toFixed(1)} → ${sb.wanted.score.toFixed(1)}점 · ★10 → ★${sb.wanted.star})`);
+  // OFF → 즉시 철수 · 별 0 · 상승 차단
+  sb._addWanted(99 - sb.wanted.score);
+  check(sb.wanted.star === 10 && sb.agents.some((a) => a.unitDef) && sb.helis.length === 2, 'OFF 직전 ★10 · 병력·헬기 출동 중');
+  sb.setWantedEnabled(false);
+  check(sb.wanted.enabled === false && sb.wanted.star === 0 && sb.wanted.score === 0 && !sb.agents.some((a) => a.unitDef) && sb.helis.length === 0 && sb.save.wantedEnabled === false, '경찰·군인 출동 OFF → 병력·헬기 즉시 철수 · 별 0 · 저장');
+  const c1 = sb.dummies.find((d) => d.city && d.alive);
+  kill(c1);
+  check(!c1.alive && sb.wanted.star === 0 && !sb.agents.some((a) => a.unitDef), 'OFF 상태에서는 도시 더미 KO에도 별·병력 없음');
+  sb.setWantedEnabled(true);
+  sb._addWanted(3);
+  check(sb.wanted.enabled && sb.wanted.star === 1 && cnt('police') === 2, '다시 ON → 정상 작동(★1 경찰 출동)');
+}
+
+// ── 20. 👨‍⚕️ 다친 더미 → 의사 소환 · 무릎 굽혀 치료 ──────────────
+section('20. 👨‍⚕️ 다친 더미 → 의사(구급요원) 소환 · 무릎 굽혀 치료 · 복귀');
+{
+  const sb = new Sandbox({ seed: 5 });
+  run(sb, 0.5);
+  const d = sb.dummies.find((x) => !x.city && x.ai.z > 0 && Math.hypot(x.ai.x, x.ai.z) < 40);
+  const hp0 = d.hp;
+  hitPart(sb, d, 'body', 12, { impulse: 24, up: 6 });
+  check(d.hp < hp0 && d.rd.state !== 'kin', `더미 부상 (hp ${d.hp.toFixed(0)}/${d.maxHp}, state=${d.rd.state})`);
+  run(sb, 1.0);
+  const doc = sb.agents.find((a) => a.kind === 'doctor');
+  check(!!doc && doc.docTargetId === d.id && doc.docState === 'run', `부상 더미에게 의사(구급요원) 소환 (상태 ${doc?.docState})`);
+  let sawTreat = false, pelvisY = 9, headY = 9;
+  for (let i = 0; i < 60 * 8; i++) {
+    sb.step(1 / 60);
+    if (doc.docState === 'treat') { sawTreat = true; pelvisY = Math.min(pelvisY, doc.rd.node('pelvis').y); headY = Math.min(headY, doc.rd.node('head').y); }
+    if (sawTreat && d.hp >= d.maxHp && sb.agents.find((a) => a.id === doc.id)?.docState === 'leave') break;
+  }
+  check(sawTreat && pelvisY < 0.75 && headY < 1.4, `의사가 무릎 굽혀 치료 (골반 ${pelvisY.toFixed(2)}m · 머리 ${headY.toFixed(2)}m)`);
+  check(d.alive && d.hp === d.maxHp, `치료 완료 → 더미 HP 회복 (${d.hp}/${d.maxHp})`);
+  run(sb, 6.0);
+  check(!sb.agents.some((a) => a.id === doc.id), '치료를 마친 의사는 복귀(퇴장)');
+}
+
+// ── 21. 🦖 쥬라기 공원 — 문 열기 · 탈출/포식 · 보안요원 열쇠 · 리셋 ──
+section('21. 🦖 우리 문 열기 → 공룡 탈출/포식 · 보안요원 열쇠 드롭 → 잠긴 우리 해금 · 리셋');
+{
+  const sb = new Sandbox({ seed: 7 });
+  sb.drainEvents();
+  const r0 = sb.openGate(0);
+  const dn0 = sb.dinos.find((d) => d.penIdx === 0);
+  check(r0.ok && r0.freed === 1 && sb.gates[0].open && sb.gates[0].obstacle.enabled === false && dn0.state === 'escape', '일반 우리(티라노) 문 열기 → 공룡 탈출 시작');
+  check(sb.openGate(8).reason === 'needKey' && !sb.gates[8].open, '잠긴 우리(인도미누스 렉스)는 열쇠 없이 못 엶');
+  let escaped = false, ate = null, roar = false;
+  for (let i = 0; i < 60 * 40; i++) {
+    sb.step(1 / 60);
+    if (dn0.state === 'hunt' || dn0.state === 'bite' || dn0.state === 'eat') escaped = true;
+    for (const e of sb.drainEvents()) {
+      if (e.type === 'dinoRoar') roar = true;
+      if (e.type === 'dinoEat' && !ate) ate = { t: i / 60, preyId: e.preyId };
+    }
+    if (ate && i / 60 > ate.t + 3.5) break;
+  }
+  check(roar && escaped && dn0.x > -128, `공룡이 우리를 빠져나와 공원으로 나옴 (위치 ${dn0.x.toFixed(1)}, ${dn0.z.toFixed(1)})`);
+  check(!!ate && sb.dummies.length === 28 + STAGES.park.cityPeople, `가까운 더미를 덮쳐 물고 먹음(포식 애니메이션) → 삼킨 뒤 새 더미로 보충 (t=${ate ? ate.t.toFixed(1) : '-'}s · 더미 ${sb.dummies.length})`);
+  // 보안요원 처치 → 확률적 열쇠 드롭 (rng 고정으로 확정 검증)
+  const origRng = sb.rng; sb.rng = () => 0.05;
+  const gd = sb.agents.find((a) => a.kind === 'security' && a.alive);
+  for (let i = 0; i < 16 && gd.alive; i++) hitPart(sb, gd, 'body', 40, { impulse: 6 });
+  sb.rng = origRng;
+  check(!gd.alive && sb.keyDrops.length >= 1 && sb._guardQueue.length === 1, `보안요원 처치 → 황금 보안 열쇠 드롭(확률 ${SECURITY_KEY_DROP}) · ${sb._guardQueue[0].t.toFixed(0)}초 뒤 재출동 예약`);
+  // 열쇠 줍기 → 잠긴 우리 해금
+  const kd = sb.keyDrops[0];
+  sb.player.x = kd.x; sb.player.z = kd.z;
+  sb.step(1 / 60);
+  check(sb.keys === 1 && sb.keyDrops.length === 0, '열쇠 근처로 가면 자동 획득 (보유 1)');
+  const r8 = sb.openGate(8);
+  check(r8.ok && sb.gates[8].open && sb.keys === 0 && sb.dinos.find((d) => d.penIdx === 8).state === 'escape', '열쇠 1개 소비 → 인도미누스 렉스 우리 해금 · 탈출');
+  // 리셋 → 공룡 우리 복귀 · 문 닫힘 · 열쇠 초기화
+  sb.resetAll({ drop: true });
+  check(sb.gates.every((g) => !g.open && g.obstacle.enabled !== false) && sb.gates.filter((g) => g.locked).length === 2 && sb.dinos.every((d) => d.state === 'pen') && sb.keys === 0 && sb.keyDrops.length === 0 && sb.wanted.star === 0,
+    '🔄 리셋 → 공룡 전원 우리 복귀 · 게이트 10개 닫힘 · 잠긴 우리 재잠금 · 열쇠·지명수배 초기화');
 }
 
 console.log(`\n결과: ${pass} 통과 / ${fail} 실패`);

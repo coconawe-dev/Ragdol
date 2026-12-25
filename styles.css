@@ -463,3 +463,18 @@ button { font-family: inherit; color: inherit; border: none; background: none; c
   .hud-left, .hud-right { gap: 2px; }
   .pill { padding: 0 5px; font-size: 10.5px; }
 }
+
+/* ── v6: 지명수배 별 HUD · 보안 열쇠 · 우리 문 상호작용 버튼 ── */
+.wanted-wrap { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px; border-radius: 999px; background: rgba(26, 10, 10, 0.78); border: 1px solid rgba(255, 96, 80, 0.65); box-shadow: 0 3px 12px rgba(0,0,0,.28); white-space: nowrap; }
+.wanted-stars { font-size: 13px; letter-spacing: 1px; color: #ffd23f; text-shadow: 0 0 6px rgba(255, 190, 40, .55); }
+.wanted-wrap b { font-size: 12px; color: #ffb3a8; font-variant-numeric: tabular-nums; }
+.wanted-wrap.hot { border-color: #ff453a; animation: wantedPulse .7s ease-in-out infinite alternate; }
+.wanted-wrap.max { background: rgba(70, 6, 6, 0.9); border-color: #ff3b30; }
+@keyframes wantedPulse { from { box-shadow: 0 0 0 rgba(255,70,50,0); } to { box-shadow: 0 0 16px rgba(255,70,50,.75); } }
+.key-pill b { color: #ffe27a; font-variant-numeric: tabular-nums; }
+.interact-btn { position: absolute; left: 50%; bottom: calc(104px + var(--safe-b)); transform: translateX(-50%); z-index: 14; pointer-events: auto; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 168px; height: 46px; padding: 0 20px; border-radius: 999px; font-size: 15px; font-weight: 900; color: #14210f; background: linear-gradient(160deg, #b6f36a, #59c94a); border: 2px solid #eaffc8; box-shadow: 0 6px 18px rgba(0,0,0,.35); }
+.interact-btn.locked { color: #fff3d6; background: linear-gradient(160deg, #ffb347, #e2701b); border-color: #ffe2a8; }
+.interact-btn:active { transform: translateX(-50%) scale(.95); }
+@media (pointer: coarse) { .interact-btn { bottom: calc(204px + var(--safe-b)); } }
+@media (max-width: 760px) { .wanted-stars { font-size: 11px; letter-spacing: .5px; } .wanted-wrap { height: 27px; padding: 0 8px; gap: 4px; } }
+.wanted-wrap.hidden, .key-pill.hidden, .interact-btn.hidden { display: none; }
