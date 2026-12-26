@@ -1,6 +1,6 @@
 // layout.js — 스테이지별 순수 데이터(장애물·웨이포인트·스폰·파괴 가능 오브젝트). three.js 의존 없음
-import { STAGES } from './config.js?v=8';
-import { mulberry32, clamp } from './physics.js?v=8';
+import { STAGES } from './config.js?v=9';
+import { mulberry32, clamp } from './physics.js?v=9';
 
 // 장애물의 대략 반경 — 원기둥은 o.r, 상자(o.box)는 외접 반지름
 function obsRadius(o) { return o.box ? Math.hypot(o.hw, o.hd) : o.r; }
@@ -428,6 +428,96 @@ function buildPark() {
   };
 }
 
+// ── 🏠 v9: 거인의 집 (Giant's House) — 초거대 스케일의 사람 집 실내 ──────────
+// 플레이어·더미(1.78m)가 개미·장난감처럼 보이는 52m × 44m × 26m 실내.
+// 가구의 다리·받침만 충돌 장애물로 두고(식탁 아래를 걸어 다닐 수 있음), 상판·의자 시트는 머리 위로 높게 뜬다.
+function buildGiantHouse() {
+  const HX = 26, HZ = 22;
+  const obstacles = [], waypoints = [], spawns = [], breakables = [];
+  const addBox = (x, z, hw, hd, h, kind) => { const o = { x, z, hw, hd, h, kind, box: true, r: 0 }; obstacles.push(o); return o; };
+  const addCyl = (x, z, r, h, kind) => { const o = { x, z, r, h, kind }; obstacles.push(o); return o; };
+
+  // ── 거대한 식탁 (서쪽 위: 상판 16m × 9m, 높이 10.5m) ──
+  const table = { x: -11, z: -8, hw: 8, hd: 4.5, topY: 10.5, leg: 0.7 };
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) addBox(table.x + sx * (table.hw - 0.9), table.z + sz * (table.hd - 0.9), 0.62, 0.62, table.topY, 'tableLeg');
+  // 식탁 위 거대한 접시·머그컵·포크 (시각 전용)
+  table.plate = { x: table.x + 1.6, z: table.z - 0.4, r: 2.3 };
+  table.mug = { x: table.x - 3.6, z: table.z + 1.4, r: 0.95, h: 2.6 };
+  // ── 거대한 의자 3개 (식탁 남쪽 2, 북쪽 1) ──
+  const chairs = [
+    { x: -13.6, z: -1.2, yaw: 0 }, { x: -8.2, z: -1.2, yaw: 0 }, { x: -13.6, z: -14.8, yaw: Math.PI },
+  ].map((c) => ({ ...c, seatY: 5.6, seatW: 3.8, seatD: 3.6, backH: 6.2 }));
+  for (const c of chairs) {
+    const s = Math.sin(c.yaw), co = Math.cos(c.yaw);
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      const lx = sx * (c.seatW / 2 - 0.35), lz = sz * (c.seatD / 2 - 0.35);
+      addBox(c.x + lx * co + lz * s, c.z - lx * s + lz * co, 0.34, 0.34, c.seatY, 'chairLeg');
+    }
+  }
+  // ── 거대한 소파 (서쪽 벽, x≈-22.8, z 3) ──
+  const sofa = { x: -22.7, z: 3.0, hw: 2.1, hd: 5.2, seatY: 3.0, backY: 6.4 };
+  addBox(sofa.x, sofa.z, sofa.hw, sofa.hd, sofa.backY, 'sofa');
+  // ── 거실 테이블 (소파 앞: 상판 7m × 4.5m, 높이 5.2m) + 머그컵·책 ──
+  const coffee = { x: -14.2, z: 3.2, hw: 3.5, hd: 2.25, topY: 5.2 };
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) addBox(coffee.x + sx * (coffee.hw - 0.55), coffee.z + sz * (coffee.hd - 0.55), 0.45, 0.45, coffee.topY, 'coffeeLeg');
+  coffee.mug = { x: coffee.x - 1.3, z: coffee.z - 0.3, r: 0.8, h: 2.1 };
+  coffee.book = { x: coffee.x + 1.4, z: coffee.z + 0.4, w: 2.6, d: 1.9, h: 0.55 };
+  // ── 거대한 책장 (북쪽 벽, x -17..-1) ──
+  const shelf = { x: -9, z: -21.15, hw: 8, hd: 0.8, h: 21.5, shelves: 6 };
+  addBox(shelf.x, shelf.z, shelf.hw, shelf.hd, shelf.h, 'bookshelf');
+  // ── 스탠드 조명 (동쪽 위) ──
+  const lamp = { x: 6.5, z: -17.5, baseR: 1.7, poleR: 0.2, h: 18.5, shadeR: 2.7, shadeH: 3.4 };
+  addCyl(lamp.x, lamp.z, 0.65, lamp.h, 'floorLamp');
+  // ── 장난감 블록 더미 (통행 장애물) ──
+  const blockPiles = [
+    { x: 15.5, z: 9.5, size: 2.3, n: 3, color: '#e63946' },
+    { x: 8.0, z: 14.0, size: 1.9, n: 2, color: '#4f8ef7' },
+    { x: 18.5, z: -4.5, size: 2.1, n: 2, color: '#4ade80' },
+    { x: 2.0, z: 9.0, size: 1.7, n: 1, color: '#ffd23f' },
+  ];
+  for (const b of blockPiles) addBox(b.x, b.z, b.size * 0.5, b.size * 0.5, b.size * b.n, 'toyBlock');
+  // ── 파괴 가능한 장난감 블록 탑 (v9 신규 타입 'blocks') ──
+  const addBreakable = (type, x, z, yaw) => {
+    const def = { blocks: { hp: 48, radius: 1.15, height: 2.9, pieces: 14 } }[type];
+    const b = { id: `b${breakables.length}`, type, x, z, yaw, hp: def.hp, maxHp: def.hp, radius: def.radius, height: def.height, pieces: def.pieces };
+    breakables.push(b); return b;
+  };
+  addBreakable('blocks', 12.0, 6.5, 0.3);
+  addBreakable('blocks', -3.5, 9.0, -0.4);
+  addBreakable('blocks', 20.0, 11.5, 0.8);
+  addBreakable('blocks', -19.5, -15.5, 0.2);
+
+  // 웨이포인트 (가구 사이 빈 바닥)
+  for (let k = 0; k < 20; k++) {
+    const a = (k / 20) * Math.PI * 2;
+    const rx = 15.5 + (k % 2) * 4.5, rz = 12.5 + (k % 2) * 3.5;
+    const x = Math.cos(a) * rx, z = Math.sin(a) * rz;
+    const r = resolveCircle(x, z, 0.8, obstacles, HX - 2, HZ - 2);
+    if (Math.hypot(r.x - x, r.z - z) < 1.2) waypoints.push({ x: r.x, z: r.z });
+  }
+  for (const [x, z] of [[-11, -1.5], [-11, -15.5], [-4, 3], [-18, 10], [2, 0], [10, -10], [20, 0], [-20, 16], [6, 17], [-6, 12], [13, 16], [-2, -17]]) {
+    const r = resolveCircle(x, z, 0.8, obstacles, HX - 2, HZ - 2);
+    if (Math.hypot(r.x - x, r.z - z) < 1.4) waypoints.push({ x: r.x, z: r.z });
+  }
+  // 스폰 지점 (18~20마리용 — 넉넉히 34곳)
+  const trySpawn = (x, z) => {
+    const r = resolveCircle(x, z, 1.0, obstacles, HX - 1.8, HZ - 1.8);
+    if (Math.hypot(r.x - x, r.z - z) < 1.0) spawns.push({ x: r.x, z: r.z });
+  };
+  for (let k = 0; k < 12; k++) { const a = (k / 12) * Math.PI * 2; trySpawn(Math.cos(a) * 8.5, Math.sin(a) * 8.5); }
+  for (let k = 0; k < 14; k++) { const a = (k / 14) * Math.PI * 2 + 0.2; trySpawn(Math.cos(a) * 17.5, Math.sin(a) * 12.5); }
+  for (const [x, z] of [[-10.5, -7.5], [-11.5, -9.2], [-8.5, -6.4], [-13.0, -10.6], [-15.5, 3.4], [-12.6, 2.2], [4.5, 4], [12, 0], [16, 15], [3, -8], [-3, 16], [20, -14], [8, -13], [-20, 12]]) trySpawn(x, z);
+
+  return {
+    id: 'giant_house', half: Math.min(HX, HZ), halfX: HX, halfZ: HZ, obstacles, waypoints, spawns,
+    playerStart: { x: 0, z: 13.4 },
+    trees: [], lamps: [], benches: [], bins: [], flowerBeds: [], gazebo: null, arch: null, breakables, hazards: [],
+    cityBuildings: [], cityLamps: [], signals: [], citySpawns: [], cityWaypoints: [],
+    pens: [], gates: [], guardSpawns: [], guardWaypoints: [], dinoHomes: [],
+    house: { table, chairs, sofa, coffee, shelf, lamp, blockPiles },
+  };
+}
+
 function buildArenaLike(stageId) {
   const st = STAGES[stageId] || STAGES.lab;
   const hx = st.halfX, hz = st.halfZ;
@@ -457,7 +547,7 @@ const cache = new Map();
 export function getLayout(stageId) {
   const id = STAGES[stageId] ? stageId : 'park';
   if (cache.has(id)) return cache.get(id);
-  const L = id === 'park' ? buildPark() : buildArenaLike(id);
+  const L = id === 'park' ? buildPark() : id === 'giant_house' ? buildGiantHouse() : buildArenaLike(id);
   cache.set(id, L);
   return L;
 }

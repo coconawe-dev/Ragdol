@@ -208,7 +208,7 @@ const NEW = ['chainsaw', 'axe', 'lightsaber', 'mace', 'smg', 'minigun', 'glaunch
   if (picker) { await p.click('#slot-list .slot-pick[data-slot="0"]'); await p.waitForTimeout(350); }
   const afterBuy = await p.evaluate(() => ({ unlocked: __ragdol.save.unlocked.includes('chainsaw'), slot: __ragdol.save.equipped.indexOf('chainsaw'), coins: __ragdol.save.coins, pickerClosed: document.getElementById('slot-back').classList.contains('hidden') }));
   check(modal.open && /전기톱/.test(modal.title), `상점에서 전기톱 구매 모달 표시 (${modal.price.replace(/\s+/g, ' ').trim()})`);
-  check(afterBuy.unlocked && afterBuy.slot === 0 && afterBuy.pickerClosed, `구매 확정 → 전기톱 해금 + 슬롯 교체(${picker ? '교체 모달 → 1번 칸 선택' : '빈 칸 자동 장착'})`);
+  check(afterBuy.unlocked && afterBuy.slot >= 0 && afterBuy.pickerClosed, `구매 확정 → 전기톱 해금 + 장착(슬롯 ${afterBuy.slot + 1}번 · ${picker ? '교체 모달 → 1번 칸 선택' : '빈 칸 자동 장착'})`);
   await p.click('#sheet-close'); await p.waitForTimeout(250);
   await p.evaluate(() => { const g = __ragdol; for (const id of ['axe', 'lightsaber', 'mace', 'smg', 'minigun', 'glauncher', 'plasma', 'airstrike', 'c4']) if (!g.save.unlocked.includes(id)) g.buyWeapon(id); g.ui.refreshAll(); });
   const owned = await p.evaluate(() => ({ all: ['chainsaw', 'axe', 'lightsaber', 'mace', 'smg', 'minigun', 'glauncher', 'plasma', 'airstrike', 'c4'].every((id) => __ragdol.save.unlocked.includes(id)), n: __ragdol.save.unlocked.length }));

@@ -1,5 +1,5 @@
-import { Game } from './game.js?v=8';
-import { UI } from './ui.js?v=8';
+import { Game } from './game.js?v=9';
+import { UI } from './ui.js?v=9';
 
 // iOS/iPadOS Safari 두 손가락/두 번 탭 확대·축소 방지 (게임 조작은 pointer 이벤트로 그대로 동작)
 function installTouchGuards() {
@@ -17,7 +17,7 @@ function installTouchGuards() {
   // 4) 빠른 연속 touchend(350ms 이내) 더블탭 차단 — 버튼·슬롯·입력칸·시트 스크롤 등 UI 조작은 그대로
   let lastTapAt = 0, lastTapPos = null;
   const interactiveTap = (target) => !!(target && target.closest && target.closest(
-    'button, a, input, textarea, select, label, .icon-btn, .card-btn, [data-act], [data-slot], #sheet-body, #event-menu, #settings, #slot-modal, #modal, #joystick, #btn-attack, #btn-jump, #btn-aim, #cam-pad'
+    'button, a, input, textarea, select, label, .icon-btn, .card-btn, [data-act], [data-slot], #sheet-body, #event-menu, #settings, #slot-modal, #modal, #joystick, #btn-attack, #btn-jump, #btn-aim, #cam-pad, #skin-modal, .skin-swatch, .skin-style-btn, #btn-giant, #btn-drop, #btn-skin-open, #set-brawl'
   ));
   doc.addEventListener('touchend', (e) => {
     const touch = (e.changedTouches && e.changedTouches[0]) || null;

@@ -94,16 +94,17 @@ export class Ragdoll {
     this.height = opts.height ?? 6.4;
     this.obstacles = opts.obstacles || []; // { x, z, r, h, kind }
     this.floorY = 0;
+    this.scale = opts.scale ?? 1; // v9: 거인 더미 등 전체 비율 (노드 반지름·제약 길이·기본 자세 좌표를 모두 배율만큼 키운다)
 
     this.nodes = NODE_DEFS.map(([name, group, mass, r]) => ({
-      name, group, mass, invMass: 1 / mass, r,
+      name, group, mass, invMass: 1 / mass, r: r * this.scale,
       x: 0, y: 0, z: 0, px: 0, py: 0, pz: 0,
       fix: false,
     }));
     this.idx = NODE_INDEX;
 
     this.constraints = BONES.map(([a, b, stiff, group, mode, scale]) => ({
-      a: NODE_INDEX[a], b: NODE_INDEX[b], rest: poseDist(a, b) * scale,
+      a: NODE_INDEX[a], b: NODE_INDEX[b], rest: poseDist(a, b) * scale * this.scale,
       stiff, group, mode, enabled: true,
       // 몸통과 이어 주는 관절(cross) — 절단 시 이 제약만 끊어 팔·다리·머리가 한 덩어리째 떨어져 나간다
       cross: NODE_DEFS[NODE_INDEX[a]][1] !== NODE_DEFS[NODE_INDEX[b]][1],
@@ -173,7 +174,8 @@ export class Ragdoll {
     for (let i = 0; i < this.nodes.length; i++) {
       const n = this.nodes[i];
       const p = STAND_POSE[n.name];
-      this.placeNode(n, x + p[0], p[1] + dropY, z + p[2]);
+      const s = this.scale;
+      this.placeNode(n, x + p[0] * s, p[1] * s + dropY, z + p[2] * s);
       n.fix = false;
     }
     if (drop || dropY > 0.01) {
@@ -386,7 +388,7 @@ export class Ragdoll {
       if (standing && (i === FOOT_IDX[0] || i === FOOT_IDX[1])) {
         // 서 있을 때 발은 고정
         const p = STAND_POSE[n.name];
-        const tx = this.baseX + p[0], ty = p[1], tz = this.baseZ + p[2];
+        const tx = this.baseX + p[0] * this.scale, ty = p[1] * this.scale, tz = this.baseZ + p[2] * this.scale;
         n.x += (tx - n.x) * 0.65; n.y += (ty - n.y) * 0.65; n.z += (tz - n.z) * 0.65;
         n.px = n.x; n.py = n.y; n.pz = n.z;
         continue;
@@ -434,7 +436,7 @@ export class Ragdoll {
         const n = nodes[i];
         if (i === FOOT_IDX[0] || i === FOOT_IDX[1]) continue;
         const p = STAND_POSE[n.name];
-        let tx = this.baseX + p[0], ty = p[1] + wob, tz = this.baseZ + p[2];
+        let tx = this.baseX + p[0] * this.scale, ty = p[1] * this.scale + wob, tz = this.baseZ + p[2] * this.scale;
         if (n.name === 'head') { tx += lookShift; tz += Math.abs(lookShift) * 0.25; }
         if (n.name === 'neck') { tx += lookShift * 0.5; }
         const k = 0.22;
@@ -678,7 +680,8 @@ export class Ragdoll {
     for (let i = 0; i < this.nodes.length; i++) {
       const n = this.nodes[i];
       const p = STAND_POSE[n.name];
-      const tx = this.baseX + p[0], ty = p[1], tz = this.baseZ + p[2];
+      const s = this.scale;
+      const tx = this.baseX + p[0] * s, ty = p[1] * s, tz = this.baseZ + p[2] * s;
       n.x += (tx - n.x) * blend; n.y += (ty - n.y) * blend; n.z += (tz - n.z) * blend;
       n.px = n.x; n.py = n.y; n.pz = n.z;
     }

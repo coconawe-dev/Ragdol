@@ -5,6 +5,7 @@ const OUT = '/workspace/render-local/ragdol-mobile';
 fs.mkdirSync(OUT, { recursive: true });
 const URL = process.env.URL || 'http://127.0.0.1:8877/index.html?noshadow=1&noreload=1';
 let fail = 0;
+const shot = async (pg, o) => { try { await pg.screenshot(o); } catch { console.log('SHOT-SKIP', o && o.path); } };
 const check = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); if (!c) fail++; };
 
 const b = await chromium.launch({ args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-dev-shm-usage', '--autoplay-policy=no-user-gesture-required'] });
@@ -92,7 +93,7 @@ const inView = (r, L) => !r || (r.l >= -1 && r.t >= -1 && r.r <= L.vw + 1 && r.b
   check(guard.g1 && guard.g2 && guard.g3 && guard.dbl, `ipad: 제스처(핀치)·더블클릭 확대 차단 (gesture=${guard.g1}/${guard.g2}/${guard.g3}, dblclick=${guard.dbl})`);
   check(guard.tm === true && guard.tm1 === false, `ipad: 두 손가락 touchmove 차단 · 한 손가락은 통과 (2손가락=${guard.tm}, 1손가락=${guard.tm1})`);
   check(guard.cvDouble === true && guard.btnDouble === false, `ipad: 배경 더블탭은 차단 · 버튼 더블탭은 허용 (canvas=${guard.cvDouble}, button=${guard.btnDouble})`);
-  await p.screenshot({ path: `${OUT}/ipad-portrait-boot.png` });
+  await shot(p, { path: `${OUT}/ipad-portrait-boot.png` });
   const L = await layoutRects(p);
   check(L.touchDisplay !== 'none' && L.joy && L.attack && L.jump, 'ipad: 터치 컨트롤(조이스틱·공격·점프) 표시');
   check(inView(L.hud, L) && inView(L.toolbar, L) && inView(L.joy, L) && inView(L.actions, L) && inView(L.cam, L), 'ipad: HUD·툴바·조이스틱·공격버튼·카메라패드 모두 화면 안');
@@ -106,9 +107,11 @@ const inView = (r, L) => !r || (r.l >= -1 && r.t >= -1 && r.r <= L.vw + 1 && r.b
   for (const a of topRow.out) for (const c of [...topRow.out]) { if (a === c) continue; if (overlap(a, c, 3)) hitTop = true; }
   for (const a of topRow.out) if (overlap(a, topRow.sb, 2) || overlap(a, topRow.hp, 2)) hitTop = true;
   check(!hitTop, 'ipad: 상단 1행(코인·처치·더미 + 아이콘 8개)과 2행(맵·체력) 겹침 없음');
-  // 4칸 핫바: 슬롯 4개가 한 화면에 들어오고 가로 스크롤 없음
-  const slotInfo = await p.evaluate(() => { const tb = document.getElementById('toolbar'); const els = [...document.querySelectorAll('#toolbar .tool')]; return { n: els.length, slots: els.map((e) => e.dataset.slot), ids: els.map((e) => e.dataset.id), overflow: tb.scrollWidth > tb.clientWidth + 2, keys: els.map((e) => e.querySelector('.s-key')?.textContent) }; });
-  check(slotInfo.n === 4 && slotInfo.keys.join() === '1,2,3,4' && slotInfo.ids.join() === 'grab,punch,hammer,bat' && !slotInfo.overflow, `ipad: 4칸 핫바 [${slotInfo.ids.join(', ')}] · 키 1~4 · 가로 넘침 없음`);
+  // 7칸 핫바: 슬롯 7개가 한 줄·한 화면에 들어오고 가로 스크롤 없음
+  const slotInfo = await p.evaluate(() => { const tb = document.getElementById('toolbar'); const els = [...document.querySelectorAll('#toolbar .tool')]; return { n: els.length, slots: els.map((e) => e.dataset.slot), ids: els.map((e) => e.dataset.id), overflow: tb.scrollWidth > tb.clientWidth + 2, keys: els.map((e) => e.querySelector('.s-key')?.textContent), rows: new Set(els.map((e) => e.offsetTop)).size, minW: Math.min(...els.map((e) => e.getBoundingClientRect().width)) }; });
+  check(slotInfo.n === 7 && slotInfo.keys.join() === '1,2,3,4,5,6,7' && slotInfo.ids.join() === 'grab,punch,hammer,bat,medkit,,' && !slotInfo.overflow && slotInfo.rows === 1 && slotInfo.minW >= 36, `ipad: 7칸 핫바 [${slotInfo.ids.join(', ')}] · 키 1~7 · ${slotInfo.rows}줄 · 최소 폭 ${slotInfo.minW.toFixed(0)}px · 가로 넘침 없음`);
+  const giantBtn = await p.evaluate(() => { const b = document.getElementById('btn-giant').getBoundingClientRect(); const tb = document.getElementById('toolbar').getBoundingClientRect(); const ov = !(b.right < tb.left || b.left > tb.right || b.bottom < tb.top || b.top > tb.bottom); return { inView: b.left >= 0 && b.top >= 0 && b.right <= innerWidth && b.bottom <= innerHeight, text: document.getElementById('btn-giant').textContent.trim(), overlapToolbar: ov }; });
+  check(giantBtn.inView && giantBtn.text.includes('거인 소환') && !giantBtn.overlapToolbar, `ipad: 🗿 거인 소환 버튼 화면 안 · 툴바와 안 겹침`);
 
   // 도구 터치 선택 (2번 칸 = 망치)
   await p.tap('.tool[data-slot="2"]'); await p.waitForTimeout(250);
@@ -139,7 +142,7 @@ const inView = (r, L) => !r || (r.l >= -1 && r.t >= -1 && r.r <= L.vw + 1 && r.b
   await p.waitForFunction((hp0) => { const dm = __ragdol.sandbox.dummies[0]; return dm.hp < hp0 - 5 || !dm.alive; }, hp0, { timeout: 15000 }).catch(() => {});
   const hp1 = await p.evaluate(() => __ragdol.sandbox.dummies[0].hp);
   check(hp1 < hp0 - 5, `ipad: 공격 버튼 탭 + 망치 타격 (hp ${hp0.toFixed(0)} → ${hp1.toFixed(1)})`);
-  await p.screenshot({ path: `${OUT}/ipad-portrait-attack.png` });
+  await shot(p, { path: `${OUT}/ipad-portrait-attack.png` });
   // 점프 버튼
   await lane(p);
   const jb = await p.evaluate(() => { const b = document.getElementById('btn-jump').getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; });
@@ -156,7 +159,7 @@ const inView = (r, L) => !r || (r.l >= -1 && r.t >= -1 && r.r <= L.vw + 1 && r.b
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: ab.x, y: ab.y, id: 1 }] });
   await p.waitForTimeout(900);
   const beamOn = await p.evaluate(() => ({ beam: __ragdol.beam?.tool || null, held: __ragdol.attackHeld, conv: __ragdol.sandbox.dummies[0].convulse }));
-  await p.screenshot({ path: `${OUT}/ipad-portrait-taser-hold.png` });
+  await shot(p, { path: `${OUT}/ipad-portrait-taser-hold.png` });
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   await p.waitForTimeout(300);
   const hpT2 = await p.evaluate(() => __ragdol.sandbox.dummies[0].hp);
@@ -170,7 +173,7 @@ const inView = (r, L) => !r || (r.l >= -1 && r.t >= -1 && r.r <= L.vw + 1 && r.b
   await p.waitForTimeout(700);
   const grabbed = await p.evaluate(() => ({ grab: !!__ragdol.grab, label: document.getElementById('jump-label').textContent, strong: document.getElementById('btn-jump').classList.contains('strong') }));
   check(grabbed.grab && grabbed.label === '강던지기' && grabbed.strong, 'ipad: 공격 버튼 홀드 → 더미 붙잡기 · 점프 버튼 "강던지기"로 변경');
-  await p.screenshot({ path: `${OUT}/ipad-portrait-grab.png` });
+  await shot(p, { path: `${OUT}/ipad-portrait-grab.png` });
   const before = await p.evaluate(() => { const c = __ragdol.sandbox.dummies[0].rd.center(); return { x: c.x, y: c.y, z: c.z }; });
   // 두 번째 손가락으로 점프 버튼(강던지기)을 누른 것과 같은 pointerdown을 보냄 (CDP 단일 터치 시퀀스로는 동시 두 손가락 추가가 불가)
   await p.evaluate(() => document.getElementById('btn-jump').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerId: 77, pointerType: 'touch' })));
@@ -193,12 +196,12 @@ const inView = (r, L) => !r || (r.l >= -1 && r.t >= -1 && r.r <= L.vw + 1 && r.b
   await p.tap('#btn-scan'); await p.waitForTimeout(400);
   const scanR = await p.evaluate(() => { const r = document.getElementById('scan-panel').getBoundingClientRect(); return { open: !document.getElementById('scan-panel').classList.contains('hidden'), l: r.left, r: r.right, t: r.top, b: r.bottom, vw: innerWidth, vh: innerHeight, items: document.querySelectorAll('#scan-list li').length }; });
   check(scanR.open && scanR.items === 6 && scanR.l >= 0 && scanR.r <= scanR.vw + 1 && scanR.t >= 0 && scanR.b <= scanR.vh, `ipad: 🦴 스캔 패널 화면 안에 표시 (${scanR.l.toFixed(0)},${scanR.t.toFixed(0)}–${scanR.r.toFixed(0)},${scanR.b.toFixed(0)})`);
-  await p.screenshot({ path: `${OUT}/ipad-portrait-scan.png` });
+  await shot(p, { path: `${OUT}/ipad-portrait-scan.png` });
   await p.tap('#btn-scan'); await p.waitForTimeout(150);
   await p.tap('#btn-event'); await p.waitForTimeout(300);
   const evR = await p.evaluate(() => { const m = document.getElementById('event-menu'); const r = m.getBoundingClientRect(); return { open: !m.classList.contains('hidden'), l: r.left, r: r.right, t: r.top, b: r.bottom, vw: innerWidth, vh: innerHeight }; });
   check(evR.open && evR.l >= 0 && evR.r <= evR.vw + 1 && evR.t >= 0 && evR.b <= evR.vh, 'ipad: ⚡ 이벤트 메뉴 화면 안에 표시');
-  await p.screenshot({ path: `${OUT}/ipad-portrait-event-menu.png` });
+  await shot(p, { path: `${OUT}/ipad-portrait-event-menu.png` });
   await p.tap('#btn-event'); await p.waitForTimeout(150);
   await p.tap('#btn-view'); await p.waitForTimeout(300);
   check(await p.evaluate(() => __ragdol.viewMode === 'first'), 'ipad: 👁️ 시점 버튼 → 1인칭 전환');
@@ -207,11 +210,11 @@ const inView = (r, L) => !r || (r.l >= -1 && r.t >= -1 && r.r <= L.vw + 1 && r.b
   await p.tap('#btn-shop'); await settleSheet(p);
   const sheet = await p.evaluate(() => { const r = document.getElementById('sheet').getBoundingClientRect(); return { open: window.__ui.sheetOpen, l: r.left, r: r.right, t: r.top, b: r.bottom, vw: innerWidth, vh: innerHeight }; });
   check(sheet.open && sheet.l >= -1 && sheet.r <= sheet.vw + 1 && sheet.b <= sheet.vh + 1 && sheet.t > 20, `ipad: 상점 시트 화면 안에 표시 (t ${sheet.t.toFixed(0)}, b ${sheet.b.toFixed(0)}/${sheet.vh})`);
-  await p.screenshot({ path: `${OUT}/ipad-portrait-shop.png` });
+  await shot(p, { path: `${OUT}/ipad-portrait-shop.png` });
   await p.tap('#sheet .tabs button[data-tab="stages"]'); await p.waitForTimeout(250);
   await p.tap('#sheet-body [data-act="stage"][data-id="arena"]'); await p.waitForTimeout(1200);
   check(await p.evaluate(() => __ragdol.sandbox.stage.id === 'arena' && __ragdol.sandbox.dummies.length === 14), 'ipad: 터치로 아레나 맵 전환 (더미 14마리)');
-  await p.screenshot({ path: `${OUT}/ipad-portrait-arena.png` });
+  await shot(p, { path: `${OUT}/ipad-portrait-arena.png` });
   await p.tap('#stage-btn'); await p.waitForTimeout(400);
   await p.tap('#sheet .tabs button[data-tab="stages"]').catch(() => {}); await p.waitForTimeout(150);
   await p.tap('#sheet-body [data-act="stage"][data-id="park"]'); await p.waitForTimeout(1300);
@@ -224,14 +227,14 @@ const inView = (r, L) => !r || (r.l >= -1 && r.t >= -1 && r.r <= L.vw + 1 && r.b
 // ── 2. 아이패드 가로 (1180×820) ────────────────────────────
 {
   const { ctx, p, errs, cdp } = await open({ width: 1180, height: 820 }, 'ipad-land');
-  await p.screenshot({ path: `${OUT}/ipad-landscape-boot.png` });
+  await shot(p, { path: `${OUT}/ipad-landscape-boot.png` });
   const L = await layoutRects(p);
   check(L.touchDisplay !== 'none', 'ipad-land: 터치 컨트롤 표시');
   check(inView(L.hud, L) && inView(L.toolbar, L) && inView(L.joy, L) && inView(L.actions, L) && inView(L.cam, L), 'ipad-land: 주요 UI 모두 화면 안');
   check(!overlap(L.joy, L.toolbar) && !overlap(L.actions, L.toolbar) && !overlap(L.joy, L.actions) && !overlap(L.cam, L.actions) && !overlap(L.cam, L.toolbar), 'ipad-land: 조이스틱·공격/점프·카메라패드·툴바 겹침 없음');
   check(!overlap(L.hud, L.toolbar), 'ipad-land: HUD와 툴바 겹침 없음');
   const tb = await p.evaluate(() => { const tb = document.getElementById('toolbar'); const els = [...document.querySelectorAll('#toolbar .tool')]; const first = els[0].getBoundingClientRect(), last = els[els.length - 1].getBoundingClientRect(); return { scrollable: tb.scrollWidth > tb.clientWidth + 2, firstVisible: first.left >= 0, lastVisible: last.right <= innerWidth + 1, n: els.length }; });
-  check(tb.firstVisible && tb.lastVisible && tb.n === 4, `ipad-land: 4칸 핫바 모두 화면 안 · 가로 스크롤 ${tb.scrollable ? '가능' : '없음'}`);
+  check(tb.firstVisible && tb.lastVisible && tb.n === 7, `ipad-land: 7칸 핫바 모두 화면 안 · 가로 스크롤 ${tb.scrollable ? '가능' : '없음'}`);
   // 조이스틱 이동
   await lane(p);
   const p0 = await p.evaluate(() => ({ x: __ragdol.sandbox.player.x, z: __ragdol.sandbox.player.z }));
@@ -262,7 +265,7 @@ const inView = (r, L) => !r || (r.l >= -1 && r.t >= -1 && r.r <= L.vw + 1 && r.b
   const ab = await p.evaluate(() => { const b = document.getElementById('btn-attack').getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; });
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: ab.x, y: ab.y, id: 1 }] });
   await p.waitForTimeout(900);
-  await p.screenshot({ path: `${OUT}/ipad-landscape-flame.png` });
+  await shot(p, { path: `${OUT}/ipad-landscape-flame.png` });
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   await p.waitForTimeout(250);
   const hpF2 = await p.evaluate(() => ({ hp: __ragdol.sandbox.dummies[0].hp, burn: __ragdol.sandbox.dummies[0].burning }));
@@ -274,7 +277,7 @@ const inView = (r, L) => !r || (r.l >= -1 && r.t >= -1 && r.r <= L.vw + 1 && r.b
 // ── 3. 아이폰 세로 (390×844) ───────────────────────────────
 {
   const { ctx, p, errs, cdp } = await open({ width: 390, height: 844 }, 'phone', UA_IPHONE);
-  await p.screenshot({ path: `${OUT}/phone-boot.png` });
+  await shot(p, { path: `${OUT}/phone-boot.png` });
   const L = await layoutRects(p);
   check(L.sw <= L.vw + 1, 'phone: 가로 넘침 없음');
   check(inView(L.hud, L) && inView(L.toolbar, L) && inView(L.joy, L) && inView(L.actions, L) && inView(L.cam, L), 'phone: 주요 UI 모두 화면 안');
@@ -287,12 +290,12 @@ const inView = (r, L) => !r || (r.l >= -1 && r.t >= -1 && r.r <= L.vw + 1 && r.b
   await p.tap('#btn-scan'); await p.waitForTimeout(350);
   const scanR = await p.evaluate(() => { const r = document.getElementById('scan-panel').getBoundingClientRect(); return { open: !document.getElementById('scan-panel').classList.contains('hidden'), l: r.left, r: r.right, t: r.top, b: r.bottom, vw: innerWidth, vh: innerHeight }; });
   check(scanR.open && scanR.l >= 0 && scanR.r <= scanR.vw + 1 && scanR.t >= 0 && scanR.b <= scanR.vh, 'phone: 🦴 스캔 패널 화면 안');
-  await p.screenshot({ path: `${OUT}/phone-scan.png` });
+  await shot(p, { path: `${OUT}/phone-scan.png` });
   await p.tap('#btn-scan'); await p.waitForTimeout(120);
   await p.tap('#btn-event'); await p.waitForTimeout(300);
   const evR = await p.evaluate(() => { const m = document.getElementById('event-menu'); const r = m.getBoundingClientRect(); return { open: !m.classList.contains('hidden'), l: r.left, r: r.right, t: r.top, b: r.bottom, vw: innerWidth, vh: innerHeight }; });
   check(evR.open && evR.l >= 0 && evR.r <= evR.vw + 1, 'phone: ⚡ 이벤트 메뉴 화면 안');
-  await p.screenshot({ path: `${OUT}/phone-event-menu.png` });
+  await shot(p, { path: `${OUT}/phone-event-menu.png` });
   await p.tap('#btn-event'); await p.waitForTimeout(120);
   // 상점에서 잠긴 도구(로켓) 탭 → 구매 모달
   await p.tap('#btn-shop'); await settleSheet(p);
@@ -301,7 +304,7 @@ const inView = (r, L) => !r || (r.l >= -1 && r.t >= -1 && r.r <= L.vw + 1 && r.b
   await p.tap('.card[data-weapon="rocket"] .card-btn'); await p.waitForTimeout(300);
   const lockedOpened = await p.evaluate(() => ({ modal: !document.getElementById('modal-back').classList.contains('hidden'), title: document.getElementById('modal-title').textContent }));
   check(lockedOpened.modal && lockedOpened.title.includes('로켓'), 'phone: 잠긴 도구 탭 → 구매 모달');
-  await p.screenshot({ path: `${OUT}/phone-buy-modal.png` });
+  await shot(p, { path: `${OUT}/phone-buy-modal.png` });
   await p.tap('#modal-cancel'); await p.waitForTimeout(200);
   check(await p.evaluate(() => document.getElementById('modal-back').classList.contains('hidden')), 'phone: 모달 취소 닫힘');
   await p.tap('#sheet-close'); await p.waitForTimeout(200);
@@ -314,12 +317,12 @@ const inView = (r, L) => !r || (r.l >= -1 && r.t >= -1 && r.r <= L.vw + 1 && r.b
   await p.waitForFunction((hp0) => { const dm = __ragdol.sandbox.dummies[0]; return dm.hp < hp0 - 3 || !dm.alive; }, hp0, { timeout: 15000 }).catch(() => {});
   const hp1 = await p.evaluate(() => __ragdol.sandbox.dummies[0].hp);
   check(hp1 < hp0 - 3, `phone: 공격 버튼 탭 + 👊 펀치 타격 (hp ${hp0.toFixed(0)} → ${hp1.toFixed(1)})`);
-  await p.screenshot({ path: `${OUT}/phone-punch.png` });
+  await shot(p, { path: `${OUT}/phone-punch.png` });
   // 상점 시트 화면 안
   await p.tap('#btn-shop'); await settleSheet(p);
   const sheet = await p.evaluate(() => { const r = document.getElementById('sheet').getBoundingClientRect(); return { open: window.__ui.sheetOpen, l: r.left, r: r.right, t: r.top, b: r.bottom, vw: innerWidth, vh: innerHeight }; });
   check(sheet.open && sheet.l >= -1 && sheet.r <= sheet.vw + 1 && sheet.b <= sheet.vh + 1 && sheet.t >= 0, `phone: 상점 시트 화면 안 (t ${sheet.t.toFixed(0)}–b ${sheet.b.toFixed(0)}/${sheet.vh})`);
-  await p.screenshot({ path: `${OUT}/phone-shop.png` });
+  await shot(p, { path: `${OUT}/phone-shop.png` });
   await p.tap('#sheet-close'); await p.waitForTimeout(200);
   console.log('INFO phone ctx:', JSON.stringify(await p.evaluate(() => window.__ctxLog)));
   check(errs.length === 0, `phone: 오류 0건 (${errs.length})`);
@@ -329,7 +332,7 @@ const inView = (r, L) => !r || (r.l >= -1 && r.t >= -1 && r.r <= L.vw + 1 && r.b
 // ── 4. 아이폰 가로 (844×390) ───────────────────────────────
 {
   const { ctx, p, errs } = await open({ width: 844, height: 390 }, 'phone-land', UA_IPHONE);
-  await p.screenshot({ path: `${OUT}/phone-landscape-boot.png` });
+  await shot(p, { path: `${OUT}/phone-landscape-boot.png` });
   const L = await layoutRects(p);
   check(L.sw <= L.vw + 1, 'phone-land: 가로 넘침 없음');
   check(inView(L.hud, L) && inView(L.toolbar, L) && inView(L.joy, L) && inView(L.actions, L), 'phone-land: 주요 UI 화면 안');

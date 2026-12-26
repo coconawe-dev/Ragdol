@@ -248,10 +248,16 @@ export const WEAPON_CATS = [
 export const WEAPON_IDS = WEAPONS.map((w) => w.id);
 export const WEAPON_BY_ID = Object.fromEntries(WEAPONS.map((w) => [w.id, w]));
 export const FREE_WEAPONS = WEAPONS.filter((w) => w.price === 0).map((w) => w.id);
-export const SLOT_COUNT = 4;
+export const SLOT_COUNT = 7; // v9: 인벤토리 4 → 7칸
 // 스코프/조준(ADS)을 지원하는 원거리 총기
 export const RANGED_WEAPONS = WEAPONS.filter((w) => w.ads).map((w) => w.id);
 export function isRangedWeapon(id) { return !!(WEAPON_BY_ID[id] && WEAPON_BY_ID[id].ads); }
+// 총기류(버리고 더미가 주워 들 수 있는 무기) — 총기 카테고리 전체(샷건·AR·레일건·저격총·SMG·미니건·플라즈마)
+export function isGunWeapon(id) { return !!(WEAPON_BY_ID[id] && WEAPON_BY_ID[id].cat === 'gun'); }
+// v9: 더미가 겁에 질려 도망가는 무기 — 총기·칼·도끼·전기톱·광선검 등 위협적인 무기
+export const SCARY_WEAPONS = ['gun', 'ar', 'railgun', 'sniper', 'smg', 'minigun', 'glauncher', 'rocket', 'plasma', 'katana', 'chainsaw', 'axe', 'lightsaber', 'shuriken', 'mace', 'taser', 'flame', 'bazooka'];
+export const SCARY_SET = new Set(SCARY_WEAPONS);
+export function isScaryWeapon(id) { return SCARY_SET.has(id); }
 
 // ── 맵(스테이지) — 기본 진입 맵은 공원 ─────────────────────
 export const STAGES = {
@@ -275,7 +281,14 @@ export const STAGES = {
     bounce: 0.52, friction: 0.3, sky: 0x03040c, fog: 0x03040c, dummyCount: 12,
     desc: '저중력! 더미가 둥둥 떠다녀요 · 더미 12마리 (22m × 22m)',
   },
+  giant_house: {
+    id: 'giant_house', name: '거인의 집', emoji: '🏠', gravity: 18, halfX: 26, halfZ: 22, height: 26,
+    bounce: 0.3, friction: 0.46, sky: 0xffe9c4, fog: 0xf6e2c2, dummyCount: 18,
+    desc: '거인의 집 안! 초거대 식탁·소파·책장·장난감 블록 사이에서 개미처럼 작아진 더미 18마리 (52m × 44m)',
+  },
 };
+// v9: 거인 소환 — 엄청 큰 더미 (최대 동시 3마리)
+export const GIANT = { max: 3, scale: 4.0, hp: 900, speedMul: 0.5, damageTaken: 0.32, knockbackResist: 0.14 };
 export const STAGE_IDS = Object.keys(STAGES);
 export const DEFAULT_STAGE = 'park';
 
@@ -332,18 +345,21 @@ export const HELI_TIERS = [{ minStar: 5, count: 1 }, { minStar: 10, count: 2 }];
 
 // ── 🦖 쥬라기 공원 — 육식공룡 10종(우리) ─────────────────────
 // feature: models.js DinoView 가 등·머리 장식을 만드는 데 사용
+// v9: 공룡 체력(hp) — 크기·등급별 밸런스. 랩터 220 · 딜로포 300 · 바리오닉스/카르노/알로 480 · 스피노/기가노/티라노 850 · 인도미누스 1300 · D-렉스 1800
 export const DINO_SPECIES = [
-  { id: 'trex', name: '티라노사우루스', emoji: '🦖', feature: 'rex', color: '#7a5230', belly: '#c9a86a', accent: '#3d2a18', scale: 1.0, speed: 6.2, eat: 2.6, locked: false, count: 1 },
-  { id: 'spino', name: '스피노사우루스', emoji: '🦖', feature: 'sail', color: '#4f6b57', belly: '#a9c39a', accent: '#c2553a', scale: 0.96, speed: 5.8, eat: 2.5, locked: false, count: 1 },
-  { id: 'raptor', name: '랩터 군단', emoji: '🦖', feature: 'raptor', color: '#8a6b3c', belly: '#d9c08a', accent: '#3a2a16', scale: 0.42, speed: 8.4, eat: 2.1, locked: false, count: 4 },
-  { id: 'baryonyx', name: '바리오닉스', emoji: '🦖', feature: 'longsnout', color: '#5d6f4a', belly: '#c2c78f', accent: '#2f3a22', scale: 0.78, speed: 6.4, eat: 2.3, locked: false, count: 1 },
-  { id: 'carno', name: '카르노타우루스', emoji: '🦖', feature: 'horns', color: '#8f3f2c', belly: '#e2b78a', accent: '#4a1e12', scale: 0.76, speed: 7.0, eat: 2.2, locked: false, count: 1 },
-  { id: 'giga', name: '기가노토사우루스', emoji: '🦖', feature: 'giga', color: '#6b5a44', belly: '#cdbb96', accent: '#352a1d', scale: 0.95, speed: 6.6, eat: 2.5, locked: false, count: 1 },
-  { id: 'allo', name: '알로사우루스', emoji: '🦖', feature: 'crest', color: '#7d6a3f', belly: '#d6c690', accent: '#b3402c', scale: 0.78, speed: 6.8, eat: 2.2, locked: false, count: 1 },
-  { id: 'dilo', name: '딜로포사우루스', emoji: '🦖', feature: 'frill', color: '#4f7a4a', belly: '#cfd98a', accent: '#d9483b', scale: 0.52, speed: 6.9, eat: 2.0, locked: false, count: 1 },
-  { id: 'indominus', name: '인도미누스 렉스', emoji: '🦖', feature: 'indominus', color: '#d8d8d2', belly: '#f1efe6', accent: '#6b6f78', scale: 1.14, speed: 6.6, eat: 2.8, locked: true, count: 1 },
-  { id: 'drex', name: 'D-렉스', emoji: '🦖', feature: 'drex', color: '#76664e', belly: '#c9ba98', accent: '#3c2e1e', scale: 1.32, speed: 6.0, eat: 3.0, locked: true, count: 1 },
+  { id: 'trex', name: '티라노사우루스', emoji: '🦖', feature: 'rex', color: '#7a5230', belly: '#c9a86a', accent: '#3d2a18', scale: 1.0, speed: 6.2, eat: 2.6, hp: 850, locked: false, count: 1 },
+  { id: 'spino', name: '스피노사우루스', emoji: '🦖', feature: 'sail', color: '#4f6b57', belly: '#a9c39a', accent: '#c2553a', scale: 0.96, speed: 5.8, eat: 2.5, hp: 850, locked: false, count: 1 },
+  { id: 'raptor', name: '랩터 군단', emoji: '🦖', feature: 'raptor', color: '#8a6b3c', belly: '#d9c08a', accent: '#3a2a16', scale: 0.42, speed: 8.4, eat: 2.1, hp: 220, locked: false, count: 4, slashOnly: true },
+  { id: 'baryonyx', name: '바리오닉스', emoji: '🦖', feature: 'longsnout', color: '#5d6f4a', belly: '#c2c78f', accent: '#2f3a22', scale: 0.78, speed: 6.4, eat: 2.3, hp: 480, locked: false, count: 1 },
+  { id: 'carno', name: '카르노타우루스', emoji: '🦖', feature: 'horns', color: '#8f3f2c', belly: '#e2b78a', accent: '#4a1e12', scale: 0.76, speed: 7.0, eat: 2.2, hp: 480, locked: false, count: 1 },
+  { id: 'giga', name: '기가노토사우루스', emoji: '🦖', feature: 'giga', color: '#6b5a44', belly: '#cdbb96', accent: '#352a1d', scale: 0.95, speed: 6.6, eat: 2.5, hp: 850, locked: false, count: 1 },
+  { id: 'allo', name: '알로사우루스', emoji: '🦖', feature: 'crest', color: '#7d6a3f', belly: '#d6c690', accent: '#b3402c', scale: 0.78, speed: 6.8, eat: 2.2, hp: 480, locked: false, count: 1 },
+  { id: 'dilo', name: '딜로포사우루스', emoji: '🦖', feature: 'frill', color: '#4f7a4a', belly: '#cfd98a', accent: '#d9483b', scale: 0.52, speed: 6.9, eat: 2.0, hp: 300, locked: false, count: 1 },
+  { id: 'indominus', name: '인도미누스 렉스', emoji: '🦖', feature: 'indominus', color: '#d8d8d2', belly: '#f1efe6', accent: '#6b6f78', scale: 1.14, speed: 6.6, eat: 2.8, hp: 1300, locked: true, count: 1 },
+  { id: 'drex', name: 'D-렉스', emoji: '🦖', feature: 'drex', color: '#76664e', belly: '#c9ba98', accent: '#3c2e1e', scale: 1.32, speed: 6.0, eat: 3.0, hp: 1800, locked: true, count: 1 },
 ];
+// 🚨 v9: 공룡 난동으로 인한 경찰·군인 출동 — 탈출한 공룡이 돌아다니는 동안 천천히 오르는 지명수배 점수(초당)·탈출 순간 점수
+export const DINO_WANTED = { escapeScore: 2.2, rampagePerSec: 0.085, maxStarScore: 14, attackScore: 0.35 };
 export const SECURITY_KEY_DROP = 0.4; // 보안요원 처치 시 열쇠 드롭 확률
 
 // ── 재해 이벤트 ─────────────────────────────────────────────
@@ -379,6 +395,11 @@ export const SAY_LINES = {
   wake: ['크윽...', '아직 살아있어!', '어질어질...'],
   tornado: ['으악! 회오리다!', '날아가!', '살려줘!'],
   meteor: ['하늘을 봐!', '으악! 운석!', '피해!'],
+  // v9: 무서운 무기를 든 플레이어·공룡을 보고 겁에 질린 더미
+  gunFear: ['❗ 총이다!!', '❗ 으악 총!', '❗ 총 들었다!', '❗ 살려줘!'],
+  knifeFear: ['❗ 칼이다!!', '❗ 으악 칼!', '❗ 도망쳐!', '❗ 무서워!'],
+  dinoFear: ['❗ 공룡이다!!', '❗ 도망쳐!!', '❗ 으아악!', '❗ 살려줘!'],
+  brawl: ['한판 붙자!', '죽어라!', '맞아라!', '덤벼!'],
 };
 
 // ── 콤보 / 코인 경제 ─────────────────────────────────────────
@@ -423,8 +444,50 @@ export function defaultSave() {
     mute: false,
     showNumbers: true,
     wantedEnabled: true,
+    dummyBrawl: false, // v9: 설정 — 더미들끼리 서로 싸우기
+    playerSkin: defaultPlayerSkin(), // v9: 플레이어 부위별 커스텀 스킨
     seenHint: false,
   };
+}
+
+// ── v9: 플레이어 커스텀 스킨 (부위별 개별 색상·모자 스타일) ──────────
+export const PLAYER_SKIN_DEFAULT = {
+  hatStyle: 'cap', // 'cap' 야구모자 | 'beanie' 비니 | 'none' 없음
+  hat: '#ffd23f',
+  shirt: '#4f8ef7',
+  pants: '#1e2a44',
+  gloves: '#ffd23f',
+  body: '#f2c79b',
+  shoes: '#2a2f3a',
+};
+export const PLAYER_SKIN_PARTS = [
+  { key: 'hat', label: '🧢 모자', hasStyle: true },
+  { key: 'shirt', label: '👕 옷(상의)' },
+  { key: 'pants', label: '👖 바지' },
+  { key: 'gloves', label: '🧤 장갑' },
+  { key: 'body', label: '🙂 몸(피부)' },
+  { key: 'shoes', label: '👟 신발' },
+];
+export const PLAYER_SKIN_PALETTE = [
+  '#ffd23f', '#ff6b35', '#e63946', '#ff8fab', '#c084fc', '#8b5cf6',
+  '#4f8ef7', '#38bdf8', '#22d3ee', '#2dd4bf', '#4ade80', '#a3e635',
+  '#ffffff', '#cbd5e1', '#94a3b8', '#64748b', '#2a2f3a', '#1e2a44',
+  '#f2c79b', '#d9a066', '#a86b3c', '#6b4423', '#b07a45', '#8a5a2b',
+];
+export const HAT_STYLES = [
+  { id: 'cap', label: '🧢 야구모자' },
+  { id: 'beanie', label: '🧶 비니' },
+  { id: 'none', label: '🚫 없음' },
+];
+export function defaultPlayerSkin() { return { ...PLAYER_SKIN_DEFAULT }; }
+export function sanitizePlayerSkin(raw) {
+  const out = defaultPlayerSkin();
+  if (!raw || typeof raw !== 'object') return out;
+  if (HAT_STYLES.some((h) => h.id === raw.hatStyle)) out.hatStyle = raw.hatStyle;
+  for (const k of ['hat', 'shirt', 'pants', 'gloves', 'body', 'shoes']) {
+    if (typeof raw[k] === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw[k])) out[k] = raw[k].toLowerCase();
+  }
+  return out;
 }
 
 export function sanitizeSave(raw) {
@@ -452,8 +515,8 @@ export function sanitizeSave(raw) {
   const ver = Number.isFinite(+src.v) ? +src.v : 1;
   if (ver < SAVE_VERSION) out.stage = DEFAULT_STAGE;
   else out.stage = STAGES[src.stage] ? src.stage : DEFAULT_STAGE;
-  // 4칸 인벤토리(equipped) — 구 세이브(장착 정보 없음)는 보유 도구 중 4개를 자동 장착해 채운다.
-  // 이미 저장된 equipped 배열이 있으면 사용자가 비워 둔 빈 칸(null)은 그대로 둔다.
+  // v9: 7칸 인벤토리(equipped) — 구 세이브(v8 이하 4칸)는 앞 4칸을 그대로 옮기고 남은 3칸을 보유 도구로 자동으로 채운다.
+  // 이미 7칸짜리 equipped 배열이 있으면 사용자가 비워 둔 빈 칸(null)은 그대로 둔다.
   const owned = new Set(out.unlocked);
   const eq = new Array(SLOT_COUNT).fill(null);
   const used = new Set();
@@ -464,7 +527,8 @@ export function sanitizeSave(raw) {
       if (typeof id === 'string' && owned.has(id) && !used.has(id)) { eq[i] = id; used.add(id); }
     }
   }
-  if (!hasEqArray || !eq.some((x) => !!x)) {
+  // 구버전(4칸)에서 확장된 경우 · 장착 정보가 아예 없는 경우 → 빈 칸을 보유 도구로 채운다
+  if (!hasEqArray || !eq.some((x) => !!x) || src.equipped.length < SLOT_COUNT) {
     const pool = WEAPON_IDS.filter((id) => owned.has(id) && !used.has(id));
     for (let i = 0; i < SLOT_COUNT; i++) {
       if (!eq[i] && pool.length) { const id = pool.shift(); eq[i] = id; }
@@ -478,6 +542,9 @@ export function sanitizeSave(raw) {
   out.showNumbers = src.showNumbers === undefined ? true : !!src.showNumbers;
   // 경찰·군인 출동 (지명수배) ON/OFF — 기본 true
   out.wantedEnabled = src.wantedEnabled === undefined ? true : !!src.wantedEnabled;
+  // v9: 더미끼리 싸우기 (기본 false) · 플레이어 커스텀 스킨
+  out.dummyBrawl = !!src.dummyBrawl;
+  out.playerSkin = sanitizePlayerSkin(src.playerSkin);
   return out;
 }
 

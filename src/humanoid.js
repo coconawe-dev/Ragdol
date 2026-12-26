@@ -187,6 +187,64 @@ export function writeKneelPose(rd, o = {}) {
   applyNodes(rd, L, x, y, z, yaw);
 }
 
+// ── 🦖 v9: 공룡 턱에 물려 공중에서 버둥거리는 모션 (먹히는 더미) ──────
+// o = { x, y, z, yaw, time, flail(0..1: 팔다리 퍼덕임 강도), shrink(1→0.1: 입 안쪽으로 빨려 들어가며 작아짐), headUp }
+export function writeFlailPose(rd, o = {}) {
+  const x = o.x || 0, y = o.y || 0, z = o.z || 0, yaw = o.yaw || 0;
+  const t = o.time || 0;
+  const k = o.shrink !== undefined ? Math.max(0.04, o.shrink) : 1;
+  const fl = o.flail !== undefined ? o.flail : 1;
+  // 턱에 물린 몸통: 허리를 축으로 좌우로 요란하게 흔들리며 매달린 자세
+  const swing = Math.sin(t * 13) * 0.22 * fl, twist = Math.sin(t * 9.5 + 1.3) * 0.35 * fl;
+  const kick = Math.sin(t * 19), kick2 = Math.sin(t * 19 + 2.4);
+  const wob = Math.sin(t * 11.2 + 0.6);
+
+  const pelvis = [swing * 0.22, 0.92 + Math.sin(t * 15) * 0.05 * fl, 0.0];
+  const chest = [pelvis[0] + swing, pelvis[1] + 0.40, 0.05 + twist * 0.10];
+  const neck = [chest[0] + swing * 0.35, chest[1] + 0.17, chest[2] + 0.04];
+  const head = [neck[0] + swing * 0.25, neck[1] + 0.18 + (o.headUp || 0), neck[2] + 0.05];
+
+  const leg = (side, s) => {
+    const geo = -side;
+    const hip = [pelvis[0] + geo * 0.145, pelvis[1] - 0.035, pelvis[2]];
+    const thigh = 0.35 + s * 0.85 * fl;                 // 다리를 앞뒤로 차는 동작
+    const knee = 0.55 + Math.max(0, -s) * 0.95 * fl;
+    const d1 = limbDir(thigh, geo * (0.14 + 0.18 * fl), geo);
+    const kneeP = [hip[0] + d1[0] * 0.41, hip[1] + d1[1] * 0.41, hip[2] + d1[2] * 0.41];
+    const d2 = limbDir(thigh - knee * 0.9, geo * 0.08, geo);
+    const footP = [kneeP[0] + d2[0] * 0.435, kneeP[1] + d2[1] * 0.435, kneeP[2] + d2[2] * 0.435];
+    return { hip, knee: kneeP, foot: footP };
+  };
+  const arm = (side, s) => {
+    const geo = -side;
+    const sh = [chest[0] + geo * 0.31, chest[1] + 0.06, chest[2] + 0.01];
+    const up = 1.15 + s * 0.85 * fl;                    // 양팔을 허우적 위아래로
+    const spread = 0.55 + wob * 0.35 * fl * (side > 0 ? 1 : -1);
+    const bend = 0.55 + Math.max(0, s) * 0.9 * fl;
+    const d1 = limbDir(up, spread, geo);
+    const elbow = [sh[0] + d1[0] * 0.33, sh[1] + d1[1] * 0.33, sh[2] + d1[2] * 0.33];
+    const d2 = limbDir(up + bend, spread * 0.55, geo);
+    const hand = [elbow[0] + d2[0] * 0.30, elbow[1] + d2[1] * 0.30, elbow[2] + d2[2] * 0.30];
+    return { sh, elbow, hand };
+  };
+  const lL = leg(-1, kick), lR = leg(1, kick2), aL = arm(-1, kick2), aR = arm(1, kick);
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  const put = (name, p) => {
+    const n = rd.node(name);
+    // shrink: 몸통 중심 기준으로 전체를 줄여 입 안쪽으로 빨려 들어가는 느낌
+    const px = p[0] * k, py = (p[1] - 1.0) * k + 1.0, pz = p[2] * k;
+    n.x = x + px * c + pz * s;
+    n.y = y + py;
+    n.z = z - px * s + pz * c;
+    n.px = n.x; n.py = n.y; n.pz = n.z;
+  };
+  put('pelvis', pelvis); put('chest', chest); put('neck', neck); put('head', head);
+  put('shoulderL', aL.sh); put('elbowL', aL.elbow); put('handL', aL.hand);
+  put('shoulderR', aR.sh); put('elbowR', aR.elbow); put('handR', aR.hand);
+  put('hipL', lL.hip); put('kneeL', lL.knee); put('footL', lL.foot);
+  put('hipR', lR.hip); put('kneeR', lR.knee); put('footR', lR.foot);
+}
+
 // ── 기어가기(양다리 골절/파손) ────────────────────────────────
 export function writeCrawlPose(rd, o = {}) {
   const x = o.x || 0, y = o.y || 0, z = o.z || 0, yaw = o.yaw || 0;

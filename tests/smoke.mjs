@@ -55,7 +55,7 @@ check(WEAPON_BY_ID.ar.spread > WEAPON_BY_ID.ar.adsSpread && WEAPON_BY_ID.gun.ads
 check(RANGED_WEAPONS.join() === 'gun,ar,railgun,sniper,smg,minigun', `조준 지원 원거리 무기: ${RANGED_WEAPONS.join(', ')}`);
 check(WEAPON_BY_ID.medkit && WEAPON_BY_ID.medkit.kind === 'heal' && WEAPON_BY_ID.medkit.price === 0, '🩹 구급상자 무료 도구');
 check(SKIN_IDS.length === 4 && ['crash', 'wood', 'gold', 'robot'].every((s) => SKINS[s]), '더미 스킨 4종(크래시·나무·골드·로봇)');
-check(STAGE_IDS.length === 4 && STAGE_IDS[0] === 'park' && DEFAULT_STAGE === 'park', '스테이지 4곳 · 기본 맵은 공원');
+check(STAGE_IDS.length === 5 && STAGE_IDS[0] === 'park' && DEFAULT_STAGE === 'park' && STAGES.giant_house, '스테이지 5곳(공원·실험실·아레나·우주기지·거인의 집) · 기본 맵은 공원');
 check(STAGES.park.halfX === 150 && STAGES.park.halfZ === 100, `공원 맵 크기 ${STAGES.park.halfX * 2}m × ${STAGES.park.halfZ * 2}m (공원 200m + 동쪽 도시 + 서쪽 쥬라기 공원)`);
 check(WEAPON_BY_ID.sniper && WEAPON_BY_ID.sniper.price >= 640 && WEAPON_BY_ID.sniper.price <= 680 && WEAPON_BY_ID.sniper.range >= 200 && WEAPON_BY_ID.sniper.cooldown >= 1.0 && WEAPON_BY_ID.sniper.cooldown <= 1.2 && WEAPON_BY_ID.sniper.ads.fov >= 16 && WEAPON_BY_ID.sniper.ads.fov <= 18 && WEAPON_BY_ID.sniper.adsKick >= 0.10 && WEAPON_BY_ID.sniper.adsKick <= 0.13, `🎯 저격총: 가격 ${WEAPON_BY_ID.sniper?.price} · 사거리 ${WEAPON_BY_ID.sniper?.range}m · 쿨다운 ${WEAPON_BY_ID.sniper?.cooldown}s · 스코프 FOV ${WEAPON_BY_ID.sniper?.ads?.fov}° · 조준 반동 ${WEAPON_BY_ID.sniper?.adsKick}rad`);
 check(WEAPON_BY_ID.katana.dismember === true && WEAPON_BY_ID.gun.topple === true && WEAPON_BY_ID.sniper.topple === true, '🗡️ 카타나 절단(dismember) · 샷건·저격총 강제 넘어뜨림(topple) 설정');
@@ -702,8 +702,8 @@ section('13. 경제 · 세이브 호환');
 {
   const s = defaultSave();
   check(s.v === SAVE_VERSION && s.coins === START_COINS && s.unlocked.length === 5 && s.skinsUnlocked.length === 2 && s.stage === 'park' && s.skin === 'crash', '기본 세이브: 공원 · 무료 도구 5종 · 시작 코인 150');
-  check(Array.isArray(s.equipped) && s.equipped.length === SLOT_COUNT && s.equipped.join() === 'grab,punch,hammer,bat' && s.slot === 0 && s.showNumbers === true,
-    `🂱 4칸 인벤토리 기본 장착 [${s.equipped.join(', ')}] · slot ${s.slot} · 숫자 표시 ${s.showNumbers}`);
+  check(Array.isArray(s.equipped) && s.equipped.length === SLOT_COUNT && s.equipped.join() === 'grab,punch,hammer,bat,medkit,,' && s.slot === 0 && s.showNumbers === true,
+    `🂱 7칸 인벤토리 기본 장착 [${s.equipped.join(', ')}] · slot ${s.slot} · 숫자 표시 ${s.showNumbers}`);
   let r = buyWeapon(s, 'meteor');
   check(!r.ok && r.reason === 'poor' && r.need === WEAPON_BY_ID.meteor.price - START_COINS, `코인 부족 구매 거부 (부족 ${r.need})`);
   s.coins = 3000;
@@ -721,15 +721,22 @@ section('13. 경제 · 세이브 호환');
   check(selectStage(s, 'arena') && s.stage === 'arena' && !selectStage(s, 'nope'), '맵 선택/거부');
   const s2 = sanitizeSave(saveToString(s));
   check(s2.coins === s.coins && s2.unlocked.join() === s.unlocked.join() && s2.skin === 'gold' && s2.stage === 'arena', 'JSON 왕복 후 동일(v2 맵 유지)');
-  check(s2.equipped.join() === s.equipped.join() && s2.showNumbers === true && s2.slot === s.slot, `JSON 왕복 후 4칸 장착·숫자 표시 유지 (${s2.equipped.join(', ')})`);
+  check(s2.equipped.join() === s.equipped.join() && s2.showNumbers === true && s2.slot === s.slot, `JSON 왕복 후 7칸 장착·숫자 표시 유지 (${s2.equipped.join(', ')})`);
   // 구버전(v1) 세이브 → 공원으로 이전 + 자산 유지
   const legacy = sanitizeSave(JSON.stringify({ v: 1, coins: 777, unlocked: ['punch', 'hammer', 'bat', 'grab', 'meteor'], skinsUnlocked: ['crash', 'wood', 'gold'], skin: 'gold', stage: 'lab', kills: 12, totalDamage: 999, bestCombo: 9, mute: false, seenHint: true }));
   check(legacy.stage === 'park' && legacy.coins === 777 && legacy.unlocked.includes('meteor') && legacy.skinsUnlocked.includes('gold') && legacy.skin === 'gold' && legacy.kills === 12, 'v1 세이브 → 공원 이전 · 코인/해금/스킨/처치 수 유지');
   check(legacy.unlocked.includes('medkit'), 'v1 세이브에도 새 무료 도구(구급상자) 자동 지급');
-  check(legacy.equipped.length === SLOT_COUNT && legacy.equipped.every((id) => id && legacy.unlocked.includes(id)) && legacy.equipped.join() === 'grab,punch,hammer,bat' && legacy.showNumbers === true,
-    `구 세이브 마이그레이션: 보유 도구 중 4개 자동 장착 [${legacy.equipped.join(', ')}] · 숫자 표시 기본 ON`);
+  check(legacy.equipped.length === SLOT_COUNT && legacy.equipped.join() === 'grab,punch,hammer,bat,meteor,medkit,' && legacy.equipped.every((id) => id === null || legacy.unlocked.includes(id)) && legacy.showNumbers === true,
+    `구 세이브 마이그레이션: 7칸으로 확장·보유 도구로 빈 칸 채움 [${legacy.equipped.join(', ')}] · 숫자 표시 기본 ON`);
+  // v8 이전 4칸 equipped 세이브 → 앞 4칸 유지 + 남은 3칸 자동 채움
+  const v8 = sanitizeSave({ v: 2, equipped: ['grab', 'punch', 'hammer', 'bat'], unlocked: ['grab', 'punch', 'hammer', 'bat', 'medkit', 'ar'], slot: 2 });
+  check(v8.equipped.length === 7 && v8.equipped.slice(0, 4).join() === 'grab,punch,hammer,bat' && v8.equipped[4] === 'ar' && v8.equipped[5] === 'medkit' && v8.slot === 2,
+    `4칸 → 7칸 마이그레이션: 기존 4칸 유지 + 남은 2칸 자동 장착 [${v8.equipped.join(', ')}]`);
+  // 이미 7칸짜리면 사용자가 비운 빈 칸(null)은 그대로 둔다
+  const kept = sanitizeSave({ v: 2, equipped: ['grab', null, 'hammer', null, null, 'katana', null], unlocked: ['grab', 'hammer', 'katana', 'medkit'], slot: 0 });
+  check(kept.equipped.length === 7 && kept.equipped[1] === null && kept.equipped[5] === 'katana' && kept.equipped[6] === null, '7칸 세이브의 사용자가 비운 빈 칸 유지');
   const badEq = sanitizeSave({ v: 2, unlocked: ['punch', 'katana'], equipped: ['katana', 'katana', 'hack', null], slot: 9, showNumbers: false });
-  check(badEq.equipped.filter((x) => x === 'katana').length === 1 && badEq.equipped.every((id) => id === null || badEq.unlocked.includes(id)) && badEq.showNumbers === false && badEq.slot <= 3,
+  check(badEq.equipped.filter((x) => x === 'katana').length === 1 && badEq.equipped.every((id) => id === null || badEq.unlocked.includes(id)) && badEq.showNumbers === false && badEq.slot <= 6,
     `잘못된 equipped 보정 [${badEq.equipped.map((x) => x || '∅').join(', ')}] · showNumbers ${badEq.showNumbers}`);
   const bad = sanitizeSave('{broken json');
   check(bad.coins === START_COINS && bad.unlocked.length === 5 && bad.stage === 'park', '깨진 JSON → 공원 기본값 복구');
@@ -756,23 +763,30 @@ section('13. 경제 · 세이브 호환');
 }
 
 {
-  // ── 4칸 인벤토리 장착/해제/교체/자동 장착 ──
+  // ── 7칸 인벤토리 장착/해제/교체/자동 장착 ──
   const s = defaultSave();
+  check(SLOT_COUNT === 7, '🂱 인벤토리 7칸(SLOT_COUNT 7)');
   s.coins = 5000;
   let r = buyWeapon(s, 'katana');
-  check(r.ok && r.equippedSlot === -1 && s.equipped.join() === 'grab,punch,hammer,bat' && s.unlocked.includes('katana'), '🂱 꽉 찬 4칸에서 새 도구 구매 → 해금만 되고 자동 장착 안 함(교체 안내)');
-  let e = equipWeapon(s, 'katana');
+  check(r.ok && r.equippedSlot === 5 && s.equipped.join() === 'grab,punch,hammer,bat,medkit,katana,' && s.unlocked.includes('katana'), '🂱 빈 칸(6번) 있는 상태에서 카타나 구매 → 자동 장착');
+  r = buyWeapon(s, 'railgun');
+  check(r.ok && r.equippedSlot === 6 && s.equipped[6] === 'railgun', '🂱 마지막 빈 칸(7번)에 레일건 자동 장착 → 7칸 꽉 참');
+  r = buyWeapon(s, 'bomb');
+  check(r.ok && r.equippedSlot === -1 && s.unlocked.includes('bomb'), '🂱 꽉 찬 7칸에서 새 도구 구매 → 해금만 되고 자동 장착 안 함(교체 안내)');
+  let e = equipWeapon(s, 'bomb');
   check(!e.ok && e.reason === 'full', '🂱 빈 칸 없이 장착 시도 → full 거부');
-  e = equipWeapon(s, 'katana', 2);
-  check(e.ok && e.replaced === 'hammer' && s.equipped[2] === 'katana' && s.equipped.join() === 'grab,punch,katana,bat', '🂱 3번 칸 교체: hammer → katana');
-  e = equipWeapon(s, 'katana', 0);
-  check(e.ok && e.swappedFrom === 2 && s.equipped[0] === 'katana' && s.equipped[2] === 'grab', '🂱 이미 장착된 도구를 다른 칸으로 → 자리 바꿈');
+  e = equipWeapon(s, 'bomb', 2);
+  check(e.ok && e.replaced === 'hammer' && s.equipped[2] === 'bomb' && s.equipped.join() === 'grab,punch,bomb,bat,medkit,katana,railgun', '🂱 3번 칸 교체: hammer → bomb');
+  e = equipWeapon(s, 'bomb', 0);
+  check(e.ok && e.swappedFrom === 2 && s.equipped[0] === 'bomb' && s.equipped[2] === 'grab', '🂱 이미 장착된 도구를 다른 칸으로 → 자리 바꿈');
   e = unequipWeapon(s, 1);
   check(e.ok && e.removed === 'punch' && s.equipped[1] === null, '🂱 2번 칸 장착 해제 → 빈 칸');
-  e = equipWeapon(s, 'katana');
+  e = equipWeapon(s, 'bomb');
   check(e.ok && e.already && e.slot === 0 && s.equipped[1] === null, '🂱 이미 장착된 도구는 그 칸 유지');
-  e = equipWeapon(s, 'medkit');
-  check(e.ok && e.slot === 1 && s.equipped[1] === 'medkit', '🂱 빈 칸에는 다른 보유 도구가 자동 장착');
+  e = equipWeapon(s, 'medkit', 6);
+  check(e.ok && e.swappedFrom === 4 && s.equipped[6] === 'medkit' && s.equipped[4] === 'railgun', '🂱 7번 칸으로 도구 옮기기(자리 바꿈)');
+  e = equipWeapon(s, 'punch', 1);
+  check(e.ok && e.slot === 1 && s.equipped[1] === 'punch', '🂱 빈 칸에 다시 장착');
   // 빈 칸이 있을 때 구매 → 자동 장착
   const s2 = defaultSave(); s2.coins = 5000;
   unequipWeapon(s2, 3);
@@ -1257,6 +1271,225 @@ section('20. v8 신규 무기 10종 (전기톱·도끼·광선검·철퇴·기�
     for (let i = 0; i < 30 && dm4.alive; i++) hitPart(sb4, dm4, 'body', 20, { impulse: 30, source: 'hammer' });
     check(!dm4.alive && dm4.rd.broken.armL === true && Object.keys(dm4.rd.broken).length === 1, '절단으로 이미 베어낸 팔 1개만 유지 · 나머지 몸은 온전히 쓰러짐');
   }
+}
+
+// ── 25. v9: 도망 AI · 더미끼리 싸우기 · 총 줍기 · 공룡 HP/포식/랩터 · 거인 · 거인의 집 ──
+section('25. v9 — 도망 AI · 더미끼리 싸우기 · 총 줍기 · 공룡 HP/포식/랩터 · 거인 · 거인의 집');
+{
+  // (1) 총을 든 플레이어 근처의 더미가 겁에 질려 반대 방향으로 도망
+  const sb = new Sandbox({ seed: 91, autoRespawn: false });
+  run(sb, 0.3);
+  const dm = sb.dummies[0];
+  dm.ai.state = 'idle'; dm.ai.waitT = 30; dm.ai.fleeT = 0; dm.grace = 99; dm.ai.x = 0; dm.ai.z = 0;
+  const pl = sb.player; pl.x = 0; pl.z = 10; // 남쪽에 위치
+  sb.setPlayerTool('gun');
+  run(sb, 0.25);
+  check(dm.ai.state === 'flee' && dm.ai.threatKind === 'gunFear', `🔫 총을 든 플레이어 15m 안 → 더미 도망(flee, kind=${dm.ai.threatKind})`);
+  const dz0 = dm.ai.z;
+  run(sb, 0.8);
+  check(dm.ai.z < dz0 - 1.0, `🏃 총의 반대 방향(북쪽)으로 전력 도주 (z ${dz0.toFixed(1)} → ${dm.ai.z.toFixed(1)})`);
+  sb.setPlayerTool('punch');
+  run(sb, 2.5);
+  check(dm.ai.state !== 'flee', '🔇 무서운 무기를 내려놓으면 도망 종료');
+  // 칼(카타나)도 도망 유발
+  const dmK = sb.dummies[1];
+  dmK.ai.state = 'idle'; dmK.ai.waitT = 30; dmK.ai.fleeT = 0; dmK.ai.x = pl.x + 5; dmK.ai.z = pl.z - 4;
+  sb.setPlayerTool('katana');
+  run(sb, 0.25);
+  check(dmK.ai.state === 'flee' && dmK.ai.threatKind === 'knifeFear', `🗡️ 칼을 든 플레이어 13m 안 → 더미 도망(kind=${dmK.ai.threatKind})`);
+  sb.setPlayerTool(null);
+  // (2) 탈출한 공룡 근처의 더미가 반대 방향으로 도망
+  const sbD = new Sandbox({ seed: 92, autoRespawn: false });
+  run(sbD, 0.2);
+  const dino = sbD.dinos.find((d) => d.speciesId === 'trex');
+  const dd = sbD.dummies[0];
+  dino.state = 'hunt'; dd.ai.x = dino.x + 8; dd.ai.z = dino.z; dd.ai.state = 'idle'; dd.ai.waitT = 30; dd.ai.fleeT = 0; dd.grace = 99;
+  const ddX0 = dd.ai.x;
+  run(sbD, 0.8);
+  check(dd.ai.state === 'flee' && dd.ai.threatKind === 'dinoFear' && dd.ai.x > ddX0 + 0.8, `🦖 탈출 공룡 20m 안 → 더미가 반대 방향으로 도망 (Δx ${(dd.ai.x - ddX0).toFixed(1)}m)`);
+  // (3) 더미끼리 싸우기 토글 + 자동 대난투
+  const sbB = new Sandbox({ seed: 93, autoRespawn: false });
+  check(sbB.dummyBrawl === false && sbB.save.dummyBrawl === false, '⚙️ 더미끼리 싸우기 기본 OFF');
+  sbB.player.x = -70; sbB.player.z = -70; // 플레이어 멀리
+  run(sbB, 0.3);
+  sbB.setDummyBrawl(true);
+  check(sbB.dummyBrawl === true && sbB.save.dummyBrawl === true, '⚙️ 더미끼리 싸우기 ON 토글');
+  let brawlHits = 0, brawlStates = 0;
+  for (let i = 0; i < 60 * 12; i++) { sbB.step(1 / 60); for (const e of sbB.drainEvents()) if (e.type === 'brawlHit') brawlHits++; }
+  brawlStates = sbB.dummies.filter((d) => d.ai.state === 'brawl').length;
+  check(brawlStates >= 5 && brawlHits >= 3, `🥊 ON → 더미들이 서로 달려들어 주먹질 (brawl 상태 ${brawlStates}마리 · 타격 ${brawlHits}회)`);
+  const hurt = sbB.dummies.filter((d) => d.hp < d.maxHp || !d.alive).length;
+  check(hurt >= 2, `🥊 더미끼리 싸움으로 다친/쓰러진 더미 ${hurt}마리`);
+  sbB.setDummyBrawl(false);
+  run(sbB, 0.2);
+  check(sbB.dummies.filter((d) => d.ai.state === 'brawl').length === 0, '⚙️ OFF → 대난투 종료');
+  // (4) 총 버리기 → 바닥에 남음 → 더미가 주워 들고 발사
+  const sbW = new Sandbox({ seed: 94, autoRespawn: false });
+  run(sbW, 0.2);
+  sbW.player.x = 0; sbW.player.z = 0;
+  const w = sbW.dropWeapon('gun', 0.5, 0.5, 0, 1);
+  check(w && sbW.droppedWeapons.length === 1 && w.weaponId === 'gun', '🔫 총을 바닥에 버림 → droppedWeapons 에 남음');
+  sbW.dropWeapon('katana', 1, 1, 0, 1);
+  sbW.dropWeapon('punch', 1, 1, 0, 1);
+  check(sbW.droppedWeapons.length === 1, '버릴 수 있는 것은 총기류뿐 (칼·주먹은 버려지지 않음)');
+  // 플레이어는 버린 자리에서 멀리 → 더미는 일단 멀리 두고 자유 낙하 안착부터 확인
+  sbW.player.x = 30; sbW.player.z = 30;
+  for (const o of sbW.dummies) { if (o.alive) { o.ai.x = -60 - (o.id % 7); o.ai.z = (o.id % 5) * 3 - 6; } }
+  run(sbW, 1.6);
+  check(w.rest === true && Math.hypot(w.x - 0.5, w.z - 0.5) < 8 && w.y < 0.3, `🪂 버린 총이 바닥에 안착 (y ${w.y.toFixed(2)})`);
+  // 이제 가장 가까운 더미 하나를 총 옆에 배치
+  const picker = sbW.dummies[0];
+  picker.ai.x = 3.5; picker.ai.z = 2.0; picker.ai.state = 'idle'; picker.ai.waitT = 30; picker.grace = 99;
+  run(sbW, 0.4);
+  let picked = false, shots = 0, dmgEvents = 0;
+  for (let i = 0; i < 60 * 10 && !picked; i++) { sbW.step(1 / 60); if (picker.gunId === 'gun') picked = true; }
+  check(picked && w.holderId === picker.id, `🧍 더미가 다가와 버린 총을 주워 듦 (${picker.gunId})`);
+  // 다른 더미를 가까이 두고 사격 확인
+  const victim = sbW.dummies[1];
+  victim.alive = true; victim.hp = 100; victim.ai.x = picker.ai.x + 4; victim.ai.z = picker.ai.z; victim.ai.state = 'idle'; victim.ai.waitT = 30; victim.grace = 99;
+  for (let i = 0; i < 60 * 8; i++) {
+    sbW.step(1 / 60);
+    for (const e of sbW.drainEvents()) { if (e.type === 'dummyShot' && e.id === picker.id) shots++; if (e.type === 'hit' && (e.source === 'dummyGun')) dmgEvents++; }
+  }
+  check(shots >= 1, `💥 총을 든 더미가 실제 발사 (dummyShot ${shots}회)`);
+  check(dmgEvents >= 1 || victim.hp < 100 || !victim.alive, `🎯 총에 맞은 더미 피해 발생 (hit ${dmgEvents}회 · hp ${victim.hp.toFixed(0)})`);
+  // 플레이어가 다시 줍기
+  const sbW2 = new Sandbox({ seed: 95, autoRespawn: false });
+  run(sbW2, 0.2);
+  sbW2.player.x = 20; sbW2.player.z = 20;
+  const w2 = sbW2.dropWeapon('ar', 20.5, 20.5, 0, 1);
+  for (const o of sbW2.dummies) { o.ai.x = -70; o.ai.z = -70; }
+  run(sbW2, 2.5);
+  sbW2.player.x = w2.x; sbW2.player.z = w2.z + 0.4;
+  sbW2.step(1 / 60);
+  const evP = sbW2.drainEvents();
+  check(evP.some((e) => e.type === 'weaponPickupPlayer') && sbW2.droppedWeapons.length === 0, '🙋 플레이어가 다가가 버린 총을 다시 주움');
+  // (5) 공룡 HP — 모든 공룡에 hp, 피격 시 감소, 0이면 쓰러져 사망
+  const sbH = new Sandbox({ seed: 96 });
+  check(sbH.dinos.length === 13 && sbH.dinos.every((d) => d.hp === d.maxHp && d.hp > 0 && d.alive), '🦖 모든 공룡(13마리) 최대 HP 보유');
+  const hpBySp = Object.fromEntries(Object.entries(Object.fromEntries(sbH.dinos.map((d) => [d.speciesId, d.maxHp]))));
+  check(hpBySp.raptor === 220 && hpBySp.dilo === 300 && hpBySp.baryonyx === 480 && hpBySp.carno === 480 && hpBySp.allo === 480 && hpBySp.trex === 850 && hpBySp.spino === 850 && hpBySp.giga === 850 && hpBySp.indominus === 1300 && hpBySp.drex === 1800,
+    `🦖 공룡 종별 HP 밸런스 (랩터 ${hpBySp.raptor} · 딜로 ${hpBySp.dilo} · 바리오/카르노/알로 ${hpBySp.baryonyx}/${hpBySp.carno}/${hpBySp.allo} · 스피노/기가/티라노 ${hpBySp.spino}/${hpBySp.giga}/${hpBySp.trex} · 인도미누스 ${hpBySp.indominus} · D-렉스 ${hpBySp.drex})`);
+  const trex = sbH.dinos.find((d) => d.speciesId === 'trex');
+  trex.state = 'hunt'; trex.x = 0; trex.z = 0;
+  sbH.player.x = 0; sbH.player.z = 6;
+  sbH.drainEvents();
+  const shot = sbH.hitscanShot({ x: 0, y: 1.2, z: 6 }, { x: 0, y: 0, z: -1 }, WEAPON_BY_ID.sniper);
+  const evH = sbH.drainEvents();
+  check(trex.hp < trex.maxHp && evH.some((e) => e.type === 'dinoHit' && e.id === trex.id), `🔫 총격 → 공룡 HP 감소 (${trex.maxHp} → ${trex.hp.toFixed(0)})`);
+  check(shot.hits.some((h) => h.dino === trex), '🎯 히트스캔이 공룡을 명중으로 기록');
+  // 근접 + 폭발로도 피해 → HP 0 이면 사망
+  let guard = 0;
+  while (trex.alive && guard++ < 40) sbH.damageDino(trex, 200, { source: 'test' });
+  const evD = sbH.drainEvents();
+  check(!trex.alive && trex.state === 'dead' && trex.hp === 0 && evD.some((e) => e.type === 'dinoDown'), '💀 HP 0 → 공룡 쓰러져 사망(dinoDown)');
+  const bomba = sbH.dinos.find((d) => d.speciesId === 'allo' && d.alive);
+  bomba.state = 'hunt'; bomba.x = 10; bomba.z = 10;
+  sbH.explode({ x: 10.2, y: 0.6, z: 10, radius: 5, damage: 100, impulse: 30, source: 'c4' });
+  check(bomba.hp < bomba.maxHp, `💥 폭발 피해도 공룡에 적용 (알로 ${bomba.maxHp} → ${bomba.hp.toFixed(0)})`);
+  // (6) 대형 공룡 포식 모션: 물려 버둥 → 빨려 들어가 작아지며 삼켜짐
+  const sbE = new Sandbox({ seed: 97 });
+  const spino = sbE.dinos.find((d) => d.speciesId === 'spino');
+  spino.state = 'hunt';
+  const prey = sbE.dummies[0];
+  prey.ai.x = -60; prey.ai.z = -10; prey.ai.state = 'idle'; prey.ai.waitT = 30; prey.hp = 10; prey.grace = 99;
+  spino.x = -57.6; spino.z = -10; spino.targetId = prey.id; spino.scanT = 99;
+  let ate = false, minShrink = 1, didEatEvent = false, didSwallow = false;
+  for (let i = 0; i < 60 * 10; i++) {
+    sbE.step(1 / 60);
+    for (const e of sbE.drainEvents()) { if (e.type === 'dinoEat') didEatEvent = true; if (e.type === 'dinoSwallow') didSwallow = true; }
+    if (prey.beingEaten) { ate = true; minShrink = Math.min(minShrink, prey.eatShrink); }
+    if (didSwallow) break;
+  }
+  check(ate && didEatEvent, '🦖 대형 공룡이 더미를 물어 포식 시작(dinoEat) — 단순 소멸 아님');
+  check(minShrink < 0.3, `🦖 먹이가 입 안쪽으로 빨려 들어가며 작아짐 (최소 배율 ${minShrink.toFixed(2)})`);
+  check(didSwallow, '🦖 먹이를 삼킴(dinoSwallow)');
+  // (7) 랩터는 먹지 않고 할퀴기
+  const sbR = new Sandbox({ seed: 98 });
+  const raptor = sbR.dinos.find((d) => d.speciesId === 'raptor');
+  raptor.state = 'hunt';
+  const rp = sbR.dummies[0];
+  rp.ai.x = -60; rp.ai.z = -10; rp.ai.state = 'idle'; rp.ai.waitT = 30; rp.ai.fleeT = 0; rp.grace = 99;
+  raptor.x = -60; raptor.z = -7.2; raptor.targetId = rp.id; raptor.scanT = 99;
+  let sawSlash = false, sawRaptorEat = false, rpDamage = false;
+  for (let i = 0; i < 60 * 4; i++) {
+    sbR.step(1 / 60);
+    if (raptor.state === 'slash') sawSlash = true;
+    if (raptor.state === 'eat') sawRaptorEat = true;
+    if (rp.hp < rp.maxHp || rp.rd.state !== 'kin') rpDamage = true;
+    for (const e of sbR.drainEvents()) { if (e.type === 'dinoEat' && e.id === raptor.id) sawRaptorEat = true; }
+  }
+  check(sawSlash && !sawRaptorEat, '🦖 랩터는 먹지(bite/eat) 않고 할퀴기(slash) 공격');
+  check(rpDamage, `🦖 랩터의 할퀴기 → 더미 피해/넉백 (hp ${rp.hp.toFixed(0)}, state ${rp.rd.state})`);
+  // (8) 탈출 공룡 때문에 경찰·군인·헬기 출동 (설정 ON) / OFF면 미출동
+  const sbP = new Sandbox({ seed: 99 });
+  sbP.wanted.enabled = true;
+  const g0 = sbP.gates[0];
+  sbP.keys = 5;
+  const op = sbP.openGate(g0.penIdx);
+  check(op.ok && sbP.wanted.score >= 2 && sbP.wanted.star >= 1, `🚨 공룡 탈출 → 지명수배 ★${sbP.wanted.star} 상승`);
+  const units1 = sbP.agents.filter((a) => a.unitDef).length;
+  check(units1 >= 6, `🚓 경찰 출동 (병력 ${units1}명)`);
+  run(sbP, 6);
+  const dinoT = sbP.dinos.find((d) => d.penIdx === g0.penIdx);
+  // 별을 ★5까지 올려 군인·헬기 증원 확인 (공룡 난동 누적)
+  sbP.wanted.enabled = true;
+  run(sbP, 26);
+  const units2 = sbP.agents.filter((a) => a.unitDef).length;
+  check(sbP.dinoThreat >= 1, `🦖 탈출 공룡 위협 감지 (dinoThreat ${sbP.dinoThreat}) · 지명수배 ★${sbP.wanted.star} · 병력 ${units2}명`);
+  // 출동 병력이 공룡을 향해 사격하는지
+  let dinoShots = 0, dinoHits = 0;
+  for (let i = 0; i < 60 * 14; i++) {
+    sbP.step(1 / 60);
+    for (const e of sbP.drainEvents()) { if (e.type === 'unitShot' && e.dinoId) dinoShots++; if (e.type === 'dinoHit') dinoHits++; }
+  }
+  check(dinoShots >= 1, `🎯 경찰·군인이 공룡을 우선 타깃으로 사격 (사격 ${dinoShots}회 · 명중 ${dinoHits}회)`);
+  void dinoT;
+  // OFF면 즉시 철수·미출동
+  const sbOff = new Sandbox({ seed: 100 });
+  sbOff.setWantedEnabled(false);
+  sbOff.keys = 5; sbOff.openGate(sbOff.gates[0].penIdx);
+  run(sbOff, 3);
+  check(sbOff.wanted.star === 0 && sbOff.agents.filter((a) => a.unitDef).length === 0, '🚫 경찰·군인 출동 OFF → 공룡이 탈출해도 출동하지 않음');
+  // (9) 거인 소환
+  const sbG = new Sandbox({ seed: 101 });
+  run(sbG, 0.2);
+  sbG.player.x = 0; sbG.player.z = 20;
+  const g1 = sbG.summonGiant(0, 17);
+  check(g1 && g1.isGiant && g1.scale >= 3.5 && g1.scale <= 4.5 && g1.hp >= 600, `🗿 거인 소환 — 스케일 ×${g1.scale} · HP ${g1.hp}`);
+  const gHead = g1.rd.node('head');
+  check(gHead.y > 5.5, `🗿 거인의 머리 높이 ${gHead.y.toFixed(1)}m (일반 더미의 ${(gHead.y / 1.73).toFixed(1)}배)`);
+  sbG.summonGiant(4, 17); sbG.summonGiant(-4, 17);
+  const g3 = sbG.dummies.filter((d) => d.isGiant && d.alive).length;
+  sbG.summonGiant(8, 17);
+  const g4 = sbG.dummies.filter((d) => d.isGiant && d.alive).length;
+  check(g3 === 3 && g4 === 3, `🗿 거인 최대 3마리 유지 (${g3} → ${g4})`);
+  const gn = g1.rd.node('chest'); const gh0 = g1.hp;
+  sbG.applyHit(g1, { point: { x: gn.x, y: gn.y, z: gn.z }, dir: { x: 0, y: 0, z: 1 }, damage: 100, impulse: 30, up: 10, radius: 0.6, source: 'test', noCrit: true });
+  check(g1.hp > gh0 - 60 && g1.rd.state === 'kin', `🗿 거인은 피해·넉백 저항 (100 → ${(gh0 - g1.hp).toFixed(0)} 피해, 상태 ${g1.rd.state})`);
+  sbG.resetAll();
+  check(sbG.dummies.filter((d) => d.isGiant).length === 0, '🔄 리셋 시 거인 정리');
+  // (10) 거인의 집 스테이지
+  const sbH2 = new Sandbox({ seed: 102 });
+  sbH2.setStage('giant_house');
+  check(sbH2.stage.id === 'giant_house' && sbH2.dummies.length >= 16 && sbH2.dummies.length <= 20, `🏠 거인의 집 스테이지 · 더미 ${sbH2.dummies.length}마리 (16~20)`);
+  const Lh = getLayout('giant_house');
+  const kinds = new Set(Lh.obstacles.map((o) => o.kind));
+  check(['tableLeg', 'chairLeg', 'sofa', 'coffeeLeg', 'bookshelf', 'floorLamp', 'toyBlock'].every((k) => kinds.has(k)), `🏠 거인의 집 가구 장애물: ${[...kinds].join(', ')}`);
+  check(Lh.house && Lh.house.table && Lh.house.chairs.length === 3 && Lh.house.coffee && Lh.house.shelf && Lh.house.lamp, '🏠 식탁·의자 3·거실 테이블·책장·스탠드 조명 배치');
+  check(Lh.breakables.length >= 3 && Lh.spawns.length >= 30, `🏠 파괴 가능 장난감 블록 ${Lh.breakables.length}개 · 스폰 지점 ${Lh.spawns.length}곳`);
+  run(sbH2, 2.0);
+  check(sbH2.dummies.every((d) => Number.isFinite(d.ai.x) && d.ai.x >= -sbH2.stage.halfX && d.ai.x <= sbH2.stage.halfX), '🏠 거인의 집에서 2초 시뮬레이션 정상 (더미 경계 안)');
+  // (11) 플레이어 커스텀 스킨 세이브·복원
+  const sk = defaultSave();
+  check(sk.playerSkin && sk.playerSkin.hatStyle === 'cap' && sk.playerSkin.shirt === '#4f8ef7' && sk.playerSkin.gloves && sk.playerSkin.shoes, '🎨 플레이어 기본 스킨(모자·상의·바지·장갑·피부·신발)');
+  const sk2 = sanitizeSave(JSON.stringify({ ...sk, playerSkin: { hatStyle: 'beanie', hat: '#e63946', shirt: '#8b5cf6', pants: '#2a2f3a', gloves: '#ffffff', body: '#d9a066', shoes: '#ff6b35' } }));
+  check(sk2.playerSkin.hatStyle === 'beanie' && sk2.playerSkin.hat === '#e63946' && sk2.playerSkin.shirt === '#8b5cf6' && sk2.playerSkin.pants === '#2a2f3a' && sk2.playerSkin.gloves === '#ffffff' && sk2.playerSkin.body === '#d9a066' && sk2.playerSkin.shoes === '#ff6b35', '🎨 부위별 스킨 JSON 저장·복원');
+  const skBad = sanitizeSave({ ...sk, playerSkin: { hatStyle: 'alien', hat: 'red', shirt: '#00ff00', pants: 42 } });
+  check(skBad.playerSkin.hatStyle === 'cap' && skBad.playerSkin.hat === '#ffd23f' && skBad.playerSkin.shirt === '#00ff00' && skBad.playerSkin.pants === '#1e2a44', '🎨 잘못된 스킨 값 보정');
+  // (12) 더미끼리 싸우기 세이브 저장
+  const sbSave = sanitizeSave({ ...defaultSave(), dummyBrawl: true });
+  check(sbSave.dummyBrawl === true && defaultSave().dummyBrawl === false, '⚙️ 더미끼리 싸우기 세이브 저장/기본값 false');
 }
 
 console.log(`\n결과: ${pass} 통과 / ${fail} 실패`);

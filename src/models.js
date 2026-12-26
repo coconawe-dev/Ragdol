@@ -1,6 +1,6 @@
 // models.js — 3D 휴먼 모델(스킨·히어로·표정·재질 틴트) + 손에 든 무기 모델(3인칭) + 1인칭 뷰모델
 import * as THREE from '../vendor/three.module.js';
-import { SKINS, SKIN_LOOKS } from './config.js?v=8';
+import { SKINS, SKIN_LOOKS, sanitizePlayerSkin } from './config.js?v=9';
 
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
 const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3();
@@ -110,7 +110,7 @@ function dummyTemplate(skinId) {
     dot.rotation.x = Math.PI / 2; dot.position.set(0, 0.08, torsoZ(0.08) + 0.006); deco.add(dot);
   } else if (id === 'hero') {
     // 파란 후드티: 목 둘레 후드 + 가슴 배지
-    const collar = mk(new THREE.TorusGeometry(0.108 * R, 0.026 * R, 8, 22), 'pad'); collar.castShadow = false;
+    const collar = mk(new THREE.TorusGeometry(0.108 * R, 0.026 * R, 8, 22), 'pad', 'collar'); collar.castShadow = false;
     collar.rotation.x = Math.PI / 2; collar.position.y = 0.335; deco.add(collar);
     const badge = mk(new THREE.CylinderGeometry(0.062 * R, 0.062 * R, 0.014, 22), 'white'); badge.castShadow = false;
     badge.rotation.x = Math.PI / 2; badge.position.set(0, 0.08, torsoZ(0.08) + 0.001); deco.add(badge);
@@ -192,13 +192,20 @@ function dummyTemplate(skinId) {
     const band = mk(new THREE.TorusGeometry(bandR, 0.016, 8, 32), 'joint'); band.castShadow = false;
     band.rotation.x = Math.PI / 2; band.position.y = 0.155; head.add(band);
   } else if (id === 'hero') {
-    // 야구 모자
-    const cap = mk(new THREE.CylinderGeometry(0.2 * R, 0.242 * R, 0.13, 22), 'pad'); cap.castShadow = false;
+    // 야구 모자 (커스텀 스킨에서 색·스타일 교체 가능 — ref 로 표시·숨김)
+    const cap = mk(new THREE.CylinderGeometry(0.2 * R, 0.242 * R, 0.13, 22), 'pad', 'hatCap'); cap.castShadow = false;
     cap.position.y = 0.132; head.add(cap);
-    const brim = mk(new THREE.BoxGeometry(0.31, 0.026, 0.2), 'pad'); brim.castShadow = false;
+    const brim = mk(new THREE.BoxGeometry(0.31, 0.026, 0.2), 'pad', 'hatBrim'); brim.castShadow = false;
     brim.position.set(0, 0.08, 0.2); brim.rotation.x = 0.12; head.add(brim);
-    const logo = mk(new THREE.SphereGeometry(0.04, 12, 10), 'white'); logo.castShadow = false;
+    const logo = mk(new THREE.SphereGeometry(0.04, 12, 10), 'white', 'hatLogo'); logo.castShadow = false;
     logo.scale.set(1, 1, 0.32); logo.position.set(0, 0.135, 0.192); head.add(logo);
+    // v9: 비니 스타일 (기본 숨김 — 스킨 꾸미기에서 'beanie' 를 고르면 표시)
+    const beanie = mk(new THREE.SphereGeometry(0.247 * R, 20, 12), 'pad', 'hatBeanie'); beanie.castShadow = false;
+    beanie.scale.set(1, 0.86, 1); beanie.position.y = 0.105; beanie.visible = false; head.add(beanie);
+    const bfold = mk(new THREE.TorusGeometry(0.236 * R, 0.032, 8, 24), 'pad', 'hatBeanieFold'); bfold.castShadow = false;
+    bfold.rotation.x = Math.PI / 2; bfold.position.y = 0.055; bfold.visible = false; head.add(bfold);
+    const pom = mk(new THREE.SphereGeometry(0.062, 12, 10), 'white', 'hatPom'); pom.castShadow = false;
+    pom.position.y = 0.325; pom.visible = false; head.add(pom);
   } else if (id === 'wood') {
     const cap = mk(new THREE.CylinderGeometry(0.105, 0.15, 0.085, 16), 'joint'); cap.castShadow = false;
     cap.position.y = 0.19; head.add(cap);
@@ -482,6 +489,60 @@ export class DummyView {
     // 지오메트리는 템플릿과 공유하므로 유지하고, 인스턴스 전용 재질만 정리
     for (const m of Object.values(this.mats)) m.dispose();
   }
+}
+
+// ══════════════════════════════════════════════════════════════
+// v9: 플레이어 부위별 커스텀 스킨 — 모자(색·스타일) / 상의 / 바지 / 장갑 / 피부 / 신발
+// ══════════════════════════════════════════════════════════════
+export function applyHeroLook(view, rawCfg) {
+  if (!view || !view.refs) return;
+  const cfg = sanitizePlayerSkin(rawCfg);
+  if (!view._heroMats) {
+    const mkM = (col, rough, metal) => {
+      const m = new THREE.MeshStandardMaterial({ color: new THREE.Color(col), roughness: rough, metalness: metal, emissive: new THREE.Color(0x000000), emissiveIntensity: 1, envMapIntensity: 0.75 });
+      m.userData.baseColor = m.color.clone(); m.userData.baseEmissive = m.emissive.clone();
+      m.userData.baseRough = m.roughness; m.userData.baseMetal = m.metalness; m.userData.baseEmissiveIntensity = 1;
+      return m;
+    };
+    view._heroMats = {
+      shirt: mkM(cfg.shirt, 0.62, 0.03), pants: mkM(cfg.pants, 0.68, 0.03), skin: mkM(cfg.body, 0.55, 0.0),
+      gloves: mkM(cfg.gloves, 0.55, 0.05), shoes: mkM(cfg.shoes, 0.58, 0.08), hat: mkM(cfg.hat, 0.6, 0.05),
+    };
+    Object.assign(view.mats, view._heroMats);
+  }
+  const m = view._heroMats, r = view.refs;
+  m.shirt.color.set(cfg.shirt); m.pants.color.set(cfg.pants); m.skin.color.set(cfg.body);
+  m.gloves.color.set(cfg.gloves); m.shoes.color.set(cfg.shoes); m.hat.color.set(cfg.hat);
+  for (const k of Object.keys(m)) { const mm = m[k]; if (mm.userData.baseColor) mm.userData.baseColor.copy(mm.color); }
+  const setMat = (name, mat) => { const o = r[name]; if (o && o.material !== mat) o.material = mat; };
+  // 상의 · 피부 · 바지 · 장갑 · 신발
+  for (const name of ['torso', 'limb_armL_u', 'limb_armR_u', 'joint_shoulderL', 'joint_shoulderR', 'collar']) setMat(name, m.shirt);
+  for (const name of ['headMesh', 'neck', 'limb_armL_f', 'limb_armR_f', 'joint_elbowL', 'joint_elbowR']) setMat(name, m.skin);
+  for (const name of ['pelvis', 'limb_legL_u', 'limb_legL_f', 'limb_legR_u', 'limb_legR_f', 'joint_hipL', 'joint_hipR', 'joint_kneeL', 'joint_kneeR']) setMat(name, m.pants);
+  for (const name of ['hand_handL', 'hand_handR']) setMat(name, m.gloves);
+  for (const name of ['foot_footL', 'foot_footR']) setMat(name, m.shoes);
+  // 모자 스타일
+  const style = cfg.hatStyle || 'cap';
+  const show = (name, v) => { const o = r[name]; if (o) o.visible = v; };
+  show('hatCap', style === 'cap'); show('hatBrim', style === 'cap'); show('hatLogo', style === 'cap');
+  show('hatBeanie', style === 'beanie'); show('hatBeanieFold', style === 'beanie'); show('hatPom', style === 'beanie');
+  setMat('hatCap', m.hat); setMat('hatBrim', m.hat); setMat('hatBeanie', m.hat); setMat('hatBeanieFold', m.hat);
+  view._tintKey = '';
+  view.applyTint({ flash: 0, freeze: 0, frozen: false, burn: 0 });
+}
+
+// v9: 바닥에 떨어진 총 하나를 위한 단일 도구 모델 (3D 떨어진 총기 표시용)
+export function buildSingleToolModel(id) {
+  const models = buildToolModels();
+  let keep = null;
+  for (const [k, g] of Object.entries(models)) {
+    if (k === id) { keep = g; continue; }
+    g.traverse((o) => {
+      if (o.isMesh) { if (o.geometry && !o.userData.sharedGeo) o.geometry.dispose(); if (o.material && !o.userData.sharedMat) o.material.dispose(); }
+    });
+  }
+  if (keep) { keep.visible = true; keep.position.set(0, 0, 0); keep.rotation.set(0, 0, 0); keep.scale.setScalar(1); }
+  return keep;
 }
 
 // ── 도구 3D 모델 빌더 (1인칭 뷰모델 + 3인칭 손 무기 공용) ─────
@@ -1312,13 +1373,71 @@ function attachDinoNameplate(view, sp) {
   view.nameTopY = box.max.y;
   view.nameHeadY = hp.y;
   view.nameHeadZ = hp.z;
+  attachDinoHpBar(view);
   return sprite;
+}
+
+// ══════════════════════════════════════════════════════════════
+// v9: 공룡 체력바 — 이름표 바로 아래에 깔끔한 빌보드 스프라이트 (초록→노랑→빨강)
+// ══════════════════════════════════════════════════════════════
+function attachDinoHpBar(view) {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 44;
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8; tex.needsUpdate = true;
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, toneMapped: false, fog: false });
+  const sprite = new THREE.Sprite(mat);
+  const wLocal = 0.92, hLocal = wLocal * (44 / 256);
+  sprite.scale.set(wLocal, hLocal, 1);
+  sprite.position.set(0, (view.nameTopY ?? 3) + 0.26, Math.max(view.nameHeadZ ?? 0, 0.3));
+  sprite.renderOrder = 5;
+  sprite.userData.hpBar = true;
+  view.root.add(sprite);
+  view.hpSprite = sprite; view.hpCanvas = c; view.hpTex = tex;
+  view._hpKey = '';
+  drawDinoHpBar(view, 1, 1, true);
+}
+function drawDinoHpBar(view, hp, maxHp, alive) {
+  const ratio = maxHp > 0 ? Math.max(0, Math.min(1, hp / maxHp)) : 0;
+  const key = `${Math.round(ratio * 200)}|${alive ? 1 : 0}`;
+  if (key === view._hpKey) return;
+  view._hpKey = key;
+  const c = view.hpCanvas; if (!c) return;
+  const g = c.getContext('2d'); const W = c.width, H = c.height;
+  g.clearRect(0, 0, W, H);
+  // 배경 알약
+  const r = 13;
+  g.beginPath();
+  g.moveTo(5 + r, 7); g.arcTo(W - 5, 7, W - 5, H - 7, r); g.arcTo(W - 5, H - 7, 5, H - 7, r);
+  g.arcTo(5, H - 7, 5, 7, r); g.arcTo(5, 7, W - 5, 7, r); g.closePath();
+  g.fillStyle = 'rgba(8,11,18,0.86)'; g.fill();
+  g.lineWidth = 3.5; g.strokeStyle = alive ? 'rgba(255,255,255,0.85)' : 'rgba(150,150,150,0.7)'; g.stroke();
+  if (ratio > 0.001) {
+    const bw = Math.max(r * 1.2, (W - 16) * ratio);
+    const x0 = 8, y0 = 12, bh = H - 24;
+    const col = ratio > 0.5 ? ['#86efac', '#22c55e'] : ratio > 0.25 ? ['#fde68a', '#f59e0b'] : ['#fca5a5', '#ef4444'];
+    const gr = g.createLinearGradient(0, y0, 0, y0 + bh);
+    gr.addColorStop(0, col[0]); gr.addColorStop(1, col[1]);
+    g.fillStyle = gr;
+    const rr2 = Math.min(bh / 2, 7);
+    g.beginPath();
+    g.moveTo(x0 + rr2, y0); g.arcTo(x0 + bw, y0, x0 + bw, y0 + bh, rr2); g.arcTo(x0 + bw, y0 + bh, x0, y0 + bh, rr2);
+    g.arcTo(x0, y0 + bh, x0, y0, rr2); g.arcTo(x0, y0, x0 + bw, y0, rr2); g.closePath(); g.fill();
+  }
+  view.hpTex.needsUpdate = true;
+}
+// 게임 루프에서 호출: 체력이 바뀐 프레임에만 캔버스를 다시 그린다
+export function setDinoHp(view, hp, maxHp, alive) {
+  if (!view || !view.hpCanvas) return;
+  drawDinoHpBar(view, hp, maxHp, alive);
+  if (view.hpSprite) view.hpSprite.visible = true;
 }
 function disposeDinoNameplate(view) {
   const s = view.nameSprite;
-  if (!s) return;
-  if (s.material) { if (s.material.map) s.material.map.dispose(); s.material.dispose(); }
+  if (s) { if (s.material) { if (s.material.map) s.material.map.dispose(); s.material.dispose(); } }
   view.nameSprite = null;
+  const h = view.hpSprite;
+  if (h) { if (h.material) { if (h.material.map) h.material.map.dispose(); h.material.dispose(); } }
+  view.hpSprite = null; view.hpCanvas = null; view.hpTex = null;
 }
 
 // ══════════════════════════════════════════════════════════════════════════
@@ -1413,6 +1532,8 @@ export class DrexView {
     const pupilMat = new THREE.MeshStandardMaterial({ color: 0x0a0705, roughness: 0.2 });
     const nostrilMat = new THREE.MeshStandardMaterial({ color: 0x241a12, roughness: 0.7 });
     this.mats = { bodyMat, limbMat, domeMat, bellyMat, darkMat, clawMat, toothMat, gumMat, eyeMat, pupilMat, nostrilMat, accentMat: darkMat };
+    this._flashMats = Object.values(this.mats).filter((m) => m && m.emissive && m !== darkMat).map((m) => ({ m, e: m.emissive.clone(), i: m.emissiveIntensity || 0 }));
+    this._flashQ = -1;
     this.tex = tex;
 
     // 공용 단위 지오메트리 (스케일로 크기 조절)
@@ -1597,11 +1718,37 @@ export class DrexView {
     scene.add(root);
   }
 
+  _applyFlash(k) {
+    const q = Math.round(Math.max(0, Math.min(1, k || 0)) * 8) / 8;
+    if (this._flashQ === q) return;
+    this._flashQ = q;
+    for (const f of this._flashMats) {
+      f.m.emissive.copy(f.e).lerp(new THREE.Color(0xff6a4a), q * 0.85);
+      f.m.emissiveIntensity = f.i + q * 1.8;
+    }
+  }
+
   update(dt, dn) {
     this.time += dt;
     const t = this.time;
+    this._applyFlash(dn.hitFlash || 0);
     this.root.position.set(dn.x, 0, dn.z);
     this.root.rotation.y = dn.yaw;
+    // v9: D-렉스 사망 — 옆으로 무겁게 쓰러져 넣는다
+    if (dn.state === 'dead' || dn.alive === false) {
+      const fk = Math.min(1, (dn.deadT || 0) / 0.85);
+      const fe = fk * fk * (3 - 2 * fk);
+      this.root.rotation.z = (dn.deathSide || 1) * 1.42 * fe;
+      this.root.position.y = 0.05 * fe;
+      this.body.position.y = this.bodyBaseY - 0.25 * fe;
+      this.jaw.rotation.x = 0.45 * fe; this.jaw.rotation.z = 0.025;
+      this.head.rotation.x = 0.3 * fe; this.head.rotation.y = 0.2 * fe; this.head.rotation.z = 0;
+      this.neck.rotation.x = 0.2 * fe;
+      for (const L of this.foreLimbs) { L.sh.rotation.x = 0.35 * fe; L.elbow.rotation.x = 0.5 * fe; L.wrist.rotation.x = 0.2 * fe; }
+      for (const L of this.hindLegs) { L.hip.rotation.x = (L.sx < 0 ? 0.3 : -0.25) * fe; L.knee.rotation.x = 0.5 * fe; L.ankle.rotation.x = 0.2 * fe; }
+      return;
+    }
+    this.root.rotation.z = 0; this.root.position.y = 0;
     const ph = dn.phase || 0;
     const anim = dn.anim || 'idle';
     const run = anim === 'run' ? 1 : anim === 'walk' ? 0.5 : 0;
@@ -1648,13 +1795,32 @@ export class DrexView {
       for (const L of this.foreLimbs) { L.sh.rotation.x = -0.06 - 0.22 * lunge; L.elbow.rotation.x = 0.12 - 0.22 * lunge; }
       this.body.rotation.x += 0.05 * lunge;
     }
+    if (anim === 'slash' || dn.state === 'slash') {
+      // v9: 랩터 할퀴기 (D-렉스는 실제로는 쓰지 않지만 동일 연출 지원)
+      const k = Math.max(0, Math.min(1, 1 - (dn.slashT ?? 0) / 0.4));
+      const jump = Math.sin(k * Math.PI);
+      this.body.position.y += jump * 0.5; this.body.rotation.x += 0.35 * jump;
+      for (const L of this.foreLimbs) { L.sh.rotation.x = -1.1 * jump - 0.2; L.elbow.rotation.x = 0.12 - 0.3 * jump; }
+      jawOpen = 0.15 + 0.6 * jump; headPitch = 0.35 * jump; neckPitch = 0.25 * jump;
+    }
     if (anim === 'eat') {
-      jawOpen = 0.36 + Math.sin(t * 17) * 0.28;
-      headPitch = 0.34 + Math.sin(t * 8) * 0.10;
-      headYaw = Math.sin(t * 12) * 0.42;
-      neckPitch = 0.36 + Math.sin(t * 4) * 0.05;
-      this.body.rotation.z += Math.sin(t * 6) * 0.045;
-      for (const L of this.foreLimbs) { L.sh.rotation.x = -0.34 + Math.sin(t * 6 + L.sx) * 0.14; L.elbow.rotation.x = -0.16 + Math.sin(t * 5 + L.sx) * 0.08; L.wrist.rotation.x = 0; }
+      const k = Math.max(0, Math.min(1, dn.eatPhase ?? 0));
+      if (k < 0.55) {
+        jawOpen = 0.42 + Math.sin(t * 18) * 0.28;
+        headPitch = 0.34 + Math.sin(t * 8) * 0.10;
+        headYaw = Math.sin(t * 14) * 0.45;
+        neckPitch = 0.34 + Math.sin(t * 4) * 0.05;
+        this.body.rotation.z += Math.sin(t * 6) * 0.045;
+        for (const L of this.foreLimbs) { L.sh.rotation.x = -0.34 + Math.sin(t * 6 + L.sx) * 0.14; L.elbow.rotation.x = -0.16 + Math.sin(t * 5 + L.sx) * 0.08; L.wrist.rotation.x = 0; }
+      } else {
+        // 꿀꺽 삼킴 — 턱을 활짝 벌렸다 크게 닫고 고개를 쳐든다
+        const u = Math.min(1, (k - 0.55) / 0.45);
+        const gulp = Math.sin(u * Math.PI);
+        jawOpen = u < 0.4 ? 0.15 + 0.8 * (u / 0.4) : 0.08 + 0.25 * (1 - (u - 0.4) / 0.6);
+        headPitch = 0.34 - 0.85 * gulp; neckPitch = 0.34 - 0.6 * gulp; headYaw = Math.sin(t * 4) * 0.1;
+        this.body.rotation.x -= 0.12 * gulp;
+        for (const L of this.foreLimbs) { L.sh.rotation.x = -0.2 * gulp; L.elbow.rotation.x = 0.12; L.wrist.rotation.x = 0; }
+      }
     }
     this.jaw.rotation.x = jawOpen;
     this.jaw.rotation.z = 0.025 + Math.sin(t * 0.5) * 0.008;  // 비뚤어진 턱(왼쪽 노치) — 영구적인 냉소
@@ -1705,6 +1871,8 @@ export class DinoView {
     const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf5f0e0, roughness: 0.5, emissive: 0xfff1c8, emissiveIntensity: 0.25 });
     const eyeMat = new THREE.MeshStandardMaterial({ color: sp.feature === 'drex' ? 0xff3b30 : 0xffd23f, emissive: sp.feature === 'drex' ? 0x7a0f0a : 0x664400, emissiveIntensity: 0.9 });
     this.mats = { bodyMat, bellyMat, accentMat };
+    this._flashMats = [bodyMat, bellyMat, accentMat, darkMat, whiteMat, eyeMat].filter((m) => m && m.emissive).map((m) => ({ m, e: m.emissive.clone(), i: m.emissiveIntensity || 0 }));
+    this._flashQ = -1;
     const cast = (m) => { m.castShadow = true; m.receiveShadow = true; return m; };
     const feat = sp.feature || 'rex';
     const longSnout = feat === 'longsnout';
@@ -1839,11 +2007,40 @@ export class DinoView {
     scene.add(root);
   }
 
+  _applyFlash(k) {
+    const q = Math.round(Math.max(0, Math.min(1, k || 0)) * 8) / 8;
+    if (this._flashQ === q) return;
+    this._flashQ = q;
+    for (const f of this._flashMats) {
+      f.m.emissive.copy(f.e).lerp(new THREE.Color(0xff6a4a), q * 0.85);
+      f.m.emissiveIntensity = f.i + q * 1.8;
+    }
+  }
+
   update(dt, dn) {
     this.time += dt;
     const t = this.time;
+    this._applyFlash(dn.hitFlash || 0);
     this.root.position.set(dn.x, 0, dn.z);
     this.root.rotation.y = dn.yaw;
+    // v9: 공룡 사망 — 옆으로 무겁게 쓰러져 넣는다
+    if (dn.state === 'dead' || dn.alive === false) {
+      const fk = Math.min(1, (dn.deadT || 0) / 0.75);
+      const fe = fk * fk * (3 - 2 * fk);
+      this.root.rotation.z = (dn.deathSide || 1) * 1.42 * fe;
+      this.root.position.y = 0.05 * fe;
+      const ph = dn.phase || 0; void ph;
+      this.legs[0].hip.rotation.x = 0.35 * fe; this.legs[1].hip.rotation.x = -0.25 * fe;
+      this.legs[0].shin.rotation.x = 0.45 * fe; this.legs[1].shin.rotation.x = 0.3 * fe;
+      for (let i = 0; i < this.arms.length; i++) this.arms[i].rotation.x = 0.5 * fe;
+      this.jaw.rotation.x = 0.42 * fe;
+      this.head.rotation.x = 0.3 * fe; this.head.rotation.y = 0.2 * fe;
+      this.neck.rotation.x = 0.2 * fe;
+      this.body.position.y = 1.45 - 0.22 * fe;
+      this.body.rotation.x = 0.08 * fe;
+      return;
+    }
+    this.root.rotation.z = 0; this.root.position.y = 0;
     const ph = dn.phase || 0;
     const anim = dn.anim || 'idle';
     const run = anim === 'run' ? 1 : anim === 'walk' ? 0.5 : 0;
@@ -1857,7 +2054,8 @@ export class DinoView {
     // 몸통 흔들림
     this.body.position.y = 1.45 + Math.abs(Math.sin(ph)) * 0.06 * run + Math.sin(t * 1.6) * 0.02;
     this.body.rotation.x = run * 0.06 + Math.sin(ph * 2) * 0.02 * run;
-    // 목·머리 기본 자세 + 포효/물기/먹기
+    this.body.rotation.z = 0;
+    // 목·머리 기본 자세 + 포효/물기/먹기/삼킴
     let jawOpen = 0.03, headPitch = 0.06, headYaw = Math.sin(t * 0.8) * 0.06, neckPitch = 0, frill = 0.55;
     const roar = dn.roarT > 0 ? Math.min(1, dn.roarT / 0.4) : 0;
     if (roar > 0) { jawOpen = 0.42 * roar; headPitch = -0.35 * roar; neckPitch = -0.25 * roar; frill = 1; }
@@ -1866,12 +2064,42 @@ export class DinoView {
       const lunge = Math.sin((1 - k) * Math.PI);
       jawOpen = 0.1 + 0.55 * lunge; headPitch = 0.35 * lunge; neckPitch = 0.3 * lunge; frill = 1;
     }
+    if (anim === 'slash' || dn.state === 'slash') {
+      // v9: 랩터 할퀴기 — 낮게 날아올라 앞발톱을 휘두르고 뒷발로 차는 동작
+      const k = Math.max(0, Math.min(1, 1 - (dn.slashT ?? 0) / 0.4));
+      const jump = Math.sin(k * Math.PI);
+      this.body.position.y += jump * 0.62;
+      this.body.rotation.x += 0.42 * jump;
+      this.body.rotation.z = Math.sin(k * Math.PI * 2) * 0.2;
+      this.legs[0].hip.rotation.x = -1.05 * jump - 0.15 * (1 - jump);
+      this.legs[1].hip.rotation.x = -0.35 * jump + 0.2;
+      this.legs[0].shin.rotation.x = 1.0 * jump;
+      this.legs[1].shin.rotation.x = 0.45 * jump;
+      for (let i = 0; i < this.arms.length; i++) {
+        this.arms[i].rotation.x = -1.35 * jump - 0.25;
+        this.arms[i].rotation.z = (i === 0 ? -1 : 1) * (-0.35 + Math.sin(k * 22 + i * 1.5) * 0.65);
+      }
+      jawOpen = 0.15 + 0.55 * jump; headPitch = 0.35 * jump; neckPitch = 0.25 * jump; frill = 1;
+    }
     if (anim === 'eat') {
-      jawOpen = 0.3 + Math.sin(t * 16) * 0.22;
-      headPitch = 0.28 + Math.sin(t * 8) * 0.08;
-      headYaw = Math.sin(t * 17) * 0.55;
-      neckPitch = 0.22;
-      frill = 1;
+      const k = Math.max(0, Math.min(1, dn.eatPhase ?? 0));
+      if (k < 0.55) {
+        // ① 물려서 흔들며 버둥거리는 먹이 — 턱을 크게 벌렸다 닫으며 씹는다
+        jawOpen = 0.42 + Math.sin(t * 18) * 0.28;
+        headPitch = 0.30 + Math.sin(t * 9) * 0.10;
+        headYaw = Math.sin(t * 16) * 0.5;
+        neckPitch = 0.22;
+        frill = 1;
+      } else {
+        // ② 꿀꺽 삼킴 — 턱을 활짝 벌렸다가 크게 닫고 고개를 쳐든다
+        const u = Math.min(1, (k - 0.55) / 0.45);
+        const gulp = Math.sin(u * Math.PI);
+        jawOpen = u < 0.4 ? 0.15 + 0.75 * (u / 0.4) : 0.09 + 0.25 * (1 - (u - 0.4) / 0.6);
+        headPitch = 0.3 - 0.75 * gulp;
+        neckPitch = 0.2 - 0.5 * gulp;
+        headYaw = Math.sin(t * 5) * 0.08;
+        frill = 0.8;
+      }
     }
     this.jaw.rotation.x = jawOpen;
     this.head.rotation.x = headPitch;
@@ -1882,8 +2110,10 @@ export class DinoView {
     this.tail.rotation.y = Math.sin(ph * 0.5 + t * 0.8) * (0.12 + run * 0.18);
     this.tail.rotation.x = Math.sin(t * 1.3) * 0.04 + run * 0.08;
     this.tailTip.rotation.y = Math.sin(ph * 0.5 + t * 0.8 + 0.6) * (0.15 + run * 0.2);
-    // 앞발 흔들
-    for (let i = 0; i < this.arms.length; i++) this.arms[i].rotation.x = Math.sin(t * 2 + i * 3) * 0.08 - (anim === 'eat' ? 0.3 : 0);
+    // 앞발 흔들 (할퀴기 동작은 위에서 따로 덮어쓴다)
+    if (!(anim === 'slash' || dn.state === 'slash')) {
+      for (let i = 0; i < this.arms.length; i++) this.arms[i].rotation.x = Math.sin(t * 2 + i * 3) * 0.08 - (anim === 'eat' ? 0.3 : 0);
+    }
   }
 
   dispose() {

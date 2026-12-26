@@ -1,8 +1,9 @@
 // ui.js — HUD, 도구 바, 상점/맵/더미 시트, 구매 모달, 팝업, 말풍선, 바디 스캔 패널, 재해 메뉴
 import {
   WEAPONS, WEAPON_BY_ID, WEAPON_IDS, WEAPON_CATS, SKINS, SKIN_IDS, STAGES, STAGE_IDS,
-  PART_ORDER, PART_LABEL, PART_STATE_LABEL, comboMult, SLOT_COUNT, isRangedWeapon,
-} from './config.js?v=8';
+  PART_ORDER, PART_LABEL, PART_STATE_LABEL, comboMult, SLOT_COUNT, isRangedWeapon, isGunWeapon,
+  PLAYER_SKIN_PARTS, PLAYER_SKIN_PALETTE, HAT_STYLES, defaultPlayerSkin, sanitizePlayerSkin,
+} from './config.js?v=9';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -25,7 +26,9 @@ export class UI {
       modalDesc: $('modal-desc'), modalPrice: $('modal-price'), modalOk: $('modal-ok'), modalCancel: $('modal-cancel'),
       slotBack: $('slot-back'), slotList: $('slot-list'), slotTitle: $('slot-title'), slotCancel: $('slot-cancel'),
       settingsBack: $('settings-back'), settings: $('settings'), btnSettings: $('btn-settings'),
-      settingsClose: $('settings-close'), setNumbers: $('set-numbers'), setWanted: $('set-wanted'),
+      settingsClose: $('settings-close'), setNumbers: $('set-numbers'), setWanted: $('set-wanted'), setBrawl: $('set-brawl'),
+      btnGiant: $('btn-giant'), btnDrop: $('btn-drop'), btnSkinOpen: $('btn-skin-open'),
+      skinBack: $('skin-back'), skinModal: $('skin-modal'), skinBody: $('skin-body'), skinReset: $('skin-reset'), skinClose: $('skin-close'), skinDone: $('skin-done'),
       wantedWrap: $('wanted-wrap'), wantedStars: $('wanted-stars'), wantedNum: $('wanted-num'),
       keyPill: $('key-pill'), keyVal: $('key-val'),
       interactBtn: $('btn-interact'), interactLabel: $('interact-label'),
@@ -129,6 +132,33 @@ export class UI {
     this.el.settingsBack.addEventListener('click', () => this.closeSettings());
     this.el.setNumbers.addEventListener('click', () => { g.audio.ensure(); this.toggleNumbers(); });
     if (this.el.setWanted) this.el.setWanted.addEventListener('click', () => { g.audio.ensure(); g.setWantedEnabled(!(g.save.wantedEnabled !== false)); });
+    if (this.el.setBrawl) this.el.setBrawl.addEventListener('click', () => { g.audio.ensure(); g.setDummyBrawl(!(g.save.dummyBrawl === true)); });
+    // v9: 거인 소환 · 총 버리기
+    if (this.el.btnGiant) this.el.btnGiant.addEventListener('click', (e) => { e.stopPropagation(); g.audio.ensure(); g.audio.click(); g.summonGiant(); });
+    if (this.el.btnDrop) this.el.btnDrop.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); g.dropWeapon(); });
+    // v9: 스킨 꾸미기 모달
+    if (this.el.btnSkinOpen) this.el.btnSkinOpen.addEventListener('click', () => { g.audio.ensure(); g.audio.click(); this.closeSettings(); this.openSkinModal(); });
+    if (this.el.skinClose) this.el.skinClose.addEventListener('click', () => { g.audio.click(); this.closeSkinModal(); });
+    if (this.el.skinDone) this.el.skinDone.addEventListener('click', () => { g.audio.click(); this.closeSkinModal(); });
+    if (this.el.skinBack) this.el.skinBack.addEventListener('click', (e) => { if (e.target === this.el.skinBack) this.closeSkinModal(); });
+    if (this.el.skinReset) this.el.skinReset.addEventListener('click', () => { g.audio.ensure(); g.applyPlayerSkin(defaultPlayerSkin()); this.renderSkinModal(); g.audio.click(); this.toast('🎨 스킨을 기본값으로 되돌렸어요'); });
+    if (this.el.skinBody) this.el.skinBody.addEventListener('click', (e) => {
+      const sw = e.target.closest('[data-skin-part][data-color]');
+      if (sw) {
+        g.audio.ensure(); g.audio.click();
+        const ps = sanitizePlayerSkin(g.save.playerSkin);
+        ps[sw.dataset.skinPart] = sw.dataset.color;
+        g.applyPlayerSkin(ps); this.renderSkinModal();
+        return;
+      }
+      const st = e.target.closest('[data-hat-style]');
+      if (st) {
+        g.audio.ensure(); g.audio.click();
+        const ps = sanitizePlayerSkin(g.save.playerSkin);
+        ps.hatStyle = st.dataset.hatStyle;
+        g.applyPlayerSkin(ps); this.renderSkinModal();
+      }
+    });
     if (this.el.interactBtn) {
       this.el.interactBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); g.interactGate(); });
     }
@@ -199,6 +229,25 @@ export class UI {
     btn.classList.toggle('show', show);
     btn.classList.toggle('on', show && !!g.ads);
     btn.setAttribute('aria-pressed', show && g.ads ? 'true' : 'false');
+  }
+
+  // v9: 총 버리기 버튼 표시/상태 (총기를 들었을 때만)
+  refreshDropButton() {
+    const btn = this.el.btnDrop; if (!btn) return;
+    const w = WEAPON_BY_ID[this.game.tool];
+    const show = isGunWeapon(this.game.tool);
+    btn.classList.toggle('show', show);
+    btn.title = show && w ? `${w.name} 버리기 (G)` : '총 버리기 (G)';
+    const lbl = btn.querySelector('span'); if (lbl) lbl.textContent = show && w ? `${w.short} 버리기` : '총 버리기';
+  }
+
+  // v9: 더미끼리 싸우기 설정 스위치
+  applyBrawl() {
+    const on = this.game.save.dummyBrawl === true;
+    if (this.el.setBrawl) {
+      this.el.setBrawl.setAttribute('aria-checked', on ? 'true' : 'false');
+      this.el.setBrawl.classList.toggle('on', on);
+    }
   }
 
   // 숫자 팝업 표시 설정 반영
@@ -277,7 +326,9 @@ export class UI {
     this.refreshToolbar();
     this.applyNumbers();
     this.applyWanted();
+    this.applyBrawl();
     this.refreshWanted();
+    this.refreshDropButton();
     this._lastKeys = null;
     this.updateHp(true);
   }
@@ -720,7 +771,31 @@ export class UI {
     }
   }
 
-  // ── 슬롯 교체 모달 (4칸 꽉 찼을 때) ─────────────────────────
+  // ── v9: 플레이어 스킨 꾸미기 모달 (부위별 색상 · 모자 스타일) ──
+  openSkinModal() {
+    this.renderSkinModal();
+    this.el.skinBack.classList.remove('hidden');
+    this.el.skinBack.classList.remove('show'); void this.el.skinBack.offsetWidth; this.el.skinBack.classList.add('show');
+  }
+  closeSkinModal() { this.el.skinBack.classList.add('hidden'); }
+  get skinModalOpen() { return !this.el.skinBack.classList.contains('hidden'); }
+  renderSkinModal() {
+    const cfg = sanitizePlayerSkin(this.game.save.playerSkin);
+    let html = '';
+    for (const part of PLAYER_SKIN_PARTS) {
+      const cur = cfg[part.key];
+      html += `<div class="skin-part" data-part-block="${part.key}">
+        <div class="skin-part-head"><span>${part.label}</span><small>${cur}</small></div>`;
+      if (part.hasStyle) {
+        html += `<div class="skin-styles">` + HAT_STYLES.map((h) => `<button class="skin-style-btn ${cfg.hatStyle === h.id ? 'on' : ''}" data-hat-style="${h.id}">${h.label}</button>`).join('') + `</div>`;
+      }
+      html += `<div class="skin-swatches">` + PLAYER_SKIN_PALETTE.map((col) => `<button class="skin-swatch ${cur === col ? 'on' : ''}" data-skin-part="${part.key}" data-color="${col}" style="background:${col}" aria-label="${part.label} ${col}"></button>`).join('') + `</div>`;
+      html += `</div>`;
+    }
+    this.el.skinBody.innerHTML = html;
+  }
+
+  // ── 슬롯 교체 모달 (7칸 꽉 찼을 때) ─────────────────────────
   openSlotPicker(id) {
     const save = this.game.sandbox.save, w = WEAPON_BY_ID[id]; if (!w) return;
     this._pickWeapon = id;

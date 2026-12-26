@@ -11,7 +11,7 @@
 <meta name="theme-color" content="#7cc0f2" />
 <meta name="description" content="공원에서 움직이는 더미들을 17종 무기와 재해로 날려버리는 3인칭 3D 래그돌 샌드박스 게임." />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E💥%3C/text%3E%3C/svg%3E" />
-<link rel="stylesheet" href="./styles.css?v=8" />
+<link rel="stylesheet" href="./styles.css?v=9" />
 </head>
 <body>
 <div id="app">
@@ -118,7 +118,12 @@
 
   <!-- 힌트 -->
   <div id="hint" class="hidden"></div>
-  <div id="desk-hint">WASD 이동 · Space 점프 · 드래그 시점 · 클릭 공격 · 우클릭/Shift 조준 · 1~4 도구 · V 스캔</div>
+  <div id="desk-hint">WASD 이동 · Space 점프 · 드래그 시점 · 클릭 공격 · 우클릭/Shift 조준 · 1~7 도구 · G 총 버리기 · V 스캔</div>
+
+  <!-- v9: 거인 소환 버튼 -->
+  <button id="btn-giant" class="giant-btn" aria-label="거인 소환" title="엄청 큰 거인 더미를 소환합니다 (최대 3마리)"><b>🗿</b><span>거인 소환</span></button>
+  <!-- v9: 들고 있는 총 버리기 버튼 (총기를 들었을 때만 표시) -->
+  <button id="btn-drop" class="drop-btn" aria-label="총 버리기" title="총 버리기 (G)"><b>🔫</b><span>총 버리기</span></button>
 
   <!-- 카메라 패드 -->
   <div id="cam-pad" aria-label="카메라">
@@ -171,7 +176,7 @@
     </div>
   </div>
 
-  <!-- 도구 슬롯 선택 모달 (4칸 꽉 찼을 때 교체) -->
+  <!-- 도구 슬롯 선택 모달 (7칸 꽉 찼을 때 교체) -->
   <div id="slot-back" class="hidden">
     <div id="slot-modal">
       <div id="slot-title">어느 칸에 장착할까요?</div>
@@ -216,8 +221,28 @@
         <div class="set-main"><b>🚨 경찰·군인 출동</b><small>도시에서 더미를 KO하면 지명수배가 오르고 경찰·특수경찰·군인·헬기·특수부대·특수미군이 출동합니다. 끄면 바로 철수합니다</small></div>
         <button id="set-wanted" class="switch" role="switch" aria-checked="true" aria-label="경찰·군인 출동"><i></i></button>
       </div>
+      <div class="set-row">
+        <div class="set-main"><b>🥊 더미끼리 싸우기</b><small>켜면 살아 있는 더미들이 서로 달려들어 주먹질하고, 총을 주운 더미는 총을 쏩니다 (대난투!)</small></div>
+        <button id="set-brawl" class="switch" role="switch" aria-checked="false" aria-label="더미끼리 싸우기"><i></i></button>
+      </div>
+      <div class="set-row">
+        <div class="set-main"><b>🎨 스킨 꾸미기</b><small>모자(색·스타일) · 옷 · 바지 · 장갑 · 몸 색깔 · 신발을 부위별로 바꿔요</small></div>
+        <button id="btn-skin-open" class="set-open" aria-label="스킨 꾸미기">꾸미기</button>
+      </div>
     </div>
   </section>
+
+  <!-- v9: 플레이어 스킨 꾸미기 모달 -->
+  <div id="skin-back" class="hidden">
+    <div id="skin-modal" role="dialog" aria-label="스킨 꾸미기">
+      <header><b>🎨 스킨 꾸미기</b><button id="skin-close" aria-label="닫기">✕</button></header>
+      <div id="skin-body"></div>
+      <footer class="skin-foot">
+        <button id="skin-reset">↩️ 기본값으로 되돌리기</button>
+        <button id="skin-done">완료</button>
+      </footer>
+    </div>
+  </div>
 
   <!-- 로딩 -->
   <div id="loading">
@@ -225,6 +250,6 @@
     <div class="load-sub">공원 준비 중…</div>
   </div>
 </div>
-<script type="module" src="./src/main.js?v=8"></script>
+<script type="module" src="./src/main.js?v=9"></script>
 </body>
 </html>
