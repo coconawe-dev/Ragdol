@@ -1,6 +1,6 @@
 // layout.js — 스테이지별 순수 데이터(장애물·웨이포인트·스폰·파괴 가능 오브젝트). three.js 의존 없음
-import { STAGES } from './config.js?v=12';
-import { mulberry32, clamp } from './physics.js?v=12';
+import { STAGES } from './config.js?v=13';
+import { mulberry32, clamp } from './physics.js?v=13';
 
 // 장애물의 대략 반경 — 원기둥은 o.r, 상자(o.box)는 외접 반지름
 function obsRadius(o) { return o.box ? Math.hypot(o.hw, o.hd) : o.r; }
@@ -714,11 +714,33 @@ function buildCity() {
   };
 }
 
+// ── 💛 v13: 언더테일 — 심판의 복도(Last Corridor) 독립 스테이지 (110m × 80m) ──────
+// 일반 더미 스폰 0 · 양쪽 금빛 기둥 2열(4줄)이 장애물로 서 있다 · 파괴물/위험지대/우리 없음
+function buildUndertale() {
+  const HX = 55, HZ = 40;
+  const obstacles = [], pillars = [], waypoints = [];
+  // 금빛 기둥 2열: 안쪽 x=±24 · 바깥쪽 x=±44, z=-32..32 (8m 간격) — 통로를 따라 긴 회랑
+  for (const x of [-44, -24, 24, 44]) {
+    for (let z = -32; z <= 32; z += 8) {
+      pillars.push({ x, z, r: 1.55, h: 22 });
+      obstacles.push({ x, z, r: 1.55, h: 22, kind: 'pillar' });
+    }
+  }
+  for (let z = -28; z <= 28; z += 8) { waypoints.push({ x: 0, z }, { x: -12, z }, { x: 12, z }, { x: -34, z }, { x: 34, z }); }
+  return {
+    id: 'undertale', half: Math.min(HX, HZ), halfX: HX, halfZ: HZ, obstacles, waypoints, spawns: [],
+    playerStart: { x: 0, z: 29 }, pillars,
+    trees: [], lamps: [], benches: [], bins: [], flowerBeds: [], gazebo: null, arch: null, breakables: [], hazards: [],
+    cityBuildings: [], cityLamps: [], signals: [], citySpawns: [], cityWaypoints: [],
+    pens: [], gates: [], guardSpawns: [], guardWaypoints: [], dinoHomes: [],
+  };
+}
+
 const cache = new Map();
 export function getLayout(stageId) {
   const id = STAGES[stageId] ? stageId : 'park';
   if (cache.has(id)) return cache.get(id);
-  const L = id === 'park' ? buildPark() : id === 'city' ? buildCity() : id === 'giant_house' ? scaleGiantLayout(buildGiantHouse(), 3.4) : buildArenaLike(id);
+  const L = id === 'park' ? buildPark() : id === 'city' ? buildCity() : id === 'giant_house' ? scaleGiantLayout(buildGiantHouse(), 3.4) : id === 'undertale' ? buildUndertale() : buildArenaLike(id);
   cache.set(id, L);
   return L;
 }

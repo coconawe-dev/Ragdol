@@ -5,16 +5,17 @@ import {
   buyWeapon, buySkin, selectSkin, selectStage, comboMult, PART_LABEL, PLAYER, DISASTERS,
   equipWeapon, unequipWeapon, isRangedWeapon, SLOT_COUNT, CAMERA_PITCH, DINO_SPECIES,
   isGunWeapon, isScaryWeapon, isDroppableWeapon, GIANT, PET_DEFS, sanitizePlayerSkin, defaultPlayerSkin,
-  HERO, HERO_SKILL_BY_ID, HERO_SKILL_IDS,
-} from './config.js?v=12';
-import { Sandbox } from './combat.js?v=12';
-import { Ragdoll, clamp, lerp } from './physics.js?v=12';
-import { AudioEngine } from './audio.js?v=12';
-import { Vfx, makeLightningPoints } from './effects.js?v=12';
-import { DummyView, ViewModel, HandTool, LionView, DinoView, HeliView, PetView, HeroFx, applyHeroLook, buildSingleToolModel, setDinoHp } from './models.js?v=12';
-import { buildStage, buildStageEnvironment } from './stages.js?v=12';
-import { writeHumanPose, lerpAngle } from './humanoid.js?v=12';
-import { Party, normalizeRoomCode, isValidRoomCode } from './party.js?v=12';
+  HERO, HERO_SKILL_BY_ID, HERO_SKILL_IDS, UT_CHARS, UT_BY_ID, UT_IDS, UT,
+} from './config.js?v=13';
+import { Sandbox } from './combat.js?v=13';
+import { Ragdoll, clamp, lerp } from './physics.js?v=13';
+import { AudioEngine } from './audio.js?v=13';
+import { Vfx, makeLightningPoints } from './effects.js?v=13';
+import { DummyView, ViewModel, HandTool, LionView, DinoView, HeliView, PetView, HeroFx, applyHeroLook, buildSingleToolModel, setDinoHp } from './models.js?v=13';
+import { buildStage, buildStageEnvironment } from './stages.js?v=13';
+import { UtCharView, UtSkillFx } from './undertale.js?v=13';
+import { writeHumanPose, lerpAngle } from './humanoid.js?v=13';
+import { Party, normalizeRoomCode, isValidRoomCode } from './party.js?v=13';
 
 const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3();
 const _camEuler = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -152,6 +153,8 @@ export class Game {
     this.party = null; this.partyStatus = ''; this.remoteAvatars = new Map(); this.lionViews = [];
     this.dinoViews = []; this.heliViews = new Map(); this.keyViews = new Map(); this._nearGate = null;
     this.petViews = new Map(); this._nearPet = null; // v11: 거대 고양이·개 뷰 · 근처 펫 하우스 소환 패드
+    this.utViews = new Map();                   // v13: 언더테일 캐릭터 12종 뷰
+    this.utFx = new UtSkillFx(this.scene); this.utFx.setVfx(this.vfx); // v13: 언더테일 소환·스킬 VFX 매니저
     // v9: 바닥에 버린 총 뷰 · 총을 든 더미의 손 무기 뷰
     this.droppedViews = new Map(); this.dummyGunViews = new Map();
 
@@ -281,6 +284,10 @@ export class Game {
   syncStageExtras() {
     for (const v of this.petViews.values()) v.dispose();
     this.petViews.clear();
+    // v13: 언더테일 캐릭터 뷰·스킬 이펙트 정리 (스테이지 전환·리셋)
+    for (const v of this.utViews.values()) { try { v.dispose(); } catch { /* ignore */ } }
+    this.utViews.clear();
+    if (this.utFx) this.utFx.clear();
     for (const v of this.dinoViews) v.dispose();
     this.dinoViews = [];
     const spById = Object.fromEntries(DINO_SPECIES.map((s) => [s.id, s]));
@@ -722,6 +729,22 @@ export class Game {
       }
       if (hit) consider(hit.t, { dummy: null, dino: dn, nodeIndex: -1, breakable: null, kind: 'dino', point: new THREE.Vector3(o.x + d.x * hit.t, o.y + d.y * hit.t, o.z + d.z * hit.t), normal: null });
     }
+    // v13: 언더테일 캐릭터도 조준 대상 (몸통·머리를 두 구체로 근사)
+    for (const ut of (this.sandbox.utChars || [])) {
+      if (!ut.alive) continue;
+      let hit = null;
+      for (const [cy, r] of [[1.0, 0.66], [1.62, 0.52]]) {
+        const ox = o.x - ut.x, oy = o.y - cy, oz = o.z - ut.z;
+        const b = ox * d.x + oy * d.y + oz * d.z;
+        const cc = ox * ox + oy * oy + oz * oz - r * r;
+        const disc = b * b - cc; if (disc < 0) continue;
+        const sq = Math.sqrt(disc);
+        let t = -b - sq; if (t < minT) t = -b + sq;
+        if (t < minT || t > 75) continue;
+        if (!hit || t < hit.t) hit = { t };
+      }
+      if (hit) consider(hit.t, { dummy: null, ut, nodeIndex: -1, breakable: null, kind: 'ut', point: new THREE.Vector3(o.x + d.x * hit.t, o.y + d.y * hit.t, o.z + d.z * hit.t), normal: null });
+    }
     // 파괴 가능 오브젝트
     for (const b of this.sandbox.breakables) {
       if (!b.alive) continue;
@@ -1138,6 +1161,59 @@ export class Game {
     return best;
   }
 
+  // ── v13: 💛 언더테일 캐릭터 소환 / 전체 제거 (언더테일 스테이지 전용) ──
+  summonUtChar(charId) {
+    const sb = this.sandbox;
+    if (sb.stage.id !== 'undertale') {
+      if (this.ui) this.ui.toast('💛 언더테일 캐릭터는 언더테일 맵에서만 소환할 수 있어요!');
+      return null;
+    }
+    const def = UT_BY_ID[charId];
+    if (!def) return null;
+    if (sb.utChars.length >= UT.max) {
+      this.audio.ensure(); this.audio.deny();
+      if (this.ui) this.ui.toast(`⚠️ 최대 ${UT.max}마리까지 소환할 수 있어요 — 전체 제거 후 다시 소환!`);
+      return null;
+    }
+    const pl = sb.player;
+    let fx = Math.sin(this.playerFacing), fz = Math.cos(this.playerFacing);
+    if (!Number.isFinite(fx) || !Number.isFinite(fz) || Math.hypot(fx, fz) < 0.1) { fx = Math.sin(this.camFaceYaw()); fz = Math.cos(this.camFaceYaw()); }
+    // 앞쪽 부채꼴 후보 자리 중 다른 캐릭터와 겹치지 않는 곳을 고른다
+    let pos = null;
+    const angles = [0, 0.38, -0.38, 0.76, -0.76, 1.14, -1.14, 0.57, -0.57, 0.95, -0.95];
+    const dists = [6.0, 9.0, 12.0, 15.0, 18.0];
+    outer: for (const dist of dists) for (const ang of angles) {
+      const cs = Math.cos(ang), sn = Math.sin(ang);
+      const dx = fx * cs - fz * sn, dz = fz * cs + fx * sn;
+      const x = pl.x + dx * dist, z = pl.z + dz * dist;
+      if (Math.abs(x) > sb.stage.halfX - 2.2 || Math.abs(z) > sb.stage.halfZ - 2.2) continue;
+      let minD = 1e9;
+      for (const o of sb.utChars) minD = Math.min(minD, Math.hypot(o.x - x, o.z - z));
+      if (minD < 2.9) continue;
+      let hitObs = false;
+      for (const ob of sb.obstacles) { if (Math.hypot(ob.x - x, ob.z - z) < (ob.r || 1) + 1.4) { hitObs = true; break; } }
+      if (hitObs) continue;
+      pos = { x, z }; break outer;
+    }
+    if (!pos) pos = { x: pl.x + fx * 7, z: pl.z + fz * 7 };
+    const ent = sb.summonUtChar(charId, pos.x, pos.z);
+    if (!ent) return null;
+    this.audio.ensure(); this.audio.utSummon();
+    this.addShake(0.14);
+    const n = sb.utChars.length;
+    if (this.ui) { this.ui.toast(`${def.emoji} ${def.name} 소환! (${n}/${UT.max})`); this.ui.refreshUtPanel?.(); }
+    return ent;
+  }
+
+  clearUtChars() {
+    const sb = this.sandbox;
+    const n = sb.clearUtChars();
+    this.audio.ensure();
+    if (n > 0) { this.audio.utClear(); this.vfx.flash({ x: sb.player.x, y: 1.4, z: sb.player.z }, { star: true, color: 0xffd27a, from: 0.4, to: 2.4, dur: 0.25 }); }
+    if (this.ui) { this.ui.toast(n > 0 ? `🧹 언더테일 캐릭터 ${n}명 전체 제거!` : '제거할 캐릭터가 없어요'); this.ui.refreshUtPanel?.(); }
+    return n;
+  }
+
   // ── v9.1: 콤보 수 표시 설정 ──
   setShowCombo(on) {
     this.save.showCombo = !!on;
@@ -1485,8 +1561,10 @@ export class Game {
     const muzzle = this.muzzleWorld(_v1).clone();
     const dm = aim.dummy && aim.dummy.alive ? aim.dummy : null;
     const dnAim = !dm && aim.dino && aim.dino.alive ? aim.dino : null;
+    const utAim = !dm && !dnAim && aim.ut && aim.ut.alive ? aim.ut : null;
     const target = dm ? (() => { const n = dm.rd.nodes[aim.nodeIndex]; return { x: n.x, y: n.y, z: n.z }; })()
       : dnAim ? { x: dnAim.x, y: 1.1 * (dnAim.scale || 1), z: dnAim.z }
+      : utAim ? { x: utAim.x, y: 1.1, z: utAim.z }
       : { x: aim.point.x, y: aim.point.y, z: aim.point.z };
     target.x = clamp(target.x, -st.halfX + 0.05, st.halfX - 0.05);
     target.z = clamp(target.z, -st.halfZ + 0.05, st.halfZ - 0.05);
@@ -1517,6 +1595,7 @@ export class Game {
       if (this._lightT <= 0) { this._lightT = 0.07; this.vfx.lightFlash(target, { color: 0x66c8ff, intensity: 22, dur: 0.1, distance: 8 }); this.trauma = Math.max(this.trauma, 0.13); }
       if (dm) this.sandbox.taserTick(dm, dt, target);
       else if (dnAim) this.sandbox.dinoTick(dnAim, dt, w);
+      else if (utAim) this.sandbox.taserTickUt(utAim, dt);
     } else if (b.tool === 'freeze') {
       const pulse = 0.5 + 0.5 * Math.sin(this.time * 34);
       this.vfx.setBeam(0, muzzle, target, 0.1 + pulse * 0.03, 0x8fe6ff, 0.55);
@@ -1527,6 +1606,9 @@ export class Game {
       } else if (dnAim) {
         this.vfx.frost(target, dt, { rate: 3 });
         this.sandbox.dinoTick(dnAim, dt, w);
+      } else if (utAim) {
+        this.vfx.frost(target, dt, { rate: 3 });
+        this.sandbox.freezeTickUt(utAim, dt);
       } else {
         this.vfx.frost(target, dt, { rate: 1.5 });
       }
@@ -1617,7 +1699,7 @@ export class Game {
         this.pendingStrikes.push({
           t: w.contact || 0.06, fn: () => {
             let dirH = { x: Math.sin(this.playerFacing), z: Math.cos(this.playerFacing) };
-            const aimTgt = (aim.dummy && aim.dummy.alive) ? aim.dummy.rd.center() : (aim.dino && aim.dino.alive ? { x: aim.dino.x, y: 1.1 * aim.dino.scale, z: aim.dino.z } : null);
+            const aimTgt = (aim.dummy && aim.dummy.alive) ? aim.dummy.rd.center() : (aim.dino && aim.dino.alive ? { x: aim.dino.x, y: 1.1 * aim.dino.scale, z: aim.dino.z } : (aim.ut && aim.ut.alive ? { x: aim.ut.x, y: 1.1, z: aim.ut.z } : null));
             if (aimTgt) {
               const dx = aimTgt.x - originH.x, dz = aimTgt.z - originH.z; const l = Math.hypot(dx, dz) || 1;
               if (l < w.range + (aim.dummy ? 1.8 : 5.0)) { dirH = { x: dx / l, z: dz / l }; this.playerFacing = Math.atan2(dirH.x, dirH.z); }
@@ -3095,6 +3177,67 @@ export class Game {
           break;
         }
         case 'petGone': break;
+        // ═══════════ v13: 💛 언더테일 캐릭터 — 소환·시전·스킬 12종·피격·격파·제거 ═══════════
+        case 'utSpawn': {
+          const def = UT_BY_ID[ev.charId];
+          if (def) {
+            this.utFx.summon(ev, def, vfx);
+            ui.infoPopup(ev.x, 2.7, ev.z, `${def.emoji} ${def.name}`, 'big');
+          }
+          break;
+        }
+        case 'utCast': {
+          const def = UT_BY_ID[ev.charId];
+          if (def) { this.utFx.cast(ev, def, vfx); if (au._gate && au._gate('utCast', 110)) au.utCast(); }
+          break;
+        }
+        case 'utSkill': {
+          const def = UT_BY_ID[ev.charId];
+          if (def) this.utFx.skill(ev, def, vfx);
+          au.utSkill(ev.sound);
+          const heavy = ev.charId === 'gaster' || ev.charId === 'asgore' || ev.charId === 'chara' || ev.charId === 'asriel';
+          this.addShake(heavy ? 0.42 : 0.24);
+          if ((ev.hits || 0) > 0) this.hitstop = Math.max(this.hitstop, 0.02);
+          if (heavy) this.fovKick = Math.max(this.fovKick, 2.2);
+          break;
+        }
+        case 'utHurt': {
+          const p = { x: ev.x, y: ev.y + 0.2, z: ev.z };
+          const src = ev.source || 'hit';
+          const quiet = ['flame', 'taser', 'freeze'].includes(src);
+          if (!quiet) {
+            vfx.burst(p, { count: 8, speed: 5, c0: [1, 0.9, 0.6], c1: [1, 0.5, 0.2], life: 0.26, size: 0.08, sizeEnd: 0.01, gravity: 6, drag: 2, pool: 'sparks', jitter: 0.3 });
+            ui.damage(p.x, p.y + 0.5, p.z, ev.dealt, { crit: ev.crit, source: src, id: 'ut' + ev.id });
+          }
+          if (['gun', 'ar', 'railgun', 'sniper', 'smg', 'minigun'].includes(src)) au.bulletHit({ power: src === 'sniper' ? 1.0 : 0.5 });
+          else if (!quiet && au._gate && au._gate('utHurt', 70)) au.utHurt();
+          break;
+        }
+        case 'utDown': {
+          const p = { x: ev.x, y: 1.2, z: ev.z };
+          vfx.ring({ x: ev.x, y: 0.07, z: ev.z }, { floor: true, color: 0xffd27a, from: 0.5, to: 5.0, dur: 0.6, ease: 2.2 });
+          vfx.flash(p, { star: true, color: 0xffe9b0, from: 0.6, to: 3.6, dur: 0.3 });
+          vfx.burst(p, { count: 18, speed: 7, c0: [1, 0.86, 0.5], c1: [1, 0.4, 0.15], life: 0.5, size: 0.11, sizeEnd: 0.01, gravity: 3, drag: 1.8, pool: 'sparks', jitter: 0.7 });
+          au.utDown();
+          this.addShake(0.5); this.slowmo = Math.max(this.slowmo, 0.16);
+          ui.infoPopup(p.x, 2.4, p.z, `💀 ${ev.name} 격파!`, 'big');
+          ui.toast(`💛 ${ev.name} 격파! +${ev.reward}🪙`);
+          if (this.ui && this.ui.refreshUtPanel) this.ui.refreshUtPanel();
+          break;
+        }
+        case 'utGone': {
+          if (ev.x !== undefined && ev.z !== undefined) {
+            vfx.burst({ x: ev.x, y: 1.0, z: ev.z }, { count: ev.clear ? 10 : 6, speed: 3.0, c0: [1, 0.86, 0.5], c1: [1, 0.55, 0.25], life: 0.5, size: 0.12, sizeEnd: 0.02, gravity: -1.2, drag: 1.8, pool: 'soft', jitter: 0.7 });
+            if (ev.clear) vfx.ring({ x: ev.x, y: 0.07, z: ev.z }, { floor: true, color: 0xffd27a, from: 0.4, to: 2.0, dur: 0.34, ease: 2.2 });
+          }
+          if (this.ui && this.ui.refreshUtPanel) this.ui.refreshUtPanel();
+          break;
+        }
+        case 'utFrozen': {
+          vfx.ring({ x: ev.x, y: ev.y, z: ev.z }, { billboard: true, color: 0x8fe6ff, from: 0.3, to: 1.6, dur: 0.3 });
+          au.utFrozen();
+          break;
+        }
         case 'brawlToggle': break;
         case 'blast': case 'comboEnd': case 'flee': case 'wakeup': case 'reviveAll': case 'skin': case 'stage': break;
       }
@@ -3702,7 +3845,7 @@ export class Game {
     this.updateAds(realDt);
     this.updateCamera(realDt);
     this.aimInfo = this.computeAim();
-    if (this.crosshair) this.crosshair.classList.toggle('on-target', !!(this.aimInfo.dummy || this.aimInfo.breakable || this.aimInfo.dino));
+    if (this.crosshair) this.crosshair.classList.toggle('on-target', !!(this.aimInfo.dummy || this.aimInfo.breakable || this.aimInfo.dino || this.aimInfo.ut));
 
     // 공격 유지(빔 · 잡기 · 연타)
     if (this.beam) this.updateBeam(dt);
@@ -3740,6 +3883,7 @@ export class Game {
     this.updateRemoteAvatars(realDt);
     this.updateLions(realDt);
     this.updatePets(realDt);
+    this.updateUt(realDt);
     this.updatePlayerHazard(realDt);
     // 공룡 · 헬리콥터 · 열쇠 드롭 · 우리 문/소환 패드 상호작용 프롬프트
     this.updateStageExtras(realDt);
@@ -4070,6 +4214,24 @@ export class Game {
     const lions = this.sandbox.lions || [];
     if (lions.length !== this.lionViews.length) this.syncLionViews();
     for (let i = 0; i < lions.length; i++) this.lionViews[i].update(realDt, lions[i], this.sandbox.stage);
+  }
+
+  // v13: 언더테일 캐릭터 뷰 동기화 (생성·제거 · 이름표/체력바 · 스킬 이펙트 갱신)
+  updateUt(realDt) {
+    const list = this.sandbox.utChars || [];
+    for (const e of list) {
+      let v = this.utViews.get(e.id);
+      if (!v) { v = new UtCharView(this.scene, e.def); this.utViews.set(e.id, v); }
+      v.update(realDt, e);
+      setDinoHp(v, e.hp, e.maxHp, e.alive);
+      if (v.hpSprite) v.hpSprite.visible = true;
+    }
+    if (this.utViews.size) {
+      for (const [id, v] of [...this.utViews]) {
+        if (!list.some((e) => e.id === id)) { try { v.dispose(); } catch { /* ignore */ } this.utViews.delete(id); }
+      }
+    }
+    if (this.utFx) this.utFx.update(realDt);
   }
 
   // v11: 거대 고양이 · 거대 개 뷰 동기화 (생성·제거 · 체력바 갱신)

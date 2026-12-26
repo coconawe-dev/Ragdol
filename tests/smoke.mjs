@@ -8,6 +8,7 @@ import {
   coinGain, koReward, comboMult, SECURITY_KEY_DROP,
   DINO_SKILLS, DINO_SKILL_IDS, DINO_SKILL_COUNT, TELEPORT_ONLY_STAGES, GIANT, PET_DEFS,
   DINO_SPECIES, HERO, HERO_SKILL_BY_ID, HERO_SKILL_IDS, isDroppableWeapon, isMeleeWeapon, isGunWeapon, isRangedWeapon,
+  UT_CHARS, UT_BY_ID, UT_IDS, UT_SKILLS, UT_SKILL_IDS, UT,
 } from '../src/config.js';
 import { Ragdoll, STEP_DT, STAND_POSE, NODE_DEFS } from '../src/physics.js';
 import { Sandbox, RESPAWN_DELAY, CORPSE_TIME, LOD_FAR_DIST, LOD_FAR_INTERVAL, LOD_NEAR_DIST } from '../src/combat.js';
@@ -57,7 +58,7 @@ check(WEAPON_BY_ID.ar.spread > WEAPON_BY_ID.ar.adsSpread && WEAPON_BY_ID.gun.ads
 check(RANGED_WEAPONS.join() === 'gun,ar,railgun,sniper,smg,minigun', `조준 지원 원거리 무기: ${RANGED_WEAPONS.join(', ')}`);
 check(WEAPON_BY_ID.medkit && WEAPON_BY_ID.medkit.kind === 'heal' && WEAPON_BY_ID.medkit.price === 0, '🩹 구급상자 무료 도구');
 check(SKIN_IDS.length === 4 && ['crash', 'wood', 'gold', 'robot'].every((s) => SKINS[s]), '더미 스킨 4종(크래시·나무·골드·로봇)');
-check(STAGE_IDS.length === 6 && STAGE_IDS[0] === 'park' && DEFAULT_STAGE === 'park' && STAGES.city && STAGES.giant_house, `스테이지 6곳(공원·도시·실험실·아레나·우주기지·거인의 집) · 기본 맵은 공원 (${STAGE_IDS.join(', ')})`);
+check(STAGE_IDS.length === 7 && STAGE_IDS[0] === 'park' && DEFAULT_STAGE === 'park' && STAGES.city && STAGES.giant_house && STAGES.undertale, `스테이지 7곳(공원·도시·실험실·아레나·우주기지·거인의 집·언더테일) · 기본 맵은 공원 (${STAGE_IDS.join(', ')})`);
 check(STAGES.park.halfX === 259 && STAGES.park.halfZ === 175 && STAGES.city.halfX === 150 && STAGES.city.halfZ === 150 && STAGES.giant_house.halfX === 88 && STAGES.giant_house.halfZ === 74 && STAGES.giant_house.height === 80,
   `맵 크기: 공원 350×350m(+서쪽 쥬라기 84m = ${STAGES.park.halfX * 2}×${STAGES.park.halfZ * 2}m) · 독립 도시 ${STAGES.city.halfX * 2}×${STAGES.city.halfZ * 2}m · 거인의 집 ${STAGES.giant_house.halfX * 2}×${STAGES.giant_house.halfZ * 2}×${STAGES.giant_house.height}m`);
 check(WEAPON_BY_ID.sniper && WEAPON_BY_ID.sniper.price >= 640 && WEAPON_BY_ID.sniper.price <= 680 && WEAPON_BY_ID.sniper.range >= 200 && WEAPON_BY_ID.sniper.cooldown >= 1.0 && WEAPON_BY_ID.sniper.cooldown <= 1.2 && WEAPON_BY_ID.sniper.ads.fov >= 16 && WEAPON_BY_ID.sniper.ads.fov <= 18 && WEAPON_BY_ID.sniper.adsKick >= 0.10 && WEAPON_BY_ID.sniper.adsKick <= 0.13, `🎯 저격총: 가격 ${WEAPON_BY_ID.sniper?.price} · 사거리 ${WEAPON_BY_ID.sniper?.range}m · 쿨다운 ${WEAPON_BY_ID.sniper?.cooldown}s · 스코프 FOV ${WEAPON_BY_ID.sniper?.ads?.fov}° · 조준 반동 ${WEAPON_BY_ID.sniper?.adsKick}rad`);
@@ -2260,6 +2261,167 @@ section('31. 💊 v12 히어로 알약 — 변신 · 비행 · 스킬 6종(강�
     const fz = rd1.node('footL').z, fy = rd1.node('footL').y;
     writeHumanPose(rd1, { x: 0, z: 0, yaw: 0, phase: 0, time: 0 });
     check(fz < -0.3, `🦸 legL/legR 다리 직접 포즈(슈퍼맨 비행) → 발 z ${fz.toFixed(2)}m(뒤로 뻗음) · y ${fy.toFixed(2)}m`);
+  }
+}
+
+// ── 32. v13: 💛 언더테일 맵 — 더미 0 · 경찰 0 · 캐릭터 12종 소환/HP/자동 스킬/무기·히어로 피해/전체 제거 ──
+section('32. 💛 v13 언더테일 — 맵(더미 0·경찰 0) · 캐릭터 12종 정의 · 소환 · 스킬 · 무기/히어로 피해 · 제거');
+{
+  // (a) 맵·정의
+  check(STAGES.undertale.utStage === true && STAGES.undertale.dummyCount === 0 && STAGES.undertale.halfX === 55 && STAGES.undertale.halfZ === 40 && STAGES.undertale.height === 30,
+    `💛 언더테일 스테이지: ${STAGES.undertale.halfX * 2}×${STAGES.undertale.halfZ * 2}m · 높이 ${STAGES.undertale.height}m · 더미 ${STAGES.undertale.dummyCount}마리 · utStage`);
+  check(TELEPORT_ONLY_STAGES.includes('undertale'), '언더테일은 맵 선택/순간이동 전용 독립 맵');
+  const LUt = getLayout('undertale');
+  check(LUt.obstacles.length === 36 && LUt.pillars.length === 36 && LUt.spawns.length === 0 && LUt.hazards.length === 0 && LUt.breakables.length === 0 && LUt.playerStart,
+    `언더테일 레이아웃: 금빛 기둥 ${LUt.pillars.length}개(4열 × 9 · 장애물) · 스폰 0 · 위험지대/파괴물 0`);
+  check(UT_CHARS.length === 12 && UT_IDS.join() === 'sans,papyrus,undyne,gaster,asgore,flowey,chara,asriel,alphys,muffet,napstablook,mettaton',
+    `언더테일 캐릭터 12종: ${UT_CHARS.map((c) => c.name).join(' · ')}`);
+  check(UT_CHARS.every((c) => c.emoji && c.name && c.hp >= 300 && c.height > 0.8 && c.desc && c.skill && c.skill.id && c.skill.name && c.skill.cd >= 3 && c.skill.dur >= 1 && c.skill.hitAt > 0 && c.skill.hitAt < c.skill.dur && c.skill.damage > 0 && c.skill.radius >= 5 && c.skill.knock > 0 && c.skill.sound),
+    `12종 전원 이름·이모지·HP·고유 스킬(모션 길이·타격 시점·피해·반경·넉백·저음 사운드) 정의`);
+  check(new Set(UT_SKILL_IDS).size === 12 && UT_IDS.every((id) => UT_BY_ID[id] && UT_SKILLS[id] === UT_BY_ID[id].skill), `고유 스킬 12종 ID 중복 없음 · 각 스킬 이름: ${UT_CHARS.map((c) => c.skill.name.split(' ')[0]).join(', ')}`);
+  check(UT_CHARS.map((c) => c.id).join() === 'sans,papyrus,undyne,gaster,asgore,flowey,chara,asriel,alphys,muffet,napstablook,mettaton' && UT_BY_ID.sans.hp === 520 && UT_BY_ID.asgore.hp === 1100,
+    `소환 순서 = 요청 순서(샌즈·파피루스·언다인·가스터·아스고어·플라위·차라·아스리엘·알피스·머팻·냅스타블록·메타톤) · HP 샌즈 ${UT_BY_ID.sans.hp} / 아스고어 ${UT_BY_ID.asgore.hp}`);
+  check(UT.max >= 12 && UT.collideR > 0 && UT.walkSpeed > 0 && UT.playerDamageScale > 0, `최대 동시 소환 ${UT.max}마리 · 이동 ${UT.walkSpeed}m/s · 자동 스킬 피해 배율(캐릭터 ${UT.utDamageScale} · 플레이어 ${UT.playerDamageScale})`);
+  const savedUt = sanitizeSave({ v: SAVE_VERSION, stage: 'undertale' });
+  check(savedUt.stage === 'undertale' && selectStage(savedUt, 'undertale') && savedUt.stage === 'undertale', '세이브: 언더테일 스테이지 저장/복원');
+
+  // (b) 더미 0 · 경찰 출동 0
+  const sbU = new Sandbox({ seed: 13, stage: 'undertale' });
+  check(sbU.stage.id === 'undertale' && sbU.dummies.length === 0 && sbU.aliveCount() === 0 && sbU.dummies.length === STAGES.undertale.dummyCount, '언더테일 부팅: 일반 더미 0마리');
+  check(sbU.wanted.enabled === false && sbU.agents.length === 0 && sbU.dinos.length === 0 && sbU.pets.length === 0, '언더테일: 지명수배/경찰 비활성 · 공룡·펫 없음');
+  run(sbU, 2.5);
+  check(sbU.wanted.star === 0 && sbU.agents.length === 0 && sbU.helis.length === 0 && sbU.dummies.length === 0, '언더테일 2.5초 경과: 더미 0·지명수배 ★0·경찰/헬기 0');
+  check(sbU.save.wantedEnabled !== false && sbU.save.parkWantedEnabled !== false && sbU._wantedEffective() === false, '설정이 모두 ON이어도 언더테일에서는 경찰 출동 비활성');
+
+  // (c) 소환
+  const summonEvs = [];
+  for (let i = 0; i < 12; i++) {
+    const e = sbU.summonUtChar(UT_IDS[i], -33 + i * 6, 6);
+    if (e) summonEvs.push(...sbU.drainEvents().filter((ev) => ev.type === 'utSpawn'));
+  }
+  check(sbU.utChars.length === 12 && sbU.utChars.every((e, i) => e.charId === UT_IDS[i] && e.name === UT_CHARS[i].name && e.hp === UT_CHARS[i].hp && e.maxHp === UT_CHARS[i].hp && e.alive && e.state === 'idle'),
+    `12종 전원 소환: ${sbU.utChars.map((e) => e.emoji + e.name).join(' ')}`);
+  check(summonEvs.length === 12 && new Set(summonEvs.map((e) => e.id)).size === 12 && sbU.utChars.every((e) => sbU.utChars.filter((x) => x.x === e.x && x.z === e.z).length === 1),
+    `소환 이벤트 utSpawn 12건 · 고유 id · 겹치지 않는 자리(${sbU.utChars.map((e) => Math.round(e.x)).join(',')})`);
+  const sbCap = new Sandbox({ seed: 14, stage: 'undertale' });
+  let capOk = 0;
+  for (let i = 0; i < UT.max; i++) { if (sbCap.summonUtChar(UT_IDS[i % 12], -48 + (i % 8) * 13, -24 + Math.floor(i / 8) * 24)) capOk++; }
+  const overCap = sbCap.summonUtChar('sans', 0, 0);
+  check(capOk === UT.max && overCap === null && sbCap.utChars.length === UT.max, `최대 ${UT.max}마리까지 소환 · 초과 소환은 null로 차단`);
+  const sbPark = new Sandbox({ seed: 15, stage: 'park' });
+  check(sbPark.summonUtChar('sans', 0, 0) === null && sbPark.utChars.length === 0, '공원 등 다른 맵에서는 소환 차단 (summonUtChar → null)');
+
+  // (d) 자동 스킬 — 12종 전원 시전·발동
+  const eventsU = [];
+  for (const e of sbU.utChars) e.cd = 0;
+  const hpStart = sbU.utChars.reduce((s, e) => s + e.hp, 0);
+  for (let i = 0; i < 60 * 1.6; i++) { sbU.step(1 / 60); eventsU.push(...sbU.drainEvents()); }
+  const castEvs = eventsU.filter((e) => e.type === 'utCast');
+  const skillEvs = eventsU.filter((e) => e.type === 'utSkill');
+  const castIds = [...new Set(castEvs.map((e) => e.charId))];
+  const skillIdsEv = [...new Set(skillEvs.map((e) => e.skillId))];
+  check(castIds.length === 12 && castEvs.length >= 12 && castEvs.every((e) => e.yaw !== undefined && e.dur === UT_BY_ID[e.charId].skill.dur && e.hitAt === UT_BY_ID[e.charId].skill.hitAt),
+    `12종 전원 자동 스킬 시전(utCast ${castEvs.length}건) · 캐릭터별 모션 길이/타격 시점 포함`);
+  check(skillIdsEv.length === 12 && UT_SKILL_IDS.every((id) => skillIdsEv.includes(id)) && skillEvs.every((e) => e.radius >= 5 && e.sound),
+    `고유 스킬 12종 전원 발동(utSkill ${skillEvs.length}건): ${skillEvs.map((e) => e.name).filter((v, i, a) => a.indexOf(v) === i).join(' / ')}`);
+  check(skillEvs.some((e) => (e.hits || 0) > 0) && eventsU.filter((e) => e.type === 'utHurt').length > 0 && sbU.utChars.reduce((s, e) => s + e.hp, 0) < hpStart,
+    `서로 가까우면 스킬이 다른 캐릭터를 타격 (utHurt ${eventsU.filter((e) => e.type === 'utHurt').length}건 · HP 합 ${Math.round(hpStart)} → ${Math.round(sbU.utChars.reduce((s, e) => s + e.hp, 0))})`);
+  check(sbU.utChars.every((e) => e.skillCount >= 1) && eventsU.some((e) => e.type === 'utHurt' && e.dealt > 0), '소환 직후 자동 스킬이 주기적으로 터짐 (12종 모두 1회 이상 발동 · 피격 피해 기록)');
+
+  // (e) 플레이어도 스킬 반경 안이면 피해
+  {
+    const s = new Sandbox({ seed: 16, stage: 'undertale' });
+    const e = s.summonUtChar('asgore', 0, 5); s.drainEvents();
+    s.player.x = 0; s.player.z = 0; s.player.hp = 100;
+    e.cd = 0;
+    const evs = [];
+    for (let i = 0; i < 90; i++) { s.step(1 / 60); evs.push(...s.drainEvents()); }
+    check(s.player.hp < 100 && evs.some((x) => x.type === 'playerHurt' && x.source === 'utSkill') && evs.some((x) => x.type === 'utSkill' && x.charId === 'asgore'), `언더테일 스킬이 플레이어를 향해 시전되면 피해 (HP 100 → ${s.player.hp})`);
+  }
+
+  // (f) 플레이어 무기·히어로 스킬 피해 + 피격 흔들림
+  {
+    const s = new Sandbox({ seed: 17, stage: 'undertale' });
+    const e = s.summonUtChar('asgore', 0, 2.2); s.drainEvents();
+    e.cd = 99; e.summonT = 0;
+    s.player.x = 0; s.player.z = 0;
+    // 근접
+    let r = s.meleeStrike({ x: 0, y: 1.1, z: 0 }, { x: 0, z: 1 }, WEAPON_BY_ID.hammer);
+    const hp1 = e.hp;
+    check(r.some((x) => x.ut === e) && hp1 === UT_BY_ID.asgore.hp - 25 && e.hurtT > 0, `🔨 근접(망치)이 언더테일 캐릭터 타격 (HP ${UT_BY_ID.asgore.hp} → ${hp1}) · 피격 흔들림 hurtT>0`);
+    // 탄환
+    r = s.hitscanShot({ x: 0, y: 1.2, z: 0 }, { x: 0, y: 0, z: 1 }, WEAPON_BY_ID.ar);
+    const hp2 = e.hp;
+    check(r.hits.some((h) => h.ut === e) && hp2 < hp1, `🪖 총기(AR) 탄환이 언더테일 캐릭터 명중 (HP ${hp1} → ${hp2.toFixed(1)})`);
+    // 레일건 관통
+    r = s.railgunShot({ x: 0, y: 1.2, z: 0 }, { x: 0, y: 0, z: 1 }, WEAPON_BY_ID.railgun);
+    const hp3 = e.hp;
+    check(r.hits.some((h) => h.ut === e) && hp3 <= hp2 - 75 + 1e-6, `🎯 레일건 관통이 언더테일 캐릭터 명중 (HP ${hp2.toFixed(1)} → ${hp3.toFixed(1)})`);
+    // 폭발
+    s.explode({ x: 0, y: 1, z: 2.2, radius: 3.2, damage: 50, impulse: 20, source: 'bomb' });
+    const hp4 = e.hp;
+    check(hp4 < hp3 - 40, `💣 폭발 범위 피해 (HP ${hp3.toFixed(1)} → ${hp4.toFixed(1)})`);
+    // 눈 레이저
+    s.setHero(true); s.setHeroLaser(true);
+    let lr = null;
+    for (let i = 0; i < 3; i++) lr = s.heroLaserTick({ x: 0, y: 1.3, z: 0 }, { x: 0, y: -1.1 / 3, z: 1 }, 0.1);
+    const hp5 = e.hp;
+    s.setHeroLaser(false);
+    check(lr.hits >= 1 && hp5 < hp4, `👁️ 히어로 눈 레이저가 언더테일 캐릭터를 태움 (HP ${hp4.toFixed(1)} → ${hp5.toFixed(1)})`);
+    // 강력 펀치
+    e.x = 0; e.z = 2.4; s.player.x = 0; s.player.z = 0;
+    s.hero.cds.heroPunch = 0;
+    const c1 = s.heroCast('heroPunch', { x: 0, z: 1 });
+    const ev1 = [];
+    for (let i = 0; i < 40; i++) { s.step(1 / 60); ev1.push(...s.drainEvents()); }
+    const hp6 = e.hp;
+    check(c1.ok && ev1.some((x) => x.type === 'heroSkill' && x.skill === 'heroPunch' && x.phase === 'hit' && x.hits >= 1) && hp6 <= hp5 - 100,
+      `👊 히어로 강력 펀치가 언더테일 캐릭터 강타 (HP ${hp5.toFixed(1)} → ${hp6.toFixed(1)})`);
+    // 진심 펀치
+    e.x = 0; e.z = 5; s.player.x = 0; s.player.z = 0; s.player.vx = 0; s.player.vz = 0; s.hero.action = null; s.hero.lock = false;
+    s.hero.cds.heroFinisher = 0;
+    const c2 = s.heroCast('heroFinisher', { x: 0, z: 1 });
+    for (let i = 0; i < 80; i++) { s.step(1 / 60); }
+    const hp7 = e.hp;
+    check(c2.ok && hp7 <= hp6 - 100, `💥 히어로 진심 펀치 원뿔이 언더테일 캐릭터를 크게 날림 (HP ${hp6.toFixed(1)} → ${hp7.toFixed(1)} · alive ${e.alive})`);
+    s.setHero(false);
+  }
+  // (g) 테이저 · 냉동 · KO · 제거
+  {
+    const s = new Sandbox({ seed: 18, stage: 'undertale' });
+    const e = s.summonUtChar('flowey', 0, 3); s.drainEvents(); e.cd = 99;
+    const h0 = e.hp;
+    for (let i = 0; i < 30; i++) s.taserTickUt(e, 1 / 60);
+    check(e.hp < h0 && e.convulse > 0, `⚡ 전기 빔이 언더테일 캐릭터를 경련시킴 (HP ${h0} → ${e.hp.toFixed(1)})`);
+    for (let i = 0; i < 120; i++) s.freezeTickUt(e, 1 / 60);
+    const fEv = s.drainEvents().find((x) => x.type === 'utFrozen');
+    e.cd = 0;
+    const sc0 = e.skillCount;
+    for (let i = 0; i < 60; i++) s.step(1 / 60);
+    check(e.frozen === true && !!fEv && e.skillCount === sc0, '🧊 냉동 빔: 얼어붙은 언더테일 캐릭터는 스킬을 시전하지 못함');
+    // KO
+    const coins0 = s.save.coins;
+    s.damageUtChar(e, 99999, { source: 'test' });
+    const downEv = s.drainEvents().find((x) => x.type === 'utDown');
+    check(e.alive === false && !!downEv && downEv.name === '플라위' && s.save.coins > coins0 && e.hp === 0, `💀 언더테일 캐릭터 KO → utDown · 코인 +${downEv ? downEv.reward : 0}`);
+    for (let i = 0; i < 100; i++) s.step(1 / 60);
+    const goneEv = s.drainEvents().find((x) => x.type === 'utGone');
+    check(s.utChars.length === 0 && !!goneEv && goneEv.charId === 'flowey', 'KO 후 잠시 뒤 utGone → 목록에서 제거');
+    // 전체 제거
+    s.summonUtChar('sans', -3, 3); s.summonUtChar('papyrus', 3, 3); s.summonUtChar('chara', 0, 6);
+    s.drainEvents();
+    const n = s.clearUtChars();
+    const gEvs = s.drainEvents().filter((x) => x.type === 'utGone');
+    check(n === 3 && s.utChars.length === 0 && gEvs.length === 3 && gEvs.every((x) => x.clear === true), `🧹 전체 제거: 캐릭터 ${n}명 정리 · utGone ${gEvs.length}건(clear)`);
+    check(s.clearUtChars() === 0, '이미 비어 있으면 전체 제거 → 0');
+    // 리셋·스테이지 전환 시 정리
+    s.summonUtChar('undyne', 0, 3); s.resetAll({ drop: true });
+    check(s.utChars.length === 0 && s.dummies.length === 0, '🔄 리셋 → 언더테일 캐릭터 정리 · 더미는 여전히 0');
+    s.summonUtChar('gaster', 0, 3);
+    s.setStage('park');
+    check(s.utChars.length === 0 && s.stage.id === 'park' && s.dummies.length === STAGES.park.dummyCount && s.wanted.enabled === true, '↩️ 언더테일 → 공원 전환 시 소환 캐릭터 정리 · 공원 더미 복귀 · 지명수배 재활성');
+    s.setStage('undertale');
+    check(s.dummies.length === 0 && s.wanted.enabled === false && s.agents.length === 0, '다시 언더테일 전환: 더미 0 · 지명수배 비활성 유지');
   }
 }
 

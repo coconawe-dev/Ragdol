@@ -1,6 +1,6 @@
 // models.js — 3D 휴먼 모델(스킨·히어로·표정·재질 틴트) + 손에 든 무기 모델(3인칭) + 1인칭 뷰모델
 import * as THREE from '../vendor/three.module.js';
-import { SKINS, SKIN_LOOKS, sanitizePlayerSkin, PET_DEFS } from './config.js?v=12';
+import { SKINS, SKIN_LOOKS, sanitizePlayerSkin, PET_DEFS } from './config.js?v=13';
 
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
 const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3();
@@ -1668,7 +1668,7 @@ function attachDinoNameplate(view, sp) {
 // ══════════════════════════════════════════════════════════════
 // v9: 공룡 체력바 — 이름표 바로 아래에 깔끔한 빌보드 스프라이트 (초록→노랑→빨강)
 // ══════════════════════════════════════════════════════════════
-function attachDinoHpBar(view) {
+export function attachDinoHpBar(view) {
   const c = document.createElement('canvas'); c.width = 256; c.height = 44;
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8; tex.needsUpdate = true;

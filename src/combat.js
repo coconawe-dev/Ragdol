@@ -4,13 +4,13 @@ import {
   SKINS, SKIN_LOOKS, STAGES, WEAPON_BY_ID, WEAPONS, PART_HP, INJURY, ZONE_MULT, COMBO_WINDOW,
   PLAYER, DISASTERS, DISASTER_LOCK, SAY_LINES,
   WANTED, UNIT_TYPES, UNIT_ORDER, HELI_TIERS, DINO_SPECIES, SECURITY_KEY_DROP, DINO_WANTED, GIANT, PET_DEFS,
-  HERO, HERO_SKILL_BY_ID, HERO_SKILL_IDS,
+  HERO, HERO_SKILL_BY_ID, HERO_SKILL_IDS, UT_CHARS, UT_BY_ID, UT_IDS, UT,
   isScaryWeapon, isGunWeapon, isDroppableWeapon, isMeleeWeapon,
   coinGain, koReward, comboMult, defaultSave, sanitizeSave, wantedStarForScore, unitCountForStar,
-} from './config.js?v=12';
-import { Ragdoll, STEP_DT, clamp, mulberry32, lerp } from './physics.js?v=12';
-import { getLayout, resolveCircle, isCityZone } from './layout.js?v=12';
-import { writeHumanPose, writeCrawlPose, writeKneelPose, writeFlailPose, lerpAngle } from './humanoid.js?v=12';
+} from './config.js?v=13';
+import { Ragdoll, STEP_DT, clamp, mulberry32, lerp } from './physics.js?v=13';
+import { getLayout, resolveCircle, isCityZone } from './layout.js?v=13';
+import { writeHumanPose, writeCrawlPose, writeKneelPose, writeFlailPose, lerpAngle } from './humanoid.js?v=13';
 
 export const RESPAWN_DELAY = 2.6;  // KO 후 같은 자리에 새 더미가 나타나기까지(초)
 export const CORPSE_TIME = 6.0;    // KO 시체가 남아 있는 시간(초)
@@ -83,6 +83,8 @@ export class Sandbox {
     this.dinos = [];
     this.pets = [];          // v11: 거대 고양이 · 거대 개 (거인의 집 전용)
     this._petId = 0;
+    this.utChars = [];       // v13: 언더테일 캐릭터 소환 목록 (언더테일 스테이지 전용)
+    this._utId = 0;
     this.gates = [];
     this.helis = [];
     this.keyDrops = []; this.keys = 0; this._keyId = 1;
@@ -294,6 +296,8 @@ export class Sandbox {
     const drop = opts.drop !== false;
     this._restoreBuildings(); // v12: 히어로 진심 펀치로 무너뜨린 도시 건물 원상 복구
     this._heroCancel();
+    this.clearUtChars(); // v13: 언더테일 소환 캐릭터 정리 (스테이지 전환·리셋)
+
     for (const dm of this.dummies) this.events.push({ type: 'remove', id: dm.id, x: dm.rd.center().x, z: dm.rd.center().z });
     this.dummies.length = 0;
     for (const a of this.agents) this.events.push({ type: 'remove', id: a.id, x: a.ai.x, z: a.ai.z });
@@ -1179,6 +1183,201 @@ export class Sandbox {
     return dmg;
   }
 
+  // ══════════════════════ v13: 💛 언더테일 캐릭터 12종 (소환 · 자동 스킬 · 피격 · 제거) ══════════════════════
+  //  · 언더테일 스테이지(utStage) 전용 — 일반 더미 0마리 상태에서 버튼으로 소환한다
+  //  · 각 캐릭터는 HP·자동 스킬(쿨타임마다 스킬 모션 → 반경 내 다른 캐릭터/플레이어 타격 + 넉백)을 가진다
+  summonUtChar(charId, x, z, opts = {}) {
+    if (!this.stage || !this.stage.utStage) return null;
+    const def = UT_BY_ID[charId];
+    if (!def) return null;
+    if (this.utChars.length >= UT.max) return null;
+    const r = resolveCircle(x, z, UT.collideR, this.obstacles, this.stage.halfX - 1.4, this.stage.halfZ - 1.4);
+    const ent = {
+      id: (this._utId = (this._utId || 0) + 1), charId, def, name: def.name, emoji: def.emoji,
+      x: r.x, z: r.z, y: 0, yaw: Math.atan2(this.player.x - r.x, this.player.z - r.z),
+      homeX: r.x, homeZ: r.z, hp: def.hp, maxHp: def.hp, alive: true, deadT: 0,
+      state: 'idle', castT: 0, castDur: 0, castFired: false, castTarget: '', hits: 0,
+      cd: opts.cd ?? (1.1 + this.rng() * 1.1), skillCount: 0,
+      hurtT: 0, hitFlash: 0, joltT: 0, knockT: 0, kvx: 0, kvz: 0,
+      walkPhase: this.rng() * 6.28, moveAmt: 0, summonT: 0.55,
+      freeze: 0, frozen: false, frozenT: 0, convulse: 0,
+    };
+    this.utChars.push(ent);
+    this.events.push({ type: 'utSpawn', id: ent.id, charId, name: def.name, x: ent.x, z: ent.z });
+    return ent;
+  }
+
+  clearUtChars(opts = {}) {
+    if (!this.utChars || !this.utChars.length) return 0;
+    const n = this.utChars.length;
+    for (const e of this.utChars) this.events.push({ type: 'utGone', id: e.id, charId: e.charId, x: e.x, z: e.z, clear: opts.clear !== false });
+    this.utChars.length = 0;
+    return n;
+  }
+
+  // 언더테일 캐릭터 피격 — hp 감소 · 흔들림(hurtT) · 넉백 속도 · KO 연출
+  damageUtChar(ent, amount, opts = {}) {
+    if (!ent || !ent.alive || !(amount > 0)) return 0;
+    const dmg = Math.max(1, amount);
+    ent.hp = Math.max(0, ent.hp - dmg);
+    ent.hurtT = 0.28; ent.hitFlash = 1; ent.joltT = 0.3;
+    if (opts.dir) {
+      const l = Math.hypot(opts.dir.x, opts.dir.z) || 1;
+      const k = opts.knock ?? 1;
+      ent.kvx = (ent.kvx || 0) + (opts.dir.x / l) * 3.8 * k; ent.kvz = (ent.kvz || 0) + (opts.dir.z / l) * 3.8 * k;
+      ent.knockT = Math.max(ent.knockT || 0, 0.24);
+    }
+    this.events.push({ type: 'utHurt', id: ent.id, charId: ent.charId, x: ent.x, y: 1.15, z: ent.z, hp: ent.hp, dealt: dmg, source: opts.source || 'hit', crit: !!opts.crit });
+    if (ent.hp <= 0) {
+      ent.alive = false; ent.state = 'dead'; ent.deadT = 1.5; ent.castFired = true;
+      const reward = opts.reward ?? Math.round(UT.rewardBase + ent.maxHp * 0.08);
+      this._gainCoins(reward, ent.x, 1.4, ent.z);
+      this.events.push({ type: 'utDown', id: ent.id, charId: ent.charId, name: ent.name, x: ent.x, z: ent.z, reward, source: opts.source || 'hit' });
+    }
+    return dmg;
+  }
+
+  // 언더테일 캐릭터 몸통(원기둥 근사) — 레이캐스트 명중 판정
+  raycastUtChars(origin, dir, maxDist = 60, expandR = 0) {
+    const out = [];
+    for (const e of this.utChars) {
+      if (!e.alive) continue;
+      let bestT = -1;
+      for (const [cy, fr] of [[1.0, 0.56], [1.62, 0.42]]) {
+        const R = fr + expandR;
+        const ox = origin.x - e.x, oy = origin.y - cy, oz = origin.z - e.z;
+        const b = ox * dir.x + oy * dir.y + oz * dir.z;
+        const cc = ox * ox + oy * oy + oz * oz - R * R;
+        const disc = b * b - cc; if (disc < 0) continue;
+        const sq = Math.sqrt(disc);
+        let t = -b - sq; if (t < 0.02) t = -b + sq;
+        if (t < 0.02 || t > maxDist) continue;
+        if (bestT < 0 || t < bestT) bestT = t;
+      }
+      if (bestT >= 0) out.push({ ent: e, t: bestT, point: { x: origin.x + dir.x * bestT, y: origin.y + dir.y * bestT, z: origin.z + dir.z * bestT } });
+    }
+    out.sort((a, b) => a.t - b.t);
+    return out;
+  }
+
+  // 테이저 · 냉동 빔이 언더테일 캐릭터에게 닿았을 때 (DOT/냉동)
+  taserTickUt(ent, dt) {
+    if (!ent || !ent.alive) return 0;
+    ent.convulse = 0.22;
+    return this.damageUtChar(ent, 30 * dt, { source: 'taser' });
+  }
+  freezeTickUt(ent, dt) {
+    if (!ent || !ent.alive) return 0;
+    let dealt = 0;
+    if (!ent.frozen) {
+      ent.freeze = Math.min(1, (ent.freeze || 0) + 0.62 * dt);
+      dealt = this.damageUtChar(ent, 5 * dt, { source: 'freeze' });
+      if (ent.freeze >= 1 && ent.alive) {
+        ent.frozen = true; ent.frozenT = 3.0;
+        this.events.push({ type: 'utFrozen', id: ent.id, x: ent.x, y: 1.1, z: ent.z });
+      }
+    } else ent.frozenT = Math.max(ent.frozenT || 0, 0.6);
+    return dealt;
+  }
+
+  _utCastStrike(e, sk) {
+    const R = sk.radius || 6, R2 = R * 1.12;
+    let hits = 0, ko = false;
+    for (const o of this.utChars) {
+      if (o === e || !o.alive) continue;
+      const dx = o.x - e.x, dz = o.z - e.z, d = Math.hypot(dx, dz);
+      const fall = clamp(1 - d / R2, 0, 1); if (fall <= 0.02) continue;
+      const f = Math.pow(fall, 0.75); const dl = d || 1;
+      this.damageUtChar(o, sk.damage * UT.utDamageScale * (0.35 + 0.65 * f), { source: 'utSkill:' + e.charId, dir: { x: dx / dl, z: dz / dl }, knock: (sk.knock || 12) * 0.42 * f });
+      hits++; if (!o.alive) ko = true;
+    }
+    // 플레이어도 반경 안이면 살짝 피해 + 화면 흔들림용 playerHurt 이벤트
+    const pl = this.player;
+    const pdx = pl.x - e.x, pdz = pl.z - e.z, pd = Math.hypot(pdx, pdz);
+    if (pd < R2) {
+      const fall = clamp(1 - pd / R2, 0, 1);
+      const dmg = Math.max(3, Math.round(sk.damage * UT.playerDamageScale * (0.4 + 0.6 * fall)));
+      pl.hp = Math.max(5, (pl.hp ?? 100) - dmg);
+      this.events.push({ type: 'playerHurt', source: 'utSkill', hp: pl.hp, x: pl.x, z: pl.z });
+      hits++;
+    }
+    e.hits = hits;
+    this.events.push({ type: 'utSkill', id: e.id, charId: e.charId, skillId: sk.id, name: sk.name, x: e.x, z: e.z, yaw: e.yaw, dirX: Math.sin(e.yaw), dirZ: Math.cos(e.yaw), radius: R, damage: sk.damage, hits, ko, sound: sk.sound, target: e.castTarget || '' });
+    return hits;
+  }
+
+  _updateUtChars(dt) {
+    const list = this.utChars;
+    if (!list.length) return;
+    const pl = this.player;
+    for (let i = list.length - 1; i >= 0; i--) {
+      const e = list[i];
+      e.hurtT = Math.max(0, e.hurtT - dt); e.hitFlash = Math.max(0, e.hitFlash - dt * 4); e.joltT = Math.max(0, e.joltT - dt); e.convulse = Math.max(0, (e.convulse || 0) - dt);
+      e.summonT = Math.max(0, e.summonT - dt);
+      if (!e.alive) {
+        e.deadT -= dt;
+        if (e.deadT <= 0) { this.events.push({ type: 'utGone', id: e.id, charId: e.charId, x: e.x, z: e.z, dead: true }); list.splice(i, 1); }
+        continue;
+      }
+      if (e.frozen) {
+        e.frozenT = (e.frozenT || 0) - dt;
+        if (e.frozenT <= 0) { e.frozen = false; e.freeze = 0; }
+        else { e.moveAmt = Math.max(0, e.moveAmt - dt * 5); continue; }
+      }
+      if (e.freeze > 0.02) e.freeze = Math.max(0, e.freeze - dt * 0.12);
+      // 넉백 이동
+      if (e.knockT > 0) {
+        e.knockT = Math.max(0, e.knockT - dt);
+        const r = resolveCircle(e.x + e.kvx * dt, e.z + e.kvz * dt, UT.collideR * 0.8, this.obstacles, this.stage.halfX - 1.4, this.stage.halfZ - 1.4);
+        e.x = r.x; e.z = r.z;
+        e.kvx *= Math.pow(0.015, dt); e.kvz *= Math.pow(0.015, dt);
+      }
+      const sk = e.def.skill;
+      if (e.state === 'cast') {
+        e.castT += dt; e.moveAmt = Math.max(0, e.moveAmt - dt * 6);
+        if (!e.castFired && e.castT >= (sk.hitAt ?? 0.6)) { e.castFired = true; this._utCastStrike(e, sk); }
+        if (e.castT >= e.castDur) { e.state = 'idle'; e.cd = sk.cd * (0.85 + this.rng() * 0.3); }
+        continue;
+      }
+      // 대기: 가까운 다른 캐릭터(또는 플레이어)를 향해 다가가 스킬 시전
+      e.cd -= dt;
+      let tx = 0, tz = 0, td = 1e9, tkind = '';
+      for (const o of list) {
+        if (o === e || !o.alive) continue;
+        const d = Math.hypot(o.x - e.x, o.z - e.z);
+        if (d < td) { td = d; tx = o.x; tz = o.z; tkind = 'ut'; }
+      }
+      const pd = Math.hypot(pl.x - e.x, pl.z - e.z);
+      if (!tkind || td > 15 || (pd < td * 0.75 && pd < 17)) { td = pd; tx = pl.x; tz = pl.z; tkind = 'player'; }
+      if (td < 60) e.yaw = Math.atan2(tx - e.x, tz - e.z);
+      const wantDist = UT.castRange;
+      let moving = false;
+      if (td > wantDist && tkind) {
+        const dl = td || 1; const dirx = (tx - e.x) / dl, dirz = (tz - e.z) / dl;
+        const sp = UT.walkSpeed * (tkind === 'player' && td > 12 ? 1.1 : 1);
+        let nx = e.x + dirx * sp * dt, nz = e.z + dirz * sp * dt;
+        // 다른 캐릭터와 겹치지 않게 분리
+        for (const o of list) {
+          if (o === e || !o.alive) continue;
+          const dx = nx - o.x, dz = nz - o.z, d = Math.hypot(dx, dz);
+          if (d < 2.1 && d > 0.01) { const push = (2.1 - d) * Math.min(1, dt * 8); nx += (dx / d) * push; nz += (dz / d) * push; }
+        }
+        const r = resolveCircle(nx, nz, UT.collideR, this.obstacles, this.stage.halfX - 1.4, this.stage.halfZ - 1.4);
+        if (Math.hypot(r.x - e.x, r.z - e.z) > 0.005) moving = true;
+        e.x = r.x; e.z = r.z;
+        if (moving) { e.walkPhase += dt * 7.8; e.moveAmt = Math.min(1, e.moveAmt + dt * 6); }
+      }
+      if (!moving) e.moveAmt = Math.max(0, e.moveAmt - dt * 6);
+      // 자동 스킬(스킬 시연) — 쿨타임마다 반드시 터진다
+      if (e.cd <= 0) {
+        e.state = 'cast'; e.castT = 0; e.castDur = sk.dur; e.castFired = false; e.castTarget = tkind; e.skillCount++;
+        if (tkind) e.yaw = Math.atan2(tx - e.x, tz - e.z);
+        e.cd = sk.cd;
+        this.events.push({ type: 'utCast', id: e.id, charId: e.charId, skillId: sk.id, name: sk.name, x: e.x, z: e.z, yaw: e.yaw, target: tkind, phase: 'start', dur: sk.dur, hitAt: sk.hitAt });
+      }
+    }
+  }
+
   _updateAI(dt) {
     const pl = this.player;
     for (const dm of this.dummies) {
@@ -1983,6 +2182,11 @@ export class Sandbox {
       if (!pet.alive) continue; const d = Math.hypot(pet.x - x, pet.z - z) - (pet.bodyR || 5.4) * 0.8; const ff = clamp(1 - d / R2, 0, 1); if (ff <= 0.02) continue;
       this.damagePet(pet, 60 * (0.4 + 0.6 * ff), { source: 'heroCombo' }); hits++;
     }
+    // v13: 착지 충격파가 언더테일 캐릭터도 날린다
+    for (const ut of this.utChars) {
+      if (!ut.alive) continue; const dx = ut.x - x, dz = ut.z - z; const d = Math.hypot(dx, dz) - 0.5; const ff = clamp(1 - d / R2, 0, 1); if (ff <= 0.02) continue;
+      this.damageUtChar(ut, 120 * (0.4 + 0.6 * ff), { source: 'heroCombo', dir: { x: dx, z: dz }, knock: 2.2 * ff }); hits++;
+    }
     for (const b of this.breakables) {
       if (!b.alive) continue; const d = Math.hypot(b.x - x, b.z - z) - b.radius * 0.4; const ff = clamp(1 - d / R2, 0, 1); if (ff <= 0.02) continue;
       if (this.damageBreakable(b, sk.slamBreak * (0.4 + 0.6 * ff), b.x - x, b.z - z, 'heroCombo')) broke++;
@@ -2025,6 +2229,14 @@ export class Sandbox {
       if (d > 0.6 && (dx * dx0 + dz * dz0) / Math.max(0.01, Math.hypot(dx, dz)) < cosArc) continue;
       this.damagePet(pet, sk.dinoDamage, { source: 'heroPunch' }); hits++;
     }
+    // v13: 히어로 스킬도 언더테일 캐릭터를 강타한다
+    for (const ut of this.utChars) {
+      if (!ut.alive) continue; const dx = ut.x - origin.x, dz = ut.z - origin.z, d = Math.hypot(dx, dz);
+      if (d > sk.range + 0.6) continue;
+      if (d > 0.6 && (dx * dx0 + dz * dz0) / d < cosArc) continue;
+      const dl = d || 1;
+      this.damageUtChar(ut, sk.dinoDamage, { source: 'heroPunch', dir: { x: dx / dl, z: dz / dl }, knock: 3.2 }); hits++;
+    }
     for (const b of this.breakables) {
       if (!b.alive) continue; const dx = b.x - origin.x, dz = b.z - origin.z, d = Math.hypot(dx, dz);
       if (d > sk.range + b.radius * 0.6) continue;
@@ -2056,6 +2268,14 @@ export class Sandbox {
       if (d > sk.range + 0.9 * dn.scale) continue;
       if (d > 0.5 && (dx * dx0 + dz * dz0) / d < cosArc) continue;
       this.damageDino(dn, sk.dinoDamage, { source: 'heroBarrage', x: dn.x, y: 1.2 * dn.scale, z: dn.z }); hits++;
+    }
+    // v13: 연속 펀치도 언더테일 캐릭터를 두들긴다
+    for (const ut of this.utChars) {
+      if (!ut.alive) continue; const dx = ut.x - origin.x, dz = ut.z - origin.z, d = Math.hypot(dx, dz);
+      if (d > sk.range + 0.5) continue;
+      if (d > 0.5 && (dx * dx0 + dz * dz0) / d < cosArc) continue;
+      const dl = d || 1;
+      this.damageUtChar(ut, sk.damage * 2.2, { source: 'heroBarrage', dir: { x: dx / dl, z: dz / dl }, knock: last ? 2.6 : 0.3 }); hits++;
     }
     for (const b of this.breakables) {
       if (!b.alive) continue; const dx = b.x - origin.x, dz = b.z - origin.z, d = Math.hypot(dx, dz);
@@ -2100,6 +2320,14 @@ export class Sandbox {
       if (!pet.alive) continue; const dx = pet.x - origin.x, dz = pet.z - origin.z, d = Math.hypot(dx, dz) - (pet.bodyR || 5.4) * 0.8; if (d > sk.range) continue;
       if (d > 1.6 && (dx * dx0 + dz * dz0) / Math.max(0.01, Math.hypot(dx, dz)) < cosArc) continue;
       this.damagePet(pet, sk.petDamage, { source: 'heroFinisher' }); hits++;
+    }
+    // v13: 진심 펀치 원뿔이 언더테일 캐릭터도 크게 날린다
+    for (const ut of this.utChars) {
+      if (!ut.alive) continue; const dx = ut.x - origin.x, dz = ut.z - origin.z, d = Math.hypot(dx, dz);
+      if (d > sk.range) continue;
+      if (d > 1.6 && (dx * dx0 + dz * dz0) / d < cosArc) continue;
+      const dl = d || 1; const fall = d < 8 ? 1 : Math.max(0.55, 1 - (d - 8) / 40);
+      this.damageUtChar(ut, sk.petDamage * fall, { source: 'heroFinisher', dir: { x: dx / dl, z: dz / dl }, knock: 5.5 * fall }); hits++;
     }
     for (const b of this.breakables) {
       if (!b.alive) continue; const dx = b.x - origin.x, dz = b.z - origin.z, d = Math.hypot(dx, dz);
@@ -2172,6 +2400,11 @@ export class Sandbox {
       if (!pet.alive) continue; const tt = rayT(pet.x, (pet.height || 12) * 0.5, pet.z, (pet.bodyR || 5.4) * 0.9);
       if (tt < 0) continue; hits++; hitList.push({ kind: 'pet', pet, t: tt }); if (tt < bestT) { bestT = tt; bestPt = { x: o.x + dx * tt, y: o.y + dy * tt, z: o.z + dz * tt }; }
     }
+    // v13: 눈 레이저가 언더테일 캐릭터도 태운다
+    for (const ut of this.utChars) {
+      if (!ut.alive) continue; const tt = rayT(ut.x, 1.15, ut.z, 0.72);
+      if (tt < 0) continue; hits++; hitList.push({ kind: 'ut', ut, t: tt }); if (tt < bestT) { bestT = tt; bestPt = { x: o.x + dx * tt, y: o.y + dy * tt, z: o.z + dz * tt }; }
+    }
     for (const b of this.breakables) {
       if (!b.alive) continue; const tt = rayT(b.x, b.height * 0.5, b.z, Math.max(0.7, b.radius));
       if (tt < 0) continue; hits++; hitList.push({ kind: 'break', b, t: tt }); if (tt < bestT) { bestT = tt; bestPt = { x: o.x + dx * tt, y: o.y + dy * tt, z: o.z + dz * tt }; }
@@ -2192,6 +2425,8 @@ export class Sandbox {
           this.damageDino(hl.dn, sk.dinoDps * wdt, { source: 'heroLaser', x: hl.dn.x, y: 1.1 * hl.dn.scale, z: hl.dn.z });
         } else if (hl.kind === 'pet') {
           this.damagePet(hl.pet, sk.petDps * wdt, { source: 'heroLaser' });
+        } else if (hl.kind === 'ut') {
+          this.damageUtChar(hl.ut, sk.petDps * wdt, { source: 'heroLaser', dir: { x: dx, z: dz }, knock: 0.1 });
         } else if (hl.kind === 'break') {
           this.damageBreakable(hl.b, sk.breakDps * wdt, dx, dz, 'heroLaser');
         }
@@ -2248,6 +2483,16 @@ export class Sandbox {
       const f = Math.pow(falloff, 0.8);
       const dmg = Math.max(3, (opts.damage || 40) * (0.25 + 0.75 * f));
       totalDealt += this.damagePet(pet, dmg, { source: opts.source || 'explosion' }); hits++;
+    }
+    // v13: 폭발 범위 안의 언더테일 캐릭터도 피해
+    for (const ut of this.utChars) {
+      if (!ut.alive) continue;
+      const dd = Math.hypot(ut.x - c.x, ut.z - c.z) - 0.5;
+      const falloff = clamp(1 - dd / (radius * 1.12), 0, 1);
+      if (falloff <= 0.02) continue;
+      const f = Math.pow(falloff, 0.8);
+      const dmg = Math.max(3, (opts.damage || 40) * (0.25 + 0.75 * f));
+      totalDealt += this.damageUtChar(ut, dmg, { source: opts.source || 'explosion', dir: { x: ut.x - c.x, z: ut.z - c.z }, knock: 1 }); hits++;
     }
     // 파괴 가능 오브젝트
     for (const b of this.breakables) {
@@ -2320,6 +2565,16 @@ export class Sandbox {
         const py = clamp(origin.y || 1.1, b.y0, b.y1);
         const res = this.damagePet(pet, w.damage * 0.5, { source: w.source || w.id });
         results.push({ pet, res: { dealt: res, pet, ko: !pet.alive }, point: { x: pet.x, y: py, z: pet.z } });
+      }
+      // v13: 언더테일 캐릭터도 근접 무기 사거리·부채꼴 안에 있으면 맞는다
+      for (const ut of this.utChars) {
+        if (!ut.alive) continue;
+        const nx = ut.x - origin.x, nz = ut.z - origin.z;
+        const hl = Math.hypot(nx, nz) || 1;
+        const dot = (nx * dx0 + nz * dz0) / hl;
+        if (hl - 0.55 > range + 0.5 || dot < cosCone) continue;
+        const res = this.damageUtChar(ut, w.damage, { source: w.source || w.id, dir: { x: dx0, z: dz0 }, knock: 1 });
+        results.push({ ut, res: { dealt: res, ut, ko: !ut.alive }, point: { x: ut.x, y: 1.1, z: ut.z } });
       }
     }
     // 파괴 가능 오브젝트
@@ -2532,12 +2787,23 @@ export class Sandbox {
       const list = this.raycastDummies(origin, d, range, expand);
       const dlist = this.raycastDinos(origin, d, range, 0.12);
       const plist = this.raycastPets(origin, d, range, 0.3);
+      const ulist = this.raycastUtChars(origin, d, range, 0.3);
       let end = { x: origin.x + d.x * missDist, y: origin.y + d.y * missDist, z: origin.z + d.z * missDist };
       const h0 = list[0];
       const d0 = dlist[0];
       const p0 = plist[0];
-      const bestT = Math.min(h0 ? h0.t : Infinity, d0 ? d0.t : Infinity, p0 ? p0.t : Infinity);
-      if (p0 && p0.t === bestT) {
+      const u0 = ulist[0];
+      const bestT = Math.min(h0 ? h0.t : Infinity, d0 ? d0.t : Infinity, p0 ? p0.t : Infinity, u0 ? u0.t : Infinity);
+      if (u0 && u0.t === bestT) {
+        // v13: 언더테일 캐릭터 명중
+        let dmg = w.damage;
+        if (w.falloff) dmg = Math.max(w.damage * 0.2, w.damage * (1 - w.falloff * (u0.t / range)));
+        const dealt = this.damageUtChar(u0.ent, dmg, { source: w.id, dir: d, knock: 1 });
+        const res = { dealt, ut: u0.ent, ko: !u0.ent.alive };
+        hits.push({ ut: u0.ent, t: u0.t, point: u0.point, res, pellet: i });
+        if (!firstRes) firstRes = res;
+        end = u0.point;
+      } else if (p0 && p0.t === bestT) {
         // v11: 거대 고양이·개가 앞에 있으면 명중
         let dmg = w.damage;
         if (w.falloff) dmg = Math.max(w.damage * 0.2, w.damage * (1 - w.falloff * (p0.t / range)));
@@ -2595,11 +2861,18 @@ export class Sandbox {
     }
     // v9: 공룡도 관통 대상
     for (const dh of this.raycastDinos(origin, dir, range, pr + 0.4)) perDummy.push({ dino: dh.dn, t: dh.t, point: dh.point });
+    // v13: 언더테일 캐릭터도 관통
+    for (const uh of this.raycastUtChars(origin, dir, range, pr + 0.2)) perDummy.push({ ut: uh.ent, t: uh.t, point: uh.point });
     perDummy.sort((a, b) => a.t - b.t);
     const maxP = w.maxPierce ?? 4;
     const hits = [];
     for (let i = 0; i < Math.min(maxP, perDummy.length); i++) {
       const h = perDummy[i];
+      if (h.ut) {
+        const dealt = this.damageUtChar(h.ut, w.damage, { source: w.id, dir, knock: 1.2 });
+        hits.push({ ...h, res: { dealt, ut: h.ut, ko: !h.ut.alive } });
+        continue;
+      }
       if (h.dino) {
         const dealt = this.damageDino(h.dino, w.damage, { source: w.id, x: h.point.x, y: h.point.y, z: h.point.z });
         hits.push({ ...h, res: { dealt, dino: h.dino, ko: h.dino.hp <= 0 } });
@@ -2712,6 +2985,14 @@ export class Sandbox {
       if (horiz - 0.8 * dn.scale > range) continue;
       if (horiz > 0.8) { const dot = (dx * dx0 + dz * dz0) / horiz; if (dot < cosC) continue; }
       dealt += this.damageDino(dn, (w.dps || 30) * dt, { source: 'flame', x: dn.x, y: 1.2 * dn.scale, z: dn.z });
+    }
+    // v13: 화염이 언더테일 캐릭터에게도 닿는다
+    for (const ut of this.utChars) {
+      if (!ut.alive) continue;
+      const dx = ut.x - origin.x, dz = ut.z - origin.z; const horiz = Math.hypot(dx, dz);
+      if (horiz - 0.55 > range) continue;
+      if (horiz > 0.6) { const dot = (dx * dx0 + dz * dz0) / horiz; if (dot < cosC) continue; }
+      dealt += this.damageUtChar(ut, (w.dps || 30) * dt, { source: 'flame', dir: { x: dx0, z: dz0 }, knock: 0.05 });
     }
     return dealt;
   }
@@ -2963,6 +3244,7 @@ export class Sandbox {
   // v11: 현재 스테이지에서 지명수배·출동이 허용되는지 — 전체 토글(wantedEnabled) AND 공원 토글(parkWantedEnabled)
   _wantedEffective() {
     if (this.save.wantedEnabled === false) return false;
+    if (this.stage && this.stage.noWanted) return false; // v13: 언더테일 등 — 경찰·지명수배 없음
     if (this.stage && this.stage.id === 'park' && this.save.parkWantedEnabled === false) return false;
     return true;
   }
@@ -4220,6 +4502,7 @@ export class Sandbox {
     this._updateWanted(dt);
     this._updateDinos(dt);
     this._updatePets(dt);
+    this._updateUtChars(dt); // v13: 언더테일 캐릭터 이동·스킬 시전
     this._updateKeys(dt);
     this._updateGuardQueue(dt);
     // v9: 버린 총 물리·줍기 · 총 줍기 배정

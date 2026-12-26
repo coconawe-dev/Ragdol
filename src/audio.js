@@ -542,6 +542,132 @@ export class AudioEngine {
     this._noise({ type: 'lowpass', freq: 240, freqTo: 90, dur: 0.24, gain: 0.3, delay: 0.05 });
   }
 
+  // ══════════════════════ v13: 💛 언더테일 캐릭터 — 소환·시전·스킬 12종·피격·격파 ══════════════════════
+  // 모두 450Hz 이하 저음·신스 계열 (고음 "띵" 절대 금지)
+  utSummon() {
+    if (!this._gate('utSummon', 140)) return;
+    this._tone({ type: 'sawtooth', freq: 132, freqTo: 48, dur: 0.28, gain: 0.32, lp: 520 });
+    this._tone({ type: 'sine', freq: 74, freqTo: 34, dur: 0.34, gain: 0.5 });
+    this._noise({ type: 'lowpass', freq: 320, freqTo: 120, dur: 0.24, gain: 0.28 });
+  }
+  utCast() {
+    if (!this._gate('utCast', 120)) return;
+    this._tone({ type: 'sawtooth', freq: 58, freqTo: 112, dur: 0.24, gain: 0.17, lp: 380, attack: 0.03 });
+    this._noise({ type: 'lowpass', freq: 150, freqTo: 420, dur: 0.22, gain: 0.15, attack: 0.04 });
+  }
+  utHurt() {
+    if (!this._gate('utHurt', 70)) return;
+    this._tone({ type: 'sine', freq: 112, freqTo: 54, dur: 0.14, gain: 0.32 });
+    this._noise({ type: 'lowpass', freq: 520, freqTo: 130, dur: 0.1, gain: 0.24 });
+  }
+  utDown() {
+    if (!this._gate('utDown', 260)) return;
+    this._tone({ type: 'sine', freq: 76, freqTo: 24, dur: 0.72, gain: 0.72 });
+    this._tone({ type: 'sawtooth', freq: 92, freqTo: 38, dur: 0.42, gain: 0.3, lp: 320 });
+    this._noise({ type: 'lowpass', freq: 460, freqTo: 70, dur: 0.5, gain: 0.46 });
+    this._tone({ type: 'square', freq: 52, freqTo: 28, dur: 0.3, gain: 0.16, lp: 240, delay: 0.05 });
+  }
+  utClear() {
+    if (!this._gate('utClear', 200)) return;
+    this._noise({ type: 'bandpass', freq: 200, freqTo: 680, q: 0.8, dur: 0.3, gain: 0.28 });
+    this._tone({ type: 'sawtooth', freq: 48, freqTo: 96, dur: 0.3, gain: 0.2, lp: 320 });
+  }
+  utFrozen() {
+    if (!this._gate('utFrozen', 180)) return;
+    this._noise({ type: 'highpass', freq: 2400, dur: 0.26, gain: 0.35 });
+    this._tone({ type: 'triangle', freq: 140, freqTo: 60, dur: 0.2, gain: 0.24 });
+  }
+  utSkill(sound = 'utBlaster') {
+    switch (sound) {
+      case 'utBlaster':
+        if (!this._gate('utBlaster', 120)) return;
+        this._tone({ type: 'sawtooth', freq: 92, freqTo: 30, dur: 0.5, gain: 0.4, lp: 320 });
+        this._noise({ type: 'bandpass', freq: 880, freqTo: 180, q: 0.8, dur: 0.42, gain: 0.5 });
+        this._tone({ type: 'sine', freq: 62, freqTo: 24, dur: 0.6, gain: 0.56 });
+        this._tone({ type: 'square', freq: 50, freqTo: 28, dur: 0.3, gain: 0.15, lp: 260 });
+        break;
+      case 'utBone':
+        if (!this._gate('utBone', 120)) return;
+        for (const d of [0, 0.12]) {
+          this._noise({ type: 'bandpass', freq: 720, freqTo: 220, q: 1.0, dur: 0.2, gain: 0.4, delay: d });
+          this._tone({ type: 'square', freq: 112, freqTo: 54, dur: 0.18, gain: 0.22, lp: 420, delay: d });
+          this._tone({ type: 'sine', freq: 88, freqTo: 34, dur: 0.22, gain: 0.42, delay: d });
+        }
+        break;
+      case 'utSpear':
+        if (!this._gate('utSpear', 120)) return;
+        for (const d of [0, 0.09, 0.18]) {
+          this._tone({ type: 'sawtooth', freq: 250, freqTo: 90, dur: 0.26, gain: 0.2, lp: 620, delay: d });
+          this._noise({ type: 'bandpass', freq: 1500, freqTo: 420, q: 1.2, dur: 0.24, gain: 0.28, delay: d });
+        }
+        this._tone({ type: 'sine', freq: 70, freqTo: 32, dur: 0.34, gain: 0.5, delay: 0.12 });
+        break;
+      case 'utVoid':
+        if (!this._gate('utVoid', 200)) return;
+        this._tone({ type: 'sawtooth', freq: 46, freqTo: 22, dur: 1.0, gain: 0.4, lp: 200, attack: 0.06 });
+        this._tone({ type: 'sine', freq: 60, freqTo: 26, dur: 0.8, gain: 0.6, attack: 0.05 });
+        this._noise({ type: 'lowpass', freq: 190, freqTo: 60, dur: 0.9, gain: 0.4, attack: 0.05 });
+        this._noise({ type: 'lowpass', freq: 420, freqTo: 70, dur: 0.5, gain: 0.5, delay: 0.5 });
+        this._tone({ type: 'sine', freq: 44, freqTo: 20, dur: 0.5, gain: 0.6, delay: 0.5 });
+        break;
+      case 'utTrident':
+        if (!this._gate('utTrident', 140)) return;
+        this._noise({ type: 'bandpass', freq: 380, freqTo: 120, q: 0.9, dur: 0.36, gain: 0.5 });
+        this._tone({ type: 'sawtooth', freq: 80, freqTo: 36, dur: 0.5, gain: 0.36, lp: 300 });
+        this._tone({ type: 'sine', freq: 90, freqTo: 28, dur: 0.6, gain: 0.56 });
+        this._noise({ type: 'lowpass', freq: 520, freqTo: 120, dur: 0.6, gain: 0.3, delay: 0.14 });
+        break;
+      case 'utPellet':
+        if (!this._gate('utPellet', 100)) return;
+        for (const d of [0, 0.07, 0.14, 0.21]) {
+          this._noise({ type: 'bandpass', freq: 430, freqTo: 160, q: 1.2, dur: 0.07, gain: 0.24, delay: d });
+          this._tone({ type: 'sine', freq: 132, freqTo: 70, dur: 0.07, gain: 0.26, delay: d });
+        }
+        break;
+      case 'utSlash':
+        if (!this._gate('utSlash', 110)) return;
+        this._noise({ type: 'bandpass', freq: 1600, freqTo: 260, q: 0.9, dur: 0.16, gain: 0.5 });
+        this._tone({ type: 'sawtooth', freq: 152, freqTo: 48, dur: 0.24, gain: 0.34, lp: 420 });
+        this._tone({ type: 'sine', freq: 72, freqTo: 30, dur: 0.32, gain: 0.46, delay: 0.05 });
+        break;
+      case 'utStar':
+        if (!this._gate('utStar', 150)) return;
+        [196, 247, 294, 392].forEach((f, i) => this._tone({ type: 'triangle', freq: f, freqTo: f * 0.75, dur: 0.14, gain: 0.16, delay: i * 0.07 }));
+        this._noise({ type: 'bandpass', freq: 1200, freqTo: 300, q: 0.8, dur: 0.55, gain: 0.36, delay: 0.22 });
+        this._tone({ type: 'sine', freq: 70, freqTo: 30, dur: 0.5, gain: 0.46, delay: 0.24 });
+        break;
+      case 'utZap':
+        if (!this._gate('utZap', 110)) return;
+        for (const d of [0, 0.12]) {
+          this._tone({ type: 'sawtooth', freq: 70, freqTo: 58, dur: 0.24, gain: 0.28, lp: 340, delay: d });
+          this._noise({ type: 'bandpass', freq: 520, freqTo: 180, q: 2, dur: 0.2, gain: 0.3, delay: d });
+        }
+        break;
+      case 'utWeb':
+        if (!this._gate('utWeb', 120)) return;
+        for (const d of [0, 0.1]) {
+          this._noise({ type: 'bandpass', freq: 300, freqTo: 90, q: 1.8, dur: 0.16, gain: 0.36, delay: d });
+          this._tone({ type: 'triangle', freq: 150, freqTo: 80, dur: 0.2, gain: 0.24, delay: d });
+        }
+        break;
+      case 'utTear':
+        if (!this._gate('utTear', 100)) return;
+        for (const d of [0.05, 0.16, 0.27, 0.38]) {
+          this._tone({ type: 'sine', freq: 185, freqTo: 92, dur: 0.12, gain: 0.22, delay: d });
+          this._noise({ type: 'lowpass', freq: 400, dur: 0.08, gain: 0.12, delay: d });
+        }
+        break;
+      case 'utDisco':
+      default:
+        if (!this._gate('utDisco', 140)) return;
+        for (const d of [0, 0.18, 0.36]) this._tone({ type: 'sawtooth', freq: 98, freqTo: 82, dur: 0.18, gain: 0.3, lp: 420, delay: d });
+        this._tone({ type: 'square', freq: 65, dur: 0.2, gain: 0.16, lp: 300, delay: 0.09 });
+        this._noise({ type: 'bandpass', freq: 800, q: 1.1, dur: 0.1, gain: 0.18, delay: 0.27 });
+        this._tone({ type: 'sine', freq: 84, freqTo: 40, dur: 0.32, gain: 0.4 });
+        break;
+    }
+  }
+
   ko() {
     if (!this._gate('ko', 250)) return;
     this.explosion(1.2);

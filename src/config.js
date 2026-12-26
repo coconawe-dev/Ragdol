@@ -300,6 +300,13 @@ export const STAGES = {
     bounce: 0.3, friction: 0.46, sky: 0xffe9c4, fog: 0xf6e2c2, dummyCount: 48,
     desc: '공원과 분리된 독립 맵 · 거인의 집 안! 초거대 식탁·소파·책장·장난감 블록 사이에서 개미처럼 작아진 더미 48마리 · 거인 ×20 소환 (176m × 148m · 높이 80m)',
   },
+  // ── v13: 언더테일 — 심판의 복도(Last Corridor) 분위기의 독립 스테이지 ──
+  //   일반 더미 0마리 · 경찰/지명수배 출동 없음 · 소환 버튼으로 언더테일 캐릭터 12종을 불러 스킬을 감상한다
+  undertale: {
+    id: 'undertale', name: '언더테일', emoji: '💛', gravity: 18, halfX: 55, halfZ: 40, height: 30,
+    bounce: 0.3, friction: 0.46, sky: 0xffb45e, fog: 0xffb060, dummyCount: 0, utStage: true, noWanted: true, open: true,
+    desc: '심판의 복도(Last Corridor) — 따뜻한 황금빛 스테인드글라스 창문 · 체커보드 대리석 바닥 · 양쪽 금빛 기둥 · 은은한 황금 먼지 · 일반 더미 0마리(경찰 출동 없음) · 12종 언더테일 캐릭터를 버튼으로 소환해 스킬을 감상! (110m × 80m)',
+  },
 };
 // v11: 거인 소환 — 엄청 큰 더미 (최대 동시 3마리) — ×20 (약 36m, 약 7.2m의 5배)
 export const GIANT = { max: 3, scale: 20.0, hp: 900, speedMul: 0.5, damageTaken: 0.32, knockbackResist: 0.14 };
@@ -336,10 +343,84 @@ export const PET_DEFS = {
     mouthFwd: 9.2, mouthY: 9.0, mouthLowY: 2.8, mouthSway: 1.8,
   },
 };
+// ── v13: 💛 언더테일 캐릭터 12종 (언더테일 스테이지 전용 · 버튼 소환 · 고유 3D 외형 + 스킬 모션·이펙트·저음 사운드) ──
+// skill: 자동 시전 주기(cd) · 모션 길이(dur) · 타격 시점(hitAt) · 다른 캐릭터/플레이어에게 주는 피해(damage) · 영향 반경(radius) · 넉백(knock) · 사운드 키(sound)
+export const UT_CHARS = [
+  {
+    id: 'sans', name: '샌즈', emoji: '💀', hp: 520, height: 1.75, color: '#3b82f6',
+    desc: '파란 후드티 · 흰 티 · 반바지 · 슬리퍼 · 해골 머리 · 한쪽 눈 파란 빛',
+    skill: { id: 'blasterBones', name: '가스터 블래스터 + 뼈 폭풍', cd: 4.2, dur: 1.75, hitAt: 0.7, damage: 54, radius: 6.5, knock: 16, sound: 'utBlaster', desc: '공중에 해골 대포를 소환해 파란 레이저 발사 + 바닥에서 흰 뼈가 솟아오릅니다' },
+  },
+  {
+    id: 'papyrus', name: '파피루스', emoji: '🦴', hp: 680, height: 2.15, color: '#ef4444',
+    desc: '붉은 망토 · 흰 전투갑옷 · 부츠 · 해골 머리',
+    skill: { id: 'blueBoneBarrage', name: '파란 뼈 세례 & 거대 뼈 휘두르기', cd: 4.4, dur: 1.6, hitAt: 0.65, damage: 58, radius: 6.2, knock: 18, sound: 'utBone', desc: '파란/흰 뼈 파동을 뿜고 거대한 뼈를 당당하게 휘두릅니다' },
+  },
+  {
+    id: 'undyne', name: '언다인', emoji: '🐟', hp: 820, height: 2.0, color: '#22d3ee',
+    desc: '파란 피부 · 붉은 포니테일 · 안대 · 은색 갑옷',
+    skill: { id: 'spearStorm', name: '빛나는 하늘색 창 폭풍', cd: 4.0, dur: 1.8, hitAt: 0.55, damage: 62, radius: 7.0, knock: 14, sound: 'utSpear', desc: '하늘에서 수많은 에너지 창을 소환해 일제히 투하합니다' },
+  },
+  {
+    id: 'gaster', name: '가스터', emoji: '🕳️', hp: 950, height: 2.25, color: '#a855f7',
+    desc: '검은 코트 · 갈라진 흰 해골 가면 · 떠다니는 구멍 뚫린 양손',
+    skill: { id: 'blasterVoid', name: '가스터 블래스터 포위 + 공허 구체', cd: 5.2, dur: 2.0, hitAt: 0.85, damage: 74, radius: 7.5, knock: 20, sound: 'utVoid', desc: '다수의 블래스터가 동시에 포격하고 보라/검정 공허 구체가 폭발합니다' },
+  },
+  {
+    id: 'asgore', name: '아스고어', emoji: '👑', hp: 1100, height: 2.45, color: '#f97316',
+    desc: '황금 왕관 · 자주빛 왕 망토 · 흰 갈기 · 거대 붉은 삼지창',
+    skill: { id: 'tridentSweep', name: '붉은 삼지창 휩쓸기 + 화염 링', cd: 4.8, dur: 1.7, hitAt: 0.7, damage: 76, radius: 7.0, knock: 24, sound: 'utTrident', desc: '거대 붉은 삼지창을 휘두르고 주황 불꽃 파동이 퍼집니다' },
+  },
+  {
+    id: 'flowey', name: '플라위', emoji: '🌼', hp: 420, height: 1.05, color: '#facc15',
+    desc: '황금 꽃잎 · 초록 줄기 · 웃는 얼굴과 사악한 표정 변화',
+    skill: { id: 'friendlyPellets', name: '친근한 알갱이 원형 탄막', cd: 3.3, dur: 1.3, hitAt: 0.42, damage: 40, radius: 6.0, knock: 8, sound: 'utPellet', desc: '하얀 꽃잎/구슬이 사방으로 퍼져 날아가며 폭발합니다' },
+  },
+  {
+    id: 'chara', name: '차라', emoji: '🔪', hp: 880, height: 1.85, color: '#ef4444',
+    desc: '초록/노란 줄무늬 스웨터 · 갈색 머리 · 붉은 눈 · 빛나는 칼',
+    skill: { id: 'redSlash', name: '붉은 참격(슬래시) 파동', cd: 3.9, dur: 1.35, hitAt: 0.55, damage: 82, radius: 7.5, knock: 20, sound: 'utSlash', desc: '거대한 붉은 초승달 검기를 베고 화면이 미세하게 흔들립니다' },
+  },
+  {
+    id: 'asriel', name: '아스리엘', emoji: '🐐', hp: 1000, height: 2.2, color: '#c084fc',
+    desc: '흰 염소 머리와 뿔 · 검은/자주 로브 · 날개와 무지개 오라',
+    skill: { id: 'starBlazing', name: '스타 블레이징 & 무지개 광선', cd: 5.0, dur: 2.1, hitAt: 0.9, damage: 70, radius: 8.0, knock: 18, sound: 'utStar', desc: '별빛 유성 낙하 + 무지개색 에너지 빔을 쏩니다' },
+  },
+  {
+    id: 'alphys', name: '알피스', emoji: '🦎', hp: 500, height: 1.7, color: '#fde047',
+    desc: '노란 도마뱀 · 흰 연구 가운 · 안경',
+    skill: { id: 'droneLaser', name: '미니 로봇 드론 지원 & 전기 레이저', cd: 4.2, dur: 1.8, hitAt: 0.7, damage: 50, radius: 6.4, knock: 10, sound: 'utZap', desc: '떠다니는 노란 구체 드론에서 번개와 레이저를 방출합니다' },
+  },
+  {
+    id: 'muffet', name: '머팻', emoji: '🕷️', hp: 640, height: 1.8, color: '#c084fc',
+    desc: '보라 피부 · 분홍 리본 · 다수의 팔 · 치마',
+    skill: { id: 'webTeapot', name: '거미줄 트랩 & 보라 찻주전자 탄막', cd: 4.0, dur: 1.6, hitAt: 0.6, damage: 46, radius: 6.2, knock: 12, sound: 'utWeb', desc: '보라색 거미줄 함정과 탄막 웨이브를 발사합니다' },
+  },
+  {
+    id: 'napstablook', name: '냅스타블록', emoji: '👻', hp: 360, height: 1.6, color: '#67e8f9',
+    desc: '하얗게 떠다니는 유령 · 검은 눈 · 울상',
+    skill: { id: 'tearShower', name: '눈물 탄막 샤워', cd: 3.6, dur: 1.7, hitAt: 0.55, damage: 38, radius: 5.6, knock: 6, sound: 'utTear', desc: '공중에 떠서 반짝이는 파란 눈물 구슬 비를 내립니다' },
+  },
+  {
+    id: 'mettaton', name: '메타톤', emoji: '📺', hp: 860, height: 2.2, color: '#f472b6',
+    desc: '분홍/검정 메탈 로봇 바디 · 빛나는 스크린과 하트 · 화려한 어깨',
+    skill: { id: 'spotlightShow', name: '스포트라이트 쇼 & 디스코 레이저 빔', cd: 4.6, dur: 1.9, hitAt: 0.75, damage: 66, radius: 7.2, knock: 16, sound: 'utDisco', desc: '조명 기둥이 내려오고 분홍/하얀 스타 레이저를 난사합니다' },
+  },
+];
+export const UT_BY_ID = Object.fromEntries(UT_CHARS.map((c) => [c.id, c]));
+export const UT_IDS = UT_CHARS.map((c) => c.id);
+export const UT_SKILLS = Object.fromEntries(UT_CHARS.map((c) => [c.id, c.skill]));
+export const UT_SKILL_IDS = UT_CHARS.map((c) => c.skill.id);
+// 최대 동시 소환 수 · 이동/충돌 · 자동 스킬 피해 배율(다른 캐릭터 0.24 · 플레이어 0.14)
+export const UT = {
+  max: 24, collideR: 0.72, walkSpeed: 3.0, castRange: 7.0, aggroRange: 18,
+  utDamageScale: 0.24, playerDamageScale: 0.14, rewardBase: 90,
+};
+
 export const STAGE_IDS = Object.keys(STAGES);
 export const DEFAULT_STAGE = 'park';
 // v9: 맵별 독립 구성 — 공원(+쥬라기) · 도시 · 거인의 집은 서로 연결되지 않고 맵 선택/순간이동으로만 이동한다
-export const TELEPORT_ONLY_STAGES = ['city', 'giant_house'];
+export const TELEPORT_ONLY_STAGES = ['city', 'giant_house', 'undertale'];
 export const CITY_HALF = 150;
 export const PARK_PROPER_HALF = 175;
 

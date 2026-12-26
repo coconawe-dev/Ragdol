@@ -1,6 +1,6 @@
-// RAGDOL 라이브 배포 확인 — 실제 GitHub Pages URL(?v=12) 부팅 · 상태 · D-렉스/이름표 · v9/v10 기능(스킬·확대 공원·독립 도시) · 콘솔 오류 0 · 간단한 타격 동작
+// RAGDOL 라이브 배포 확인 — 실제 GitHub Pages URL(?v=13) 부팅 · 상태 · D-렉스/이름표 · v9/v10 기능(스킬·확대 공원·독립 도시) · v13 언더테일 소환/스킬 · 콘솔 오류 0 · 간단한 타격 동작
 import { chromium } from '/workspace/.headless/node_modules/playwright/index.mjs';
-const URL = process.env.URL || 'https://coconawe-dev.github.io/Ragdol/?v=12';
+const URL = process.env.URL || 'https://coconawe-dev.github.io/Ragdol/?v=13';
 const b = await chromium.launch({ args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-dev-shm-usage'] });
 const ctx = await b.newContext({ viewport: { width: 1180, height: 820 } });
 const p = await ctx.newPage();
@@ -35,10 +35,17 @@ const st = await p.evaluate(() => ({
   parkHalf: [__ragdol.sandbox.stage.halfX, __ragdol.sandbox.stage.halfZ], fountainR: (__ragdol.sandbox.obstacles.find((o) => o.kind === 'fountain') || {}).r,
   drex: __ragdol.dinoViews.filter((v) => v.isDrex && v.meta && v.meta.limbCount === 6 && v.meta.dome).length,
   labelTexts: [...new Set(__ragdol.dinoViews.map((v) => v.nameSprite && v.nameSprite.userData.nameplate && v.nameSprite.userData.nameplate.text))],
+  // v13: 언더테일 맵·소환 패널
+  utPanel: !!document.getElementById('ut-panel'), utPanelHidden: document.getElementById('ut-panel') ? document.getElementById('ut-panel').classList.contains('hidden') : null,
+  utBtns: document.querySelectorAll('#ut-grid .ut-summon').length, utClear: !!document.getElementById('ut-clear'), utToggle: !!document.getElementById('ut-toggle'),
+  utDef: __ragdol.stageDefs && __ragdol.stageDefs.undertale ? { hx: __ragdol.stageDefs.undertale.halfX, hz: __ragdol.stageDefs.undertale.halfZ, dummies: __ragdol.stageDefs.undertale.dummyCount, ut: !!__ragdol.stageDefs.undertale.utStage } : null,
+  utFx: !!__ragdol.utFx && typeof __ragdol.utFx.skill === 'function', utViews: __ragdol.utViews ? __ragdol.utViews.size : -1,
+  utSkills: __ragdol.audio && typeof __ragdol.audio.utSkill === 'function',
 }));
 console.log('STATE', JSON.stringify(st));
 check(st.stage === 'park', '라이브 기본 맵 = 공원');
-check(st.stages.length === 6 && st.stages.includes('giant_house') && st.stages.includes('city'), `맵 6곳 (${st.stages.join(', ')})`);
+check(st.stages.length === 7 && st.stages.includes('giant_house') && st.stages.includes('city') && st.stages.includes('undertale'), `맵 7곳 (${st.stages.join(', ')})`);
+check(st.utDef && st.utDef.hx === 55 && st.utDef.hz === 40 && st.utDef.dummies === 0 && st.utDef.ut && st.utPanel && st.utPanelHidden === true && st.utBtns === 12 && st.utClear && st.utToggle && st.utFx && st.utViews === 0 && st.utSkills, `💛 v13: 언더테일 맵(${st.utDef?.hx * 2}×${st.utDef?.hz * 2}m · 더미 0) · 소환 패널(버튼 ${st.utBtns}개 · 공원에서는 숨김) · 스킬 VFX/사운드 준비`);
 check(st.n === 82 && st.alive === 82 && st.views >= 82, `확대 공원 더미 82마리 · 뷰 ${st.views}개 (${st.alive}/${st.n})`);
 check(st.hudAlive === '82/82', `상단 더미 카운터 표시 (${st.hudAlive})`);
 check(st.skills.length === 12 && st.skills.includes('deathRoll') && st.skills.includes('constrictFling') && st.trexHp === 2100 && st.drexHp === 5500, `🦖 v12: 공룡·선사시대 포식자 고유 스킬 ${st.skills.length}종 (${st.skills.join(', ')}) · 티라노 HP ${st.trexHp} · D-렉스 HP ${st.drexHp}`);
@@ -72,6 +79,32 @@ const hit = await p.waitForFunction(() => { const dm = __ragdol.sandbox.dummies[
 console.log('post', JSON.stringify(await p.evaluate(() => ({ t: +__ragdol.time.toFixed(2), f: __ragdol._frames, hp: __ragdol.sandbox.dummies[0].hp, st: __ragdol.sandbox.dummies[0].rd.state, ev: (window.__evLog || []).slice(-5), cd: __ragdol.cooldowns.punch, held: __ragdol.attackHeld, pend: __ragdol.pendingStrikes.length }))));
 const hp = await p.evaluate(() => __ragdol.sandbox.dummies[0].hp);
 check(hit, `👊 펀치 타격 동작 (더미 hp 100 → ${hp.toFixed(1)})`);
+// v13: 언더테일 스테이지 라이브 확인 — 전환 · 소환 패널 · 12종 소환(버튼 클릭) · 스킬 VFX 발동 · 전체 제거 · 공원 복귀
+{
+  await p.evaluate(() => __ragdol.switchStage('undertale'));
+  await p.waitForFunction(() => __ragdol.sandbox.stage.id === 'undertale', null, { timeout: 30000 });
+  await p.waitForTimeout(700);
+  const u1 = await p.evaluate(() => { const g = __ragdol, sb = g.sandbox; return { stage: sb.stage.id, dummies: sb.dummies.length, wanted: sb.wanted.enabled, panelHidden: document.getElementById('ut-panel').classList.contains('hidden'), hud: document.getElementById('alive-val').textContent, meta: g.stageInfo && g.stageInfo.meta }; });
+  check(u1.stage === 'undertale' && u1.dummies === 0 && u1.wanted === false && u1.panelHidden === false && u1.hud === '💛 0' && u1.meta && u1.meta.kind === 'undertale' && u1.meta.pillars === 36,
+    `💛 언더테일 라이브 전환: 더미 ${u1.dummies} · 경찰 비활성 · 패널 표시 · HUD "${u1.hud}" · 기둥 ${u1.meta?.pillars}개 · 창문 ${u1.meta?.windows}개`);
+  for (const id of ['sans', 'papyrus', 'undyne', 'gaster', 'asgore', 'flowey', 'chara', 'asriel', 'alphys', 'muffet', 'napstablook', 'mettaton']) await p.click(`#ut-grid .ut-summon[data-ut="${id}"]`, { timeout: 8000 });
+  await p.waitForTimeout(400);
+  const u2 = await p.evaluate(() => { const g = __ragdol, sb = g.sandbox; const views = [...g.utViews.values()]; return { n: sb.utChars.length, views: views.length, count: document.getElementById('ut-count').textContent, names: views.map((v) => v.nameSprite && v.nameSprite.userData.nameplate ? v.nameSprite.userData.nameplate.text : ''), hpBars: views.filter((v) => v.hpSprite && v.hpSprite.visible && v.hpCanvas).length, parts: views.map((v) => v.meta.parts) }; });
+  check(u2.n === 12 && u2.views === 12 && u2.count === '12 / 24' && u2.hpBars === 12 && new Set(u2.names).size === 12 && Math.min(...u2.parts) >= 14,
+    `💛 12종 클릭 소환: ${u2.names.join(' · ')} · 뷰 ${u2.views} · 이름표/HP바 ${u2.hpBars}/12 · 파츠 ${Math.min(...u2.parts)}~${Math.max(...u2.parts)}개`);
+  await p.evaluate(() => { for (const e of __ragdol.sandbox.utChars) e.cd = 0.05 + Math.random() * 0.4; __ragdol.utFx.stats.skills = {}; });
+  const skillOk = await p.waitForFunction(() => Object.keys(__ragdol.utFx.stats.skills).length >= 12, null, { timeout: 45000 }).then(() => true).catch(() => false);
+  const u3 = await p.evaluate(() => ({ skills: Object.keys(__ragdol.utFx.stats.skills), peak: __ragdol.utFx.stats.peakItems, items: __ragdol.utFx.items.length }));
+  check(skillOk && u3.skills.length === 12, `✨ 12종 고유 스킬 VFX 전원 발동 (${u3.skills.join(', ')}) · 동시 이펙트 최대 ${u3.peak}개`);
+  await p.click('#ut-clear');
+  await p.waitForTimeout(400);
+  const u4 = await p.evaluate(() => ({ n: __ragdol.sandbox.utChars.length, views: __ragdol.utViews.size, count: document.getElementById('ut-count').textContent }));
+  check(u4.n === 0 && u4.views === 0 && u4.count === '0 / 24', '🧹 전체 제거 버튼 → 캐릭터 0 · 뷰 0');
+  await p.evaluate(() => __ragdol.switchStage('park'));
+  await p.waitForFunction(() => __ragdol.sandbox.stage.id === 'park' && __ragdol.sandbox.dummies.length > 0, null, { timeout: 30000 });
+  const u5 = await p.evaluate(() => ({ stage: __ragdol.sandbox.stage.id, panelHidden: document.getElementById('ut-panel').classList.contains('hidden'), dummies: __ragdol.sandbox.dummies.length }));
+  check(u5.stage === 'park' && u5.panelHidden === true && u5.dummies === 82, '↩️ 공원 복귀 · 소환 패널 숨김 · 더미 82마리 복구');
+}
 check(errs.length === 0, `라이브 콘솔/페이지 오류 0건 (${errs.length})`);
 check(!(await p.evaluate(() => __ragdol.renderer.getContext().isContextLost())), 'WebGL 컨텍스트 정상');
 console.log(fail === 0 ? '\nLIVE PASS' : `\n${fail} FAILED`);

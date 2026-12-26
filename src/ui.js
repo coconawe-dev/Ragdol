@@ -3,8 +3,8 @@ import {
   WEAPONS, WEAPON_BY_ID, WEAPON_IDS, WEAPON_CATS, SKINS, SKIN_IDS, STAGES, STAGE_IDS,
   PART_ORDER, PART_LABEL, PART_STATE_LABEL, comboMult, SLOT_COUNT, isRangedWeapon, isGunWeapon, isDroppableWeapon,
   PLAYER_SKIN_PARTS, PLAYER_SKIN_PALETTE, HAT_STYLES, defaultPlayerSkin, sanitizePlayerSkin,
-  HERO_SKILL_BY_ID,
-} from './config.js?v=12';
+  HERO_SKILL_BY_ID, UT_CHARS, UT_IDS, UT_BY_ID, UT,
+} from './config.js?v=13';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -48,7 +48,10 @@ export class UI {
       heroFlyBtn: $('hero-fly-btn'), heroLaserBtn: $('hero-laser-btn'), heroFlyPad: $('hero-fly-pad'),
       heroSkillBtns: [...document.querySelectorAll('#hero-bar .hero-skill')],
       heroFlyUpBtn: document.querySelector('#hero-fly-pad [data-hero="heroFlyUp"]'), heroFlyDownBtn: document.querySelector('#hero-fly-pad [data-hero="heroFlyDown"]'),
+      utPanel: $('ut-panel'), utToggle: $('ut-toggle'), utCount: $('ut-count'), utBody: $('ut-body'), utGrid: $('ut-grid'), utClear: $('ut-clear'),
     };
+    this._utCollapsed = false;
+    this._utSummonEls = [];
     this._scanSvg = {};
     for (const k of PART_ORDER) this._scanSvg[k] = $(SCAN_SVG[k]);
     this.shopTab = 'weapons';
@@ -62,6 +65,7 @@ export class UI {
     this._dmgAgg = new Map();
     this._dmgAggLast = 0;
     this.buildToolbar();
+    this.buildUtPanel();
     this.bind();
     // 오디오 상태(running/interrupted/suspended)가 바뀌면 음소거 버튼 표시를 갱신한다
     this.game.audio.onStateChange = () => this.refreshMute();
@@ -201,6 +205,48 @@ export class UI {
         this.refreshAimButton();
       });
     }
+  }
+
+  // ── v13: 💛 언더테일 소환 패널 (12종 버튼 + 전체 제거 + 접기/펼치기) ──────────
+  buildUtPanel() {
+    const grid = this.el.utGrid; if (!grid) return;
+    grid.innerHTML = UT_CHARS.map((c) => `<button class="ut-summon" data-ut="${c.id}" style="--utc:${c.color}" aria-label="${esc(c.name)} 소환" aria-pressed="false" title="${esc(c.name)} · ${esc(c.skill.name)} — ${esc(c.skill.desc)}"><b>${c.emoji}</b><span>${esc(c.name)}</span><em class="ut-n"></em></button>`).join('');
+    this._utSummonEls = [...grid.querySelectorAll('.ut-summon')];
+    const g = this.game;
+    grid.addEventListener('click', (e) => {
+      const b = e.target.closest('.ut-summon[data-ut]'); if (!b) return;
+      e.preventDefault(); e.stopPropagation();
+      g.audio.ensure();
+      g.summonUtChar(b.dataset.ut);
+    });
+    if (this.el.utClear) this.el.utClear.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); g.audio.ensure(); g.clearUtChars(); });
+    if (this.el.utToggle) this.el.utToggle.addEventListener('click', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      g.audio.ensure(); g.audio.click();
+      this._utCollapsed = !this._utCollapsed;
+      this.refreshUtPanel();
+    });
+  }
+
+  refreshUtPanel() {
+    const g = this.game, sb = g.sandbox, panel = this.el.utPanel; if (!panel) return;
+    const show = !!(sb && sb.stage && sb.stage.utStage);
+    panel.classList.toggle('hidden', !show);
+    if (!show) { this._lastUtCount = -1; return; }
+    const list = sb.utChars || [];
+    const counts = {};
+    for (const e of list) counts[e.charId] = (counts[e.charId] || 0) + 1;
+    if (this.el.utCount) this.el.utCount.textContent = `${list.length} / ${UT.max}`;
+    panel.classList.toggle('collapsed', !!this._utCollapsed);
+    if (this.el.utToggle) { this.el.utToggle.setAttribute('aria-expanded', this._utCollapsed ? 'false' : 'true'); const i = this.el.utToggle.querySelector('i'); if (i) i.textContent = this._utCollapsed ? '▸' : '▾'; }
+    for (const b of this._utSummonEls) {
+      const id = b.dataset.ut; const n = counts[id] || 0;
+      b.classList.toggle('has', n > 0);
+      b.setAttribute('aria-pressed', n > 0 ? 'true' : 'false');
+      const em = b.querySelector('.ut-n'); if (em) em.textContent = n > 1 ? `×${n}` : '';
+    }
+    if (this.el.utClear) { this.el.utClear.disabled = list.length === 0; this.el.utClear.classList.toggle('empty', list.length === 0); }
+    panel.classList.toggle('full', list.length >= UT.max);
   }
 
   // ── 4칸 도구 슬롯 (하단 핫바) ────────────────────────────────
@@ -384,7 +430,7 @@ export class UI {
     const save = g.sandbox.save;
     this.el.coin.textContent = save.coins.toLocaleString('ko-KR');
     this.el.kill.textContent = save.kills.toLocaleString('ko-KR');
-    this.el.alive.textContent = `${g.sandbox.aliveCount()}/${g.sandbox.dummies.length}`;
+    this.el.alive.textContent = g.sandbox.stage.utStage ? `💛 ${g.sandbox.utChars.length}` : `${g.sandbox.aliveCount()}/${g.sandbox.dummies.length}`;
     this.refreshMute();
     this.el.stageEmoji.textContent = g.sandbox.stage.emoji;
     this.el.stageName.textContent = g.sandbox.stage.name;
@@ -407,6 +453,7 @@ export class UI {
     this.refreshWanted();
     this.refreshDropButton();
     this.refreshHeroBar();
+    this.refreshUtPanel();
     this._lastKeys = null;
     this.updateHp(true);
   }
@@ -471,7 +518,7 @@ export class UI {
     }
     if (this._last.coins !== sb.save.coins) { this._last.coins = sb.save.coins; this.el.coin.textContent = sb.save.coins.toLocaleString('ko-KR'); this.refreshToolbar(); }
     if (this._last.kills !== sb.save.kills) { this._last.kills = sb.save.kills; this.el.kill.textContent = sb.save.kills.toLocaleString('ko-KR'); }
-    const aliveTxt = `${sb.aliveCount()}/${sb.dummies.length}`;
+    const aliveTxt = sb.stage.utStage ? `💛 ${sb.utChars.length}` : `${sb.aliveCount()}/${sb.dummies.length}`;
     if (this._last.aliveTxt !== aliveTxt) { this._last.aliveTxt = aliveTxt; this.el.alive.textContent = aliveTxt; }
     this.updateHp();
     // 콤보 배지
@@ -799,9 +846,10 @@ export class UI {
         const st = STAGES[id];
         const active = save.stage === id;
         const grav = st.gravity === 18 ? '표준' : '저중력 ×0.3';
+        const pop = st.utStage ? '언더테일 캐릭터 12종 소환' : `더미 ${st.dummyCount}마리`;
         return `<div class="card owned ${active ? 'active' : ''} stage-card">
           <div class="card-emoji">${st.emoji}</div>
-          <div class="card-main"><div class="card-name">${esc(st.name)} <small>${st.halfX * 2}m × ${st.halfZ * 2}m · 중력 ${grav} · 더미 ${st.dummyCount}마리</small></div><div class="card-desc">${esc(st.desc)}</div></div>
+          <div class="card-main"><div class="card-name">${esc(st.name)} <small>${st.halfX * 2}m × ${st.halfZ * 2}m · 중력 ${grav} · ${pop}</small></div><div class="card-desc">${esc(st.desc)}</div></div>
           <button class="card-btn ${active ? 'active' : 'owned'}" data-act="stage" data-id="${id}">${active ? '✔ 현재 맵' : '이 맵으로'}</button>
         </div>`;
       }).join('') + `</div>`;
