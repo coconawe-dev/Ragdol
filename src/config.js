@@ -237,17 +237,31 @@ export const PART_LABEL = {
 export const WANTED = {
   maxStars: 10,
   scorePerKill: 1.0,     // 도시에서 더미 1명 KO당 점수
-  perStar: 2.5,          // 별 1개에 필요한 점수 (2~3명당 1별 — 천천히 상승)
-  decayDelay: 10.0,      // 마지막 사건 뒤 이 시간(초) 동안 조용하면
-  decayRate: 0.35,       // 초당 점수 감소 (아주 천천히 해제)
+  // v7: 별 1에서 멈추지 않고 꾸준히 오르도록 누적 점수 임계값 표 (★1..★10)
+  starThresholds: [2, 4, 6, 8, 11, 14, 17, 20, 23, 26],
+  decayDelay: 24.0,      // 마지막 사건 뒤 이 시간(초) 동안 조용하면 감쇠 시작 (v7: 10 → 24초)
+  decayRate: 0.25,       // 초당 점수 감소 (아주 천천히 해제)
+  maxUnits: 26,          // 동시 활성 출동 병력 상한 (성능 보호)
 };
-// 출동 병력 단계 — star 이상이 되면 출동 (누적)
+export function wantedStarForScore(score) {
+  const th = WANTED.starThresholds;
+  let s = 0;
+  for (let i = 0; i < th.length; i++) if (score >= th[i] - 1e-6) s = i + 1;
+  return Math.min(WANTED.maxStars, s);
+}
+// 별 단계별 출동 인원 (bonus: 더 높은 별에서 증원되는 인원)
+export function unitCountForStar(def, star) {
+  if (!def || star < def.minStar) return 0;
+  return def.bonus && star >= def.bonus.minStar ? def.bonus.count : def.count;
+}
+// 출동 병력 단계 — star 이상이 되면 출동 (누적). heat = 처치 시 오르는 지명수배 점수
+// v7: 병력 대폭 상향 (경찰 6→8 · SWAT 5 · 군인 6 · 특수부대 6 · 특수미군 8, 동시 상한 26명)
 export const UNIT_TYPES = {
-  police: { id: 'police', name: '경찰', emoji: '👮', look: 'police', minStar: 1, count: 2, hp: 110, speed: 4.3, range: 15, fireCd: 1.45, damage: 5, accuracy: 0.5, score: 55 },
-  swat: { id: 'swat', name: '특수경찰', emoji: '🚓', look: 'swat', minStar: 3, count: 2, hp: 230, speed: 4.1, range: 13, fireCd: 1.8, damage: 9, accuracy: 0.56, score: 110 },
-  soldier: { id: 'soldier', name: '군인', emoji: '🎖️', look: 'soldier', minStar: 5, count: 3, hp: 180, speed: 4.5, range: 23, fireCd: 1.25, damage: 8, accuracy: 0.58, score: 120 },
-  special: { id: 'special', name: '특수부대', emoji: '🥷', look: 'special', minStar: 7, count: 3, hp: 260, speed: 4.9, range: 19, fireCd: 0.7, damage: 12, accuracy: 0.64, score: 170 },
-  usforce: { id: 'usforce', name: '특수미군부대', emoji: '🦅', look: 'usforce', minStar: 10, count: 4, hp: 340, speed: 5.1, range: 25, fireCd: 0.6, damage: 14, accuracy: 0.7, score: 220 },
+  police: { id: 'police', name: '경찰', emoji: '👮', look: 'police', minStar: 1, count: 6, bonus: { minStar: 2, count: 8 }, hp: 110, speed: 4.3, range: 15, fireCd: 1.45, damage: 5, accuracy: 0.5, score: 55, heat: 1.0 },
+  swat: { id: 'swat', name: '특수경찰', emoji: '🚓', look: 'swat', minStar: 3, count: 5, hp: 230, speed: 4.1, range: 13, fireCd: 1.8, damage: 9, accuracy: 0.56, score: 110, heat: 1.5 },
+  soldier: { id: 'soldier', name: '군인', emoji: '🎖️', look: 'soldier', minStar: 5, count: 6, hp: 180, speed: 4.5, range: 23, fireCd: 1.25, damage: 8, accuracy: 0.58, score: 120, heat: 1.5 },
+  special: { id: 'special', name: '특수부대', emoji: '🥷', look: 'special', minStar: 7, count: 6, hp: 260, speed: 4.9, range: 19, fireCd: 0.7, damage: 12, accuracy: 0.64, score: 170, heat: 2.0 },
+  usforce: { id: 'usforce', name: '특수미군부대', emoji: '🦅', look: 'usforce', minStar: 10, count: 8, hp: 340, speed: 5.1, range: 25, fireCd: 0.6, damage: 14, accuracy: 0.7, score: 220, heat: 2.5 },
 };
 export const UNIT_ORDER = ['police', 'swat', 'soldier', 'special', 'usforce'];
 // 헬리콥터: 별 5 이상 1대, 별 10 이상 추가 1대 (총 2대)
@@ -265,7 +279,7 @@ export const DINO_SPECIES = [
   { id: 'allo', name: '알로사우루스', emoji: '🦖', feature: 'crest', color: '#7d6a3f', belly: '#d6c690', accent: '#b3402c', scale: 0.78, speed: 6.8, eat: 2.2, locked: false, count: 1 },
   { id: 'dilo', name: '딜로포사우루스', emoji: '🦖', feature: 'frill', color: '#4f7a4a', belly: '#cfd98a', accent: '#d9483b', scale: 0.52, speed: 6.9, eat: 2.0, locked: false, count: 1 },
   { id: 'indominus', name: '인도미누스 렉스', emoji: '🦖', feature: 'indominus', color: '#d8d8d2', belly: '#f1efe6', accent: '#6b6f78', scale: 1.14, speed: 6.6, eat: 2.8, locked: true, count: 1 },
-  { id: 'drex', name: 'D-렉스', emoji: '🦖', feature: 'drex', color: '#2e2c36', belly: '#5a5666', accent: '#c0392b', scale: 1.32, speed: 6.0, eat: 3.0, locked: true, count: 1 },
+  { id: 'drex', name: 'D-렉스', emoji: '🦖', feature: 'drex', color: '#76664e', belly: '#c9ba98', accent: '#3c2e1e', scale: 1.32, speed: 6.0, eat: 3.0, locked: true, count: 1 },
 ];
 export const SECURITY_KEY_DROP = 0.4; // 보안요원 처치 시 열쇠 드롭 확률
 

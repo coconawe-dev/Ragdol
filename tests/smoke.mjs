@@ -1017,7 +1017,7 @@ section('18. 🏙️ 도시 구역(건물·사람) · 🦖 쥬라기 공원(우�
 }
 
 // ── 19. 🚨 지명수배 1~10별 · 출동 병력 · 설정 OFF ────────────────
-section('19. 🚨 지명수배(도시 KO만) · 별 1~10 단계별 출동 병력 · 헬리콥터 · OFF 즉시 철수');
+section('19. 🚨 지명수배(도시 KO·병력 KO) · 별 1~10 단계별 출동 병력 · 증원 · 헬리콥터 · OFF 즉시 철수');
 {
   check(defaultSave().wantedEnabled === true && sanitizeSave({ wantedEnabled: false }).wantedEnabled === false && sanitizeSave({}).wantedEnabled === true, '설정 wantedEnabled 기본 true · 저장/복원(sanitizeSave) 유지');
   const sb = new Sandbox({ seed: 20261225 });
@@ -1027,28 +1027,39 @@ section('19. 🚨 지명수배(도시 KO만) · 별 1~10 단계별 출동 병력
   kill(sb.dummies.find((d) => !d.city));
   check(sb.wanted.star === 0 && sb.wanted.score === 0, '공원에서 더미를 KO해도 지명수배는 오르지 않음');
   const cnt = (k) => sb.agents.filter((a) => a.kind === k && a.alive).length;
+  const totalUnits = () => sb.agents.filter((a) => a.unitDef && a.alive).length;
   const killCity = () => kill(sb.dummies.find((d) => d.city && d.alive));
-  killCity(); killCity();
-  check(sb.wanted.star === 0, '도시 1~2명 KO → 아직 ★0 (빠르게 오르지 않음)');
   killCity();
-  check(sb.wanted.star === 1 && cnt('police') === 2, `도시 3명째 KO → ★1 · 경찰 ${cnt('police')}명 출동`);
-  let k = 3;
+  check(sb.wanted.star === 0 && sb.wanted.score === 1, '도시 1명 KO → 아직 ★0 (1점)');
+  killCity();
+  check(sb.wanted.star === 1 && cnt('police') === 6, `도시 2명째 KO → ★1 · 경찰 ${cnt('police')}명 출동 (2 → 6명)`);
+  killCity(); killCity();
+  check(sb.wanted.star === 2 && cnt('police') === 8, `도시 4명째 KO → ★2 · 경찰 증원 ${cnt('police')}명`);
+  killCity(); killCity();
+  check(sb.wanted.star === 3 && cnt('swat') === 5 && cnt('police') === 8, `도시 6명째 KO → ★3 · 특수경찰(SWAT) ${cnt('swat')}명 추가 (경찰 ${cnt('police')}명 · 합계 ${totalUnits()}명)`);
+  let k = 6;
   while (k < 8 && killCity()) k++;
-  check(sb.wanted.star === 3 && cnt('swat') === 2, `★3 → 특수경찰(SWAT) ${cnt('swat')}명 추가`);
-  while (k < 13 && killCity()) k++;
-  check(sb.wanted.star === 5 && cnt('soldier') === 3 && sb.helis.length === 1, `★5 → 군인 ${cnt('soldier')}명 + 헬리콥터 ${sb.helis.length}대`);
-  while (k < 18 && killCity()) k++;
-  check(sb.wanted.star === 7 && cnt('special') === 3, `★7 → 특수부대 ${cnt('special')}명 추가`);
-  while (k < 25 && killCity()) k++;
-  check(sb.wanted.star === 10 && cnt('usforce') === 4 && sb.helis.length === 2, `★10 → 특수미군부대 ${cnt('usforce')}명 + 헬리콥터 ${sb.helis.length}대`);
+  check(sb.wanted.star === 4, `도시 8명째 KO → ★4 (별이 1에서 멈추지 않고 계속 상승)`);
+  while (k < 11 && killCity()) k++;
+  check(sb.wanted.star === 5 && cnt('soldier') === 6 && sb.helis.length === 1, `도시 11명째 KO → ★5 · 군인 ${cnt('soldier')}명 + 헬리콥터 ${sb.helis.length}대`);
+  while (k < 14 && killCity()) k++;
+  check(sb.wanted.star === 6, `도시 14명째 KO → ★6`);
+  while (k < 17 && killCity()) k++;
+  check(sb.wanted.star === 7 && cnt('special') === 6, `도시 17명째 KO → ★7 · 특수부대 ${cnt('special')}명 추가`);
+  while (k < 20 && killCity()) k++;
+  check(sb.wanted.star === 8, `도시 20명째 KO → ★8`);
+  while (k < 23 && killCity()) k++;
+  check(sb.wanted.star === 9, `도시 23명째 KO → ★9`);
+  while (k < 26 && killCity()) k++;
+  check(sb.wanted.star === 10 && cnt('usforce') === 8 && sb.helis.length === 2 && totalUnits() === 26, `도시 26명째 KO → ★10 · 특수미군부대 ${cnt('usforce')}명 + 헬리콥터 ${sb.helis.length}대 · 동시 병력 상한 26명 (실제 ${totalUnits()}명: 경찰${cnt('police')} SWAT${cnt('swat')} 군인${cnt('soldier')} 특수${cnt('special')} 미군${cnt('usforce')})`);
   // 병력 추격·사격
   const evs = []; sb.drainEvents();
   for (let i = 0; i < 60 * 9; i++) { sb.step(1 / 60); for (const e of sb.drainEvents()) evs.push(e); }
   check(evs.some((e) => e.type === 'unitShot') && evs.some((e) => e.type === 'playerHurt'), `출동 병력이 플레이어를 추격·사격 (발사 ${evs.filter((e) => e.type === 'unitShot').length} · 피격 ${evs.filter((e) => e.type === 'playerHurt').length} · 유닛 피해 건수 ${evs.filter((e) => e.type === 'heliShot').length})`);
-  // 사건이 없으면 천천히 해제
+  // 사건이 없으면 천천히 해제 (감쇠 대기 24초)
   const s0 = sb.wanted.score; sb.wanted.quietT = 0;
-  run(sb, 16);
-  check(sb.wanted.score < s0 - 1 && sb.wanted.star < 10, `한동안 사건이 없으면 서서히 해제 (${s0.toFixed(1)} → ${sb.wanted.score.toFixed(1)}점 · ★10 → ★${sb.wanted.star})`);
+  run(sb, 24 + 14);
+  check(sb.wanted.score < s0 - 1 && sb.wanted.star < 10, `한동안 사건이 없으면 서서히 해제 (감쇠 대기 24초 뒤부터 · ${s0.toFixed(1)} → ${sb.wanted.score.toFixed(1)}점 · ★10 → ★${sb.wanted.star})`);
   // OFF → 즉시 철수 · 별 0 · 상승 차단
   sb._addWanted(99 - sb.wanted.score);
   check(sb.wanted.star === 10 && sb.agents.some((a) => a.unitDef) && sb.helis.length === 2, 'OFF 직전 ★10 · 병력·헬기 출동 중');
@@ -1059,7 +1070,26 @@ section('19. 🚨 지명수배(도시 KO만) · 별 1~10 단계별 출동 병력
   check(!c1.alive && sb.wanted.star === 0 && !sb.agents.some((a) => a.unitDef), 'OFF 상태에서는 도시 더미 KO에도 별·병력 없음');
   sb.setWantedEnabled(true);
   sb._addWanted(3);
-  check(sb.wanted.enabled && sb.wanted.star === 1 && cnt('police') === 2, '다시 ON → 정상 작동(★1 경찰 출동)');
+  check(sb.wanted.enabled && sb.wanted.star === 1 && cnt('police') === 6, '다시 ON → 정상 작동(★1 경찰 6명 출동)');
+
+  // 🚨 v7: 경찰·병력을 KO해도 지명수배 점수가 오른다 (별 1에서 멈추지 않음) + 처치 후 증원
+  const sb2 = new Sandbox({ seed: 77 });
+  sb2.player.x = 121; sb2.player.z = 0;
+  const cnt2 = (k) => sb2.agents.filter((a) => a.kind === k && a.alive).length;
+  const killU = (dm) => { for (let i = 0; i < 16 && dm.alive; i++) hitPart(sb2, dm, 'body', 40, { impulse: 8 }); return !dm.alive; };
+  sb2._addWanted(2);
+  check(sb2.wanted.star === 1 && cnt2('police') === 6, `도시 2명 KO 상당(2점) → ★1 · 경찰 ${cnt2('police')}명`);
+  const p1 = sb2.agents.find((a) => a.kind === 'police' && a.alive);
+  killU(p1);
+  check(!p1.alive && sb2.wanted.score === 3 && sb2.wanted.quietT === 0, `경찰 1명 KO → 지명수배 점수 상승 (2 → ${sb2.wanted.score} · 감쇠 타이머 초기화)`);
+  const p2 = sb2.agents.find((a) => a.kind === 'police' && a.alive);
+  killU(p2);
+  check(!p2.alive && sb2.wanted.score === 4 && sb2.wanted.star === 2 && cnt2('police') === 8, `경찰 2명 KO → 점수 4 · ★2 상승 + 경찰 ${cnt2('police')}명으로 증원 (전투 중에도 별 상승)`);
+  const p3 = sb2.agents.find((a) => a.kind === 'police' && a.alive);
+  killU(p3);
+  const afterKill = cnt2('police');
+  run(sb2, 4.5);
+  check(afterKill === 7 && cnt2('police') === 8 && sb2.wanted.score >= 5, `처치된 경찰은 4초 뒤 다시 증원 (KO 직후 ${afterKill}명 → ${cnt2('police')}명 · 점수 ${sb2.wanted.score.toFixed(1)})`);
 }
 
 // ── 20. 👨‍⚕️ 다친 더미 → 의사 소환 · 무릎 굽혀 치료 ──────────────

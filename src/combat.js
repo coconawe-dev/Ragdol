@@ -4,11 +4,11 @@ import {
   SKINS, SKIN_LOOKS, STAGES, WEAPON_BY_ID, WEAPONS, PART_HP, INJURY, ZONE_MULT, COMBO_WINDOW,
   PLAYER, DISASTERS, DISASTER_LOCK, SAY_LINES,
   WANTED, UNIT_TYPES, UNIT_ORDER, HELI_TIERS, DINO_SPECIES, SECURITY_KEY_DROP,
-  coinGain, koReward, comboMult, defaultSave, sanitizeSave,
-} from './config.js?v=6';
-import { Ragdoll, STEP_DT, clamp, mulberry32, lerp } from './physics.js?v=6';
-import { getLayout, resolveCircle, isCityZone } from './layout.js?v=6';
-import { writeHumanPose, writeCrawlPose, writeKneelPose, lerpAngle } from './humanoid.js?v=6';
+  coinGain, koReward, comboMult, defaultSave, sanitizeSave, wantedStarForScore, unitCountForStar,
+} from './config.js?v=7';
+import { Ragdoll, STEP_DT, clamp, mulberry32, lerp } from './physics.js?v=7';
+import { getLayout, resolveCircle, isCityZone } from './layout.js?v=7';
+import { writeHumanPose, writeCrawlPose, writeKneelPose, lerpAngle } from './humanoid.js?v=7';
 
 export const RESPAWN_DELAY = 2.6;  // KO 후 같은 자리에 새 더미가 나타나기까지(초)
 export const CORPSE_TIME = 6.0;    // KO 시체가 남아 있는 시간(초)
@@ -1036,6 +1036,9 @@ export class Sandbox {
       if (dm.city && source !== 'dino' && this.wanted.enabled) this._addWanted(WANTED.scorePerKill);
     } else {
       dm.koTimer = 0;
+      // 🚨 v7: 출동 병력(경찰·SWAT·군인·특수부대·특수미군)을 KO해도 지명수배 점수가 오른다 (전투 중 별이 멈추거나 내려가지 않게)
+      const udef = UNIT_TYPES[kind];
+      if (udef && source !== 'dino' && this.wanted.enabled) this._addWanted(udef.heat ?? 1.0);
       if (kind === 'security') {
         const gs = this.layout.guardSpawns || [];
         const slot = dm.homeIdx >= 0 && gs[dm.homeIdx] ? dm.homeIdx : 0;
@@ -1628,7 +1631,7 @@ export class Sandbox {
   }
 
   _refreshWanted() {
-    const star = Math.min(WANTED.maxStars, Math.floor(this.wanted.score / WANTED.perStar + 1e-6));
+    const star = wantedStarForScore(this.wanted.score);
     if (star === this.wanted.star) return;
     const prev = this.wanted.star;
     this.wanted.star = star;
@@ -1638,9 +1641,17 @@ export class Sandbox {
 
   _syncWantedForces() {
     const star = this.wanted.enabled ? this.wanted.star : 0;
+    // 단계별 목표 병력을 먼저 계산 → 동시 활성 상한(WANTED.maxUnits)을 넘으면 낮은 단계(경찰)부터 줄인다
+    const wantByType = {}; let total = 0;
+    for (const type of UNIT_ORDER) { const n = unitCountForStar(UNIT_TYPES[type], star); wantByType[type] = n; total += n; }
+    const cap = WANTED.maxUnits || 26;
+    for (let i = 0; i < UNIT_ORDER.length && total > cap; i++) {
+      const cut = Math.min(wantByType[UNIT_ORDER[i]], total - cap);
+      wantByType[UNIT_ORDER[i]] -= cut; total -= cut;
+    }
     for (const type of UNIT_ORDER) {
       const def = UNIT_TYPES[type];
-      const want = star >= def.minStar ? def.count : 0;
+      const want = wantByType[type];
       const list = this.agents.filter((a) => a.kind === type && a.alive);
       if (list.length > want) {
         list.sort((a, b) => Math.hypot(b.ai.x - this.player.x, b.ai.z - this.player.z) - Math.hypot(a.ai.x - this.player.x, a.ai.z - this.player.z));
@@ -1968,7 +1979,9 @@ export class Sandbox {
         if (dn.waitT <= 0 || Math.hypot(dn.tx - dn.x, dn.tz - dn.z) < 0.6) {
           dn.waitT = 1.5 + this.rng() * 2.5;
           const pen = this.layout.pens[dn.penIdx];
-          dn.tx = pen.cx + (this.rng() * 2 - 1) * 6; dn.tz = pen.cz + (this.rng() * 2 - 1) * 5;
+          // D-렉스처럼 유난히 큰 공룡(scale 1.3+)은 우리 벽을 뚫지 않게 중앙 부근만 배회
+          const big = dn.scale >= 1.25;
+          dn.tx = pen.cx + (this.rng() * 2 - 1) * (big ? 3.0 : 6); dn.tz = pen.cz + (this.rng() * 2 - 1) * (big ? 2.0 : 5);
         }
         const bx = dn.x, bz = dn.z;
         this._moveDino(dn, dn.tx, dn.tz, 1.6 * (0.6 + dn.scale * 0.4), dt);

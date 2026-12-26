@@ -1,6 +1,6 @@
 // layout.js — 스테이지별 순수 데이터(장애물·웨이포인트·스폰·파괴 가능 오브젝트). three.js 의존 없음
-import { STAGES } from './config.js?v=6';
-import { mulberry32, clamp } from './physics.js?v=6';
+import { STAGES } from './config.js?v=7';
+import { mulberry32, clamp } from './physics.js?v=7';
 
 // 장애물의 대략 반경 — 원기둥은 o.r, 상자(o.box)는 외접 반지름
 function obsRadius(o) { return o.box ? Math.hypot(o.hw, o.hd) : o.r; }

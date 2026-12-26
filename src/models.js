@@ -1,6 +1,6 @@
 // models.js — 3D 휴먼 모델(스킨·히어로·표정·재질 틴트) + 손에 든 무기 모델(3인칭) + 1인칭 뷰모델
 import * as THREE from '../vendor/three.module.js';
-import { SKINS, SKIN_LOOKS } from './config.js?v=6';
+import { SKINS, SKIN_LOOKS } from './config.js?v=7';
 
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
 const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3();
@@ -1043,10 +1043,446 @@ export class LionView {
   }
 }
 
+// ══════════════════════════════════════════════════════════════════════════
+// 🏷️ 육식공룡 머리 위 이름표 (빌보드 스프라이트) — 모든 공룡 공용 (v7)
+// ══════════════════════════════════════════════════════════════════════════
+const DINO_LABEL_NAME = { raptor: '벨로시랩터' }; // 머리 위 표기는 종의 정식 이름(우리 이름판 '랩터 군단'과 별개)
+function makeDinoNameplate(sp) {
+  const label = DINO_LABEL_NAME[sp.id] || sp.name || '';
+  const locked = !!sp.locked;
+  const c = document.createElement('canvas');
+  const g0 = c.getContext('2d');
+  const font = '900 56px "Noto Sans KR", "Noto Sans CJK KR", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif';
+  g0.font = font;
+  const tw = Math.ceil(g0.measureText(label).width);
+  const H = 128, W = Math.max(180, Math.min(1024, tw + 104));
+  c.width = W; c.height = H;
+  const x = c.getContext('2d');
+  x.font = font; x.textAlign = 'center'; x.textBaseline = 'middle'; x.lineJoin = 'round';
+  // 반투명 어두운 알약 배경 + 테두리 (잠긴 특수 공룡은 금색 테두리·따뜻한 배경으로 강조)
+  const r = H / 2 - 9;
+  x.beginPath();
+  x.moveTo(12 + r, 7); x.arcTo(W - 7, 7, W - 7, H - 7, r); x.arcTo(W - 7, H - 7, 7, H - 7, r);
+  x.arcTo(7, H - 7, 7, 7, r); x.arcTo(7, 7, W - 7, 7, r); x.closePath();
+  x.fillStyle = locked ? 'rgba(40,15,10,0.84)' : 'rgba(10,13,20,0.80)';
+  x.fill();
+  x.lineWidth = locked ? 8 : 5;
+  x.strokeStyle = locked ? '#ffc94d' : 'rgba(255,255,255,0.78)';
+  if (locked) { x.shadowColor = 'rgba(255,120,50,0.9)'; x.shadowBlur = 16; }
+  x.stroke();
+  x.shadowBlur = 0;
+  // 글자
+  x.shadowColor = 'rgba(0,0,0,0.85)'; x.shadowBlur = 6; x.shadowOffsetY = 2;
+  x.fillStyle = locked ? '#ffe9a8' : '#ffffff';
+  x.fillText(label, W / 2, H / 2 + 2);
+  x.shadowBlur = 0; x.shadowOffsetY = 0;
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4; tex.needsUpdate = true;
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, toneMapped: false, fog: false });
+  const sprite = new THREE.Sprite(mat);
+  const hLocal = 0.64; // 루트 스케일 전 높이 — 공룡 덩치(scale)에 비례해 커진다
+  sprite.scale.set(hLocal * (W / H), hLocal, 1);
+  sprite.userData.nameplate = { text: label, locked, speciesId: sp.id };
+  sprite.renderOrder = 4;
+  return sprite;
+}
+// 모델을 다 만든 뒤(root 스케일 전): 머리 꼭대기 위에 이름표를 띄우고 돌려준다
+function attachDinoNameplate(view, sp) {
+  const root = view.root, head = view.head;
+  root.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(root);
+  const hp = new THREE.Vector3();
+  if (head) head.getWorldPosition(hp);
+  const sprite = makeDinoNameplate(sp);
+  sprite.position.set(0, box.max.y + 0.60, Math.max(hp.z, 0.3));
+  root.add(sprite);
+  view.nameSprite = sprite;
+  view.nameTopY = box.max.y;
+  view.nameHeadY = hp.y;
+  view.nameHeadZ = hp.z;
+  return sprite;
+}
+function disposeDinoNameplate(view) {
+  const s = view.nameSprite;
+  if (!s) return;
+  if (s.material) { if (s.material.map) s.material.map.dispose(); s.material.dispose(); }
+  view.nameSprite = null;
+}
+
+// ══════════════════════════════════════════════════════════════════════════
+// 🦖 D-렉스 (쥬라기 월드: 리버스 — 디스토르투스 렉스 / Distortus rex) 전용 3D 뷰 (v7)
+//   · 6지 구조: 거대한 고릴라형 주 앞다리 2(너클워크·3발톱) + 가슴 앞 보조 작은 팔 2(2발톱) + 뒷다리 2(3발가락)
+//   · 돔형으로 부풀어 오른 기형 두개골 · 짧고 뭉툭한 주둥이 · 작은 주황색 눈(둥근 동공) · 입술 없이 드러난 들쭉날쭉한 이빨
+//   · 구부정하게 솟은 어깨 혹 · 어두운 갈색/올리브 그레이 얼룩 피부 + 옅은 베이지 배(카운터셰이딩) + 이마 돔의 벌집 비늘
+// ══════════════════════════════════════════════════════════════════════════
+function drexRnd(seed) { let s = seed >>> 0; return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; }
+function drexTex(size, draw, rx = 1, ry = 1) {
+  const c = document.createElement('canvas'); c.width = c.height = size;
+  draw(c.getContext('2d'), size);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rx, ry); t.anisotropy = 4;
+  return t;
+}
+// 등·팔다리 피부: 올리브 그레이/갈색 바탕 + 짙은 갈색 불규칙 얼룩(반점) + 미세 비늘 점
+function drexSkinTex(seed, base, darkRGB, lightRGB) {
+  return drexTex(256, (g, S) => {
+    const rnd = drexRnd(seed);
+    g.fillStyle = base; g.fillRect(0, 0, S, S);
+    const grd = g.createLinearGradient(0, 0, 0, S);
+    grd.addColorStop(0, 'rgba(40,28,16,0.30)'); grd.addColorStop(0.55, 'rgba(80,66,46,0)'); grd.addColorStop(1, 'rgba(150,132,98,0.16)');
+    g.fillStyle = grd; g.fillRect(0, 0, S, S);
+    for (let i = 0; i < 84; i++) {
+      const x = rnd() * S, y = rnd() * S, r = 4 + rnd() * 16, n = 7;
+      g.fillStyle = `rgba(${darkRGB},${(0.14 + rnd() * 0.30).toFixed(2)})`;
+      g.beginPath();
+      for (let k = 0; k < n; k++) { const a = (k / n) * Math.PI * 2, rr = r * (0.55 + rnd() * 0.6); const px = x + Math.cos(a) * rr, py = y + Math.sin(a) * rr * 0.72; if (k) g.lineTo(px, py); else g.moveTo(px, py); }
+      g.closePath(); g.fill();
+    }
+    for (let i = 0; i < 2600; i++) {
+      const x = rnd() * S, y = rnd() * S, r = 0.5 + rnd() * 1.4;
+      g.fillStyle = rnd() < 0.55 ? `rgba(${darkRGB},0.22)` : `rgba(${lightRGB},0.16)`;
+      g.beginPath(); g.arc(x, y, r, 0, 6.283); g.fill();
+    }
+  }, 2, 1.5);
+}
+// 옅은 베이지/회황색 배 — 가로 주름 살결
+function drexBellyTex() {
+  return drexTex(256, (g, S) => {
+    const rnd = drexRnd(909);
+    g.fillStyle = '#c9ba98'; g.fillRect(0, 0, S, S);
+    for (let i = 0; i < 64; i++) { const x = rnd() * S, y = rnd() * S, r = 6 + rnd() * 22; g.fillStyle = rnd() < 0.5 ? 'rgba(158,140,106,0.20)' : 'rgba(234,224,198,0.22)'; g.beginPath(); g.ellipse(x, y, r, r * 0.55, rnd() * 3.14, 0, 6.283); g.fill(); }
+    for (let i = 0; i < 9; i++) {
+      const y0 = 14 + i * 28 + rnd() * 6; g.strokeStyle = 'rgba(112,96,70,0.24)'; g.lineWidth = 1.6; g.beginPath();
+      for (let x = 0; x <= S; x += 8) { const yy = y0 + Math.sin(x * 0.05 + i) * 3 + (rnd() - 0.5) * 3; if (x) g.lineTo(x, yy); else g.moveTo(x, yy); } g.stroke();
+    }
+    for (let i = 0; i < 900; i++) { const x = rnd() * S, y = rnd() * S, r = 0.5 + rnd(); g.fillStyle = rnd() < 0.5 ? 'rgba(120,102,74,0.18)' : 'rgba(240,232,210,0.18)'; g.beginPath(); g.arc(x, y, r, 0, 6.283); g.fill(); }
+  }, 1, 1);
+}
+// 이마 돔(부푼 두개골) — 벌집 모양 육각 비늘 + 혈관이 비치는 옅은 붉은 기
+function drexDomeTex() {
+  return drexTex(256, (g, S) => {
+    const rnd = drexRnd(4242);
+    g.fillStyle = '#88755c'; g.fillRect(0, 0, S, S);
+    for (let i = 0; i < 44; i++) { const x = rnd() * S, y = rnd() * S, r = 8 + rnd() * 22; g.fillStyle = `rgba(70,50,34,${(0.10 + rnd() * 0.16).toFixed(2)})`; g.beginPath(); g.ellipse(x, y, r, r * 0.7, rnd() * 3.14, 0, 6.283); g.fill(); }
+    const R = 12.5; g.lineWidth = 1.7;
+    for (let row = 0; row * R * 1.5 < S + R * 2; row++) {
+      for (let col = 0; col * R * 1.732 < S + R * 2; col++) {
+        const cx = col * R * 1.732 + (row % 2 ? R * 0.866 : 0), cy = row * R * 1.5;
+        g.beginPath();
+        for (let k = 0; k < 6; k++) { const a = Math.PI / 6 + k * Math.PI / 3; const px = cx + Math.cos(a) * R, py = cy + Math.sin(a) * R; if (k) g.lineTo(px, py); else g.moveTo(px, py); }
+        g.closePath();
+        const t = rnd();
+        g.fillStyle = `rgba(${(112 + t * 46) | 0},${(88 + t * 34) | 0},${(64 + t * 26) | 0},0.42)`; g.fill();
+        g.strokeStyle = 'rgba(50,34,24,0.55)'; g.stroke();
+        if (rnd() < 0.16) { g.fillStyle = 'rgba(150,84,72,0.20)'; g.fill(); }
+      }
+    }
+    for (let i = 0; i < 500; i++) { const x = rnd() * S, y = rnd() * S; g.fillStyle = 'rgba(190,170,136,0.10)'; g.beginPath(); g.arc(x, y, 0.6 + rnd() * 1.1, 0, 6.283); g.fill(); }
+  }, 1.6, 1.6);
+}
+
+export class DrexView {
+  constructor(scene, sp) {
+    this.scene = scene; this.sp = sp; this.time = 0; this.isDrex = true;
+    const tex = {
+      body: drexSkinTex(1337, '#76664e', '52,36,20', '176,156,120'),
+      limb: drexSkinTex(2025, '#6a5a43', '44,30,16', '146,128,96'),
+      belly: drexBellyTex(), dome: drexDomeTex(),
+    };
+    const bodyMat = new THREE.MeshStandardMaterial({ map: tex.body, roughness: 0.84, metalness: 0.02 });
+    const limbMat = new THREE.MeshStandardMaterial({ map: tex.limb, roughness: 0.88, metalness: 0.02 });
+    const domeMat = new THREE.MeshStandardMaterial({ map: tex.dome, roughness: 0.80, metalness: 0.02 });
+    const bellyMat = new THREE.MeshStandardMaterial({ map: tex.belly, roughness: 0.86, metalness: 0.0 });
+    const darkMat = new THREE.MeshStandardMaterial({ color: 0x3c2e1e, roughness: 0.82 });
+    const clawMat = new THREE.MeshStandardMaterial({ color: 0xcdbb92, roughness: 0.5, emissive: 0x2a1f10, emissiveIntensity: 0.2 });
+    const toothMat = new THREE.MeshStandardMaterial({ color: 0xf0e6c8, roughness: 0.42, emissive: 0xfff0c8, emissiveIntensity: 0.22 });
+    const gumMat = new THREE.MeshStandardMaterial({ color: 0x8d564c, roughness: 0.66 });
+    const eyeMat = new THREE.MeshStandardMaterial({ color: 0xffa11f, emissive: 0xc24c00, emissiveIntensity: 0.85, roughness: 0.25 });
+    const pupilMat = new THREE.MeshStandardMaterial({ color: 0x0a0705, roughness: 0.2 });
+    const nostrilMat = new THREE.MeshStandardMaterial({ color: 0x241a12, roughness: 0.7 });
+    this.mats = { bodyMat, limbMat, domeMat, bellyMat, darkMat, clawMat, toothMat, gumMat, eyeMat, pupilMat, nostrilMat, accentMat: darkMat };
+    this.tex = tex;
+
+    // 공용 단위 지오메트리 (스케일로 크기 조절)
+    const SPH = new THREE.SphereGeometry(1, 16, 12), SPH2 = new THREE.SphereGeometry(1, 22, 16);
+    const CAP = new THREE.CapsuleGeometry(1, 1, 6, 12); // 전체 높이 3 (반지름 1 + 길이 1 + 반지름 1)
+    const CONE = new THREE.ConeGeometry(1, 1, 8), CONE5 = new THREE.ConeGeometry(1, 1, 5);
+    const CYL = new THREE.CylinderGeometry(1, 1, 1, 14);
+    const TORUS = new THREE.TorusGeometry(1, 0.10, 6, 20, Math.PI);
+    const add = (parent, geo, mat, x = 0, y = 0, z = 0, sc = null, rot = null) => {
+      const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z);
+      if (sc) m.scale.set(sc[0], sc[1], sc[2]);
+      if (rot) m.rotation.set(rot[0], rot[1], rot[2]);
+      m.castShadow = true; m.receiveShadow = true; parent.add(m); return m;
+    };
+    const sph = (parent, mat, r, x, y, z, sc = [1, 1, 1], rot = null, geo = SPH) => add(parent, geo, mat, x, y, z, [r * sc[0], r * sc[1], r * sc[2]], rot);
+    const cap = (parent, mat, r, L, x, y, z, rot = null) => add(parent, CAP, mat, x, y, z, [r, L / 3, r], rot);
+    const cone = (parent, mat, r, h, x, y, z, rot = null, seg = 8) => add(parent, seg === 5 ? CONE5 : CONE, mat, x, y, z, [r, h, r], rot);
+
+    const root = new THREE.Group(); this.root = root;
+    const body = new THREE.Group(); body.position.y = 1.6; root.add(body); this.body = body;
+    this.bodyBaseY = 1.6;
+
+    // ── 몸통: 구부정하게 솟은 어깨 혹 · 거대한 흉곽 · 묵직한 배 ──
+    const torso = [
+      [0, 0.10, -0.72, 0.80, 0.76, 0.90, bodyMat],   // 엉덩이
+      [0, 0.20, 0.12, 0.94, 0.88, 1.10, bodyMat],    // 허리·중간 몸통
+      [0, 0.42, 0.90, 1.00, 0.90, 0.86, bodyMat],    // 거대한 흉곽
+      [0, 0.88, 0.72, 0.93, 0.70, 0.84, bodyMat],    // 구부정하게 솟은 어깨 혹(hump)
+      [0.62, 0.52, 1.00, 0.56, 0.56, 0.58, bodyMat], // 오른 어깨 근육 덩어리(어깨띠가 몸을 감쌈)
+      [-0.62, 0.52, 1.00, 0.56, 0.56, 0.58, bodyMat],
+      [0, -0.10, 0.26, 0.80, 0.62, 1.15, bellyMat],  // 옅은 베이지 배(카운터셰이딩)
+      [0, 0.02, 1.16, 0.62, 0.55, 0.48, bellyMat],   // 옅은 가슴 앞면
+    ];
+    for (const [x, y, z, rx, ry, rz, m] of torso) sph(body, m, 1, x, y, z, [rx, ry, rz], null, SPH2);
+    // 등줄기 낮은 골성 비늘(스커트) — 등 윤곽을 따라 낮게 박힌 짙은 갈색 돌기
+    for (const [y, z, s] of [[1.33, 0.95, 0.9], [1.57, 0.66, 1.0], [1.50, 0.36, 0.95], [1.22, 0.02, 0.9], [1.00, -0.42, 0.85], [0.87, -0.86, 0.8], [0.76, -1.22, 0.7]]) sph(body, darkMat, 0.19, 0, y, z, [0.62 * s, 0.42 * s, 1.05 * s]);
+
+    // ── 꼬리 (두껍고 제법 긴 꼬리) ──
+    const tail = new THREE.Group(); tail.position.set(0, 0.10, -1.1); body.add(tail); this.tail = tail;
+    cap(tail, bodyMat, 0.50, 1.6, 0, 0.02, -0.35, [Math.PI / 2, 0, 0]);
+    const tailTip = new THREE.Group(); tailTip.position.set(0, 0, -0.85); tail.add(tailTip); this.tailTip = tailTip;
+    cap(tailTip, bodyMat, 0.35, 1.6, 0, 0, -0.35, [Math.PI / 2, 0, 0]);
+    const tailTip2 = new THREE.Group(); tailTip2.position.set(0, 0, -0.9); tailTip.add(tailTip2); this.tailTip2 = tailTip2;
+    cap(tailTip2, bodyMat, 0.23, 1.15, 0, 0, -0.28, [Math.PI / 2, 0, 0]);
+    cone(tailTip2, bodyMat, 0.2, 0.7, 0, 0, -0.95, [-Math.PI / 2, 0, 0]);
+
+    // ── 뒷다리 2개 (굵고 강력한 3발가락 발톱) ──
+    this.hindLegs = [];
+    for (const sx of [-1, 1]) {
+      const hip = new THREE.Group(); hip.position.set(sx * 0.60, -0.02, -0.58); body.add(hip);
+      sph(hip, limbMat, 0.46, 0, -0.08, 0.02, [0.95, 1.0, 1.05]);             // 볼록한 허벅지 근육
+      cap(hip, limbMat, 0.42, 1.4, 0, -0.38, 0.03, [0.05, 0, 0]);             // 허벅지 기둥
+      const knee = new THREE.Group(); knee.position.set(0, -0.70, 0.02); hip.add(knee);
+      sph(knee, limbMat, 0.27, 0, 0, 0);                                       // 무릎
+      cap(knee, limbMat, 0.29, 0.85, 0, -0.30, 0.0);                           // 정강이
+      sph(knee, bellyMat, 0.2, 0, -0.30, 0.16, [0.9, 1.3, 0.5]);               // 정강이 앞쪽 옅은 비늘판
+      const ankle = new THREE.Group(); ankle.position.set(0, -0.60, 0.0); knee.add(ankle);
+      sph(ankle, limbMat, 0.30, 0, -0.13, 0.14, [1.0, 0.5, 1.05]);             // 넓은 발바닥
+      for (let d = -1; d <= 1; d++) {
+        const tx = d * 0.20, ry = d * 0.20;
+        sph(ankle, limbMat, 0.15, tx, -0.17, 0.34, [0.95, 0.72, 1.5], [0, ry, 0]);   // 발가락
+        sph(ankle, limbMat, 0.12, tx + d * 0.04, -0.16, 0.52, [0.95, 0.7, 1.15], [0, ry, 0]);
+        cone(ankle, clawMat, 0.085, 0.34, tx + d * 0.07, -0.19, 0.68, [1.75, ry, 0], 5); // 큰 갈고리 발톱
+        cone(ankle, darkMat, 0.06, 0.14, tx + d * 0.05, -0.085, 0.58, [1.3, ry, 0], 5);  // 발톱 뿌리 각질
+      }
+      cone(ankle, clawMat, 0.05, 0.16, sx * -0.25, -0.08, 0.06, [0.6, 0, sx * 0.9], 5);  // 안쪽 흔적 발톱
+      this.hindLegs.push({ hip, knee, ankle, sx });
+    }
+
+    // ── 거대한 주 앞다리 2개 (고릴라형 기둥 팔 · 너클워크 · 3발톱 큰 손) ──
+    this.foreLimbs = [];
+    for (const sx of [-1, 1]) {
+      const sh = new THREE.Group(); sh.position.set(sx * 0.76, 0.42, 1.00); body.add(sh);
+      sh.rotation.set(-0.06, 0, sx * 0.14);
+      sph(sh, limbMat, 0.44, 0, -0.04, 0, [1.0, 0.95, 1.0]);                   // 어깨 구
+      cap(sh, limbMat, 0.40, 1.35, 0, -0.44, 0.0);                              // 두꺼운 위팔 기둥
+      const elbow = new THREE.Group(); elbow.position.set(0, -0.86, 0.0); sh.add(elbow); elbow.rotation.x = 0.12;
+      sph(elbow, limbMat, 0.32, 0, 0, 0);                                       // 팔꿈치
+      cap(elbow, limbMat, 0.34, 1.25, 0, -0.42, 0.0);                           // 울퉁불퉁한 아래팔
+      sph(elbow, limbMat, 0.30, 0, -0.36, 0.12, [0.9, 1.15, 0.8]);              // 아래팔 근육 덩어리
+      const wrist = new THREE.Group(); wrist.position.set(0, -0.84, 0.0); elbow.add(wrist);
+      // 접어서 바닥을 짚는 큰 손(너클워크): 손바닥 + 굳은살 패드 + 3개 갈고리 발톱
+      sph(wrist, limbMat, 0.30, 0, -0.10, 0.06, [1.05, 0.82, 1.1]);
+      sph(wrist, darkMat, 0.17, 0, -0.23, 0.16, [1.25, 0.55, 0.95]);            // 바닥을 짚는 굳은살 패드
+      for (let d = -1; d <= 1; d++) {
+        const tx = d * 0.20, ry = d * 0.22, fz = d === 0 ? 0.05 : 0;
+        sph(wrist, limbMat, 0.125, tx, -0.15, 0.26 + fz, [0.95, 0.78, 1.35], [0, ry, 0]);  // 손가락 마디
+        sph(wrist, darkMat, 0.09, tx, -0.22, 0.33 + fz, [1.4, 0.55, 0.85], [0, ry, 0]);    // 손마디 굳은살
+        cone(wrist, clawMat, 0.08, 0.34, tx + d * 0.05, -0.20, 0.46 + fz, [1.72, ry, 0], 5); // 큰 갈고리 발톱
+      }
+      // 안쪽 엄지손가락(마주볼 수 있는 발톱) — 걷기엔 쓰지 않고 안쪽으로 구부러짐
+      sph(wrist, limbMat, 0.11, sx * -0.26, -0.10, 0.10, [1.1, 0.9, 1.0]);
+      cone(wrist, clawMat, 0.065, 0.24, sx * -0.36, -0.16, 0.16, [0.9, 0, sx * -0.9], 5);
+      this.foreLimbs.push({ sh, elbow, wrist, sx });
+    }
+    this.legs = this.hindLegs; this.arms = this.foreLimbs;
+
+    // ── 가슴 앞 보조 작은 팔 2개 (티라노 스타일 · 2발톱 · 어색하게 삐져나옴) ──
+    this.smallArms = [];
+    for (const sx of [-1, 1]) {
+      const sh = new THREE.Group(); sh.position.set(sx * 0.33, 0.0, 1.42); body.add(sh);
+      sh.rotation.set(-0.55, sx * -0.22, sx * -0.10);
+      sph(sh, limbMat, 0.13, 0, 0.02, 0.02, [1.0, 0.9, 1.0]);
+      cap(sh, limbMat, 0.085, 0.42, 0, -0.19, 0.0);
+      const elbow = new THREE.Group(); elbow.position.set(0, -0.36, 0.0); sh.add(elbow); elbow.rotation.x = -0.75;
+      sph(elbow, limbMat, 0.08, 0, 0, 0);
+      cap(elbow, limbMat, 0.068, 0.38, 0, -0.17, 0.0);
+      const hand = new THREE.Group(); hand.position.set(0, -0.34, 0.0); elbow.add(hand);
+      sph(hand, limbMat, 0.075, 0, -0.03, 0, [1.0, 0.85, 1.15]);
+      for (const d of [-1, 1]) cone(hand, clawMat, 0.032, 0.14, d * 0.045, -0.10, 0.02, [-0.25, 0, d * 0.18], 5); // 2발톱
+      this.smallArms.push({ sh, elbow, hand, sx });
+    }
+
+    // 6지 메타 정보 (QA·검수용)
+    this.meta = { isDrex: true, foreLimbs: this.foreLimbs.length, smallArms: this.smallArms.length, hindLegs: this.hindLegs.length, limbCount: this.foreLimbs.length + this.smallArms.length + this.hindLegs.length, foreClawsPerHand: 3, smallClawsPerHand: 2, hindClawsPerFoot: 3, dome: true };
+
+    // ── 굵고 짧은 목 + 거대한 돔형 머리 ──
+    const neck = new THREE.Group(); neck.position.set(0, 0.60, 1.48); body.add(neck); this.neck = neck;
+    sph(neck, bodyMat, 0.54, 0, 0.02, 0.12, [1.08, 1.0, 0.95], null, SPH2);      // 어깨와 이어지는 굵은 목 밑동
+    cap(neck, bodyMat, 0.44, 1.2, 0, 0.24, 0.28, [1.02, 0, 0]);                  // 굵고 짧은 목(앞위로)
+    const head = new THREE.Group(); head.position.set(0, 0.50, 0.56); neck.add(head); this.head = head;
+    // 두개골 — 뇌수종처럼 부푼 거대한 돔 이마(벨루가 고래·티타노사우루스식 전두 돌출)
+    sph(head, domeMat, 0.53, 0, 0.20, -0.08, [0.94, 0.96, 1.06], null, SPH2);   // 뒤통수·두개골
+    sph(head, domeMat, 0.46, 0, 0.42, 0.08, [0.92, 0.88, 0.98], null, SPH2);    // 부풀어 오른 이마 돔
+    sph(head, domeMat, 0.31, 0.11, 0.46, 0.14, [0.9, 0.82, 0.95], null, SPH2);  // 살짝 비대칭으로 더 튀어나온 돌출부
+    sph(head, bodyMat, 0.42, 0, 0.10, -0.26, [0.95, 0.9, 0.9]);                 // 뒤통수 밑면
+    // 짧고 뭉툭한 주둥이(brachycephalic) — 두툼한 절구통처럼
+    sph(head, bodyMat, 0.41, 0, 0.03, 0.54, [0.98, 0.80, 0.95], null, SPH2);    // 뭉툭한 주둥이 덩어리
+    sph(head, bodyMat, 0.30, 0, 0.03, 0.76, [0.94, 0.68, 0.62], null, SPH2);    // 잘린 듯 뭉툭한 주둥이 앞끝
+    sph(head, bodyMat, 0.26, 0, 0.22, 0.44, [0.90, 0.62, 1.05]);                // 콧등
+    sph(head, bodyMat, 0.30, 0.20, -0.07, 0.52, [0.70, 0.55, 1.0]);            // 위턱 옆(광대뼈)
+    sph(head, bodyMat, 0.30, -0.20, -0.07, 0.52, [0.70, 0.55, 1.0]);
+    // 눈썹 능선(작은 눈을 덮는 두꺼운 눈두덩) + 볼·뺨
+    for (const sx of [-1, 1]) {
+      sph(head, bodyMat, 0.21, sx * 0.35, 0.345, 0.31, [1.55, 0.58, 0.95], [0, sx * -0.30, sx * 0.30]);
+      sph(head, bodyMat, 0.28, sx * 0.36, -0.04, 0.08, [0.80, 0.92, 1.0]);
+      // 작은 주황색 눈(검은 눈두렁 테두리 안) + 또렷한 검은 둥근 동공
+      sph(head, nostrilMat, 0.10, sx * 0.392, 0.198, 0.308, [1, 1, 1], null, SPH2);
+      sph(head, eyeMat, 0.088, sx * 0.405, 0.198, 0.332, [1, 1, 1], null, SPH2);
+      sph(head, pupilMat, 0.050, sx * 0.448, 0.205, 0.376, [1, 1, 1], null, SPH2);
+      sph(head, nostrilMat, 0.04, sx * 0.16, 0.16, 0.885, [0.8, 1, 0.8]);       // 작은 콧구멍
+      // 위턱 뒤쪽 작은 뿔돌기 + 아래턱 관절 옆 둥근 비늘판(서브틈파닉 실드)
+      cone(head, darkMat, 0.045, 0.16, sx * 0.445, 0.03, 0.08, [-0.35, 0, sx * -1.25], 6);
+      add(head, CYL, darkMat, sx * 0.47, -0.09, -0.02, [0.13, 0.05, 0.13], [0, 0, Math.PI / 2]);
+      sph(head, darkMat, 0.085, sx * 0.50, -0.09, -0.02, [0.5, 1.4, 1.4]);
+    }
+    sph(head, nostrilMat, 0.24, 0, -0.10, 0.46, [0.9, 0.35, 0.9]);              // 입속 어두운 목구멍
+    // 입술 없이 드러난 잇몸 라인 (윗니·아랫니 사이 옅은 분홍빛 잇몸)
+    add(head, TORUS, gumMat, 0, -0.145, 0.50, [0.36, 0.36, 0.36], [Math.PI / 2, 0, 0]);
+    // ── 아래턱 (여닫기·물기·먹기) ──
+    const jaw = new THREE.Group(); jaw.position.set(0, -0.10, 0.14); head.add(jaw); this.jaw = jaw;
+    sph(jaw, bellyMat, 0.34, 0, -0.11, 0.34, [0.95, 0.40, 1.0]);                // 턱 밑(옅은 목살)
+    sph(jaw, bodyMat, 0.26, 0, -0.035, 0.62, [0.96, 0.50, 0.80]);               // 뭉툭한 턱끝
+    sph(jaw, bodyMat, 0.25, 0.19, -0.01, 0.36, [0.55, 0.44, 1.1]);              // 아래턱 옆
+    sph(jaw, bodyMat, 0.25, -0.19, -0.01, 0.36, [0.55, 0.44, 1.1]);
+    add(jaw, TORUS, gumMat, 0, 0.025, 0.42, [0.325, 0.325, 0.325], [Math.PI / 2, 0, 0]);
+    // 들쭉날쭉한 이빨 — 크기·각도·간격이 제각각 (윗니 11개 · 아랫니 9개)
+    const tr = drexRnd(555);
+    for (let i = 0; i < 11; i++) {
+      const a = -1.32 + (i / 10) * 2.64;
+      const len = 0.12 + tr() * 0.16 + (i === 2 || i === 8 ? 0.14 : 0) + (i === 5 ? 0.08 : 0);
+      const rr = 0.028 + tr() * 0.022;
+      const x = Math.sin(a) * 0.365, z = 0.50 + Math.cos(a) * 0.365;
+      cone(head, toothMat, rr, len, x, -0.145 - len * 0.34, z, [Math.PI + (tr() - 0.5) * 0.55, -a * 0.5, (tr() - 0.5) * 0.45], 5);
+    }
+    for (let i = 0; i < 9; i++) {
+      const a = -1.15 + (i / 8) * 2.3;
+      const len = 0.08 + tr() * 0.12 + (i === 2 || i === 6 ? 0.08 : 0);
+      const rr = 0.024 + tr() * 0.016;
+      cone(jaw, toothMat, rr, len, Math.sin(a) * 0.33, 0.03 + len * 0.4, 0.42 + Math.cos(a) * 0.33, [(tr() - 0.5) * 0.5, -a * 0.5, (tr() - 0.5) * 0.4], 5);
+    }
+
+    // ── 기본 자세 ──
+    for (const L of this.foreLimbs) { L.sh.rotation.set(-0.06, 0, L.sx * 0.14); L.elbow.rotation.x = 0.12; L.wrist.rotation.x = 0; }
+    for (const L of this.hindLegs) { L.hip.rotation.x = 0.02; L.knee.rotation.x = 0.05; L.ankle.rotation.x = 0; }
+    jaw.rotation.x = 0.05; jaw.rotation.z = 0.025;
+    head.rotation.x = 0.10; neck.rotation.x = 0.06;
+
+    // 머리 위 이름표 (D-렉스는 잠금 공룡 → 금색 테두리 강조)
+    attachDinoNameplate(this, sp);
+    root.scale.setScalar(sp.scale);
+    scene.add(root);
+  }
+
+  update(dt, dn) {
+    this.time += dt;
+    const t = this.time;
+    this.root.position.set(dn.x, 0, dn.z);
+    this.root.rotation.y = dn.yaw;
+    const ph = dn.phase || 0;
+    const anim = dn.anim || 'idle';
+    const run = anim === 'run' ? 1 : anim === 'walk' ? 0.5 : 0;
+    const moving = run > 0;
+    const gait = 0.32 + run * 0.30;      // 보폭(어깨·엉덩이 회전)
+    const liftK = 0.42 + run * 0.36;     // 들어올림
+
+    // ── 고릴라형 사족 보행(너클워크): 왼 주앞다리+오른 뒷다리 / 오른 주앞다리+왼 뒷다리가 교대로 ──
+    const sA = Math.sin(ph), cA = Math.cos(ph), sB = Math.sin(ph + Math.PI), cB = Math.cos(ph + Math.PI);
+    for (const L of this.foreLimbs) {
+      const s = L.sx < 0 ? sA : sB, c = L.sx < 0 ? cA : cB;
+      const sw = s * gait, lift = Math.max(0, -c) * liftK;
+      L.sh.rotation.x = -0.06 + sw;                                  // + = 뒤로 짚고 밀기
+      L.sh.rotation.z = L.sx * (0.14 + lift * 0.06);
+      L.elbow.rotation.x = 0.12 - lift * 0.62 + Math.max(0, s) * 0.10 * run; // 앞으로 내딛을 때 팔꿈치를 접어 손을 띄움
+      L.wrist.rotation.x = lift * 0.42;
+    }
+    for (const L of this.hindLegs) {
+      const s = L.sx < 0 ? sB : sA, c = L.sx < 0 ? cB : cA;
+      const sw = s * (0.30 + run * 0.28), lift = Math.max(0, -c) * (0.50 + run * 0.38);
+      L.hip.rotation.x = 0.02 + sw;
+      L.knee.rotation.x = 0.05 + lift * 0.90;
+      L.ankle.rotation.x = -lift * 0.38 - Math.max(0, s) * 0.16 * run;
+    }
+    // 묵직하게 흔들리는 몸통 — 좌우로 실룩 + 어깨 롤링 + 상하 출렁임
+    this.body.position.y = this.bodyBaseY + Math.abs(Math.cos(ph)) * 0.055 * run + Math.abs(Math.sin(ph)) * 0.03 * run + Math.sin(t * 1.5) * 0.02;
+    this.body.position.x = moving ? Math.sin(ph) * 0.05 * (0.6 + run) : 0;
+    this.body.rotation.z = moving ? Math.sin(ph) * 0.05 * (0.6 + run) : Math.sin(t * 0.9) * 0.012;
+    this.body.rotation.y = moving ? Math.sin(ph) * 0.045 * (0.5 + run) : Math.sin(t * 0.7) * 0.015;
+    this.body.rotation.x = 0.02 + run * 0.04 + (moving ? Math.sin(ph * 2) * 0.022 * run : 0);
+
+    // ── 목·머리·턱: 기본 + 포효/물기/먹기 ──
+    let jawOpen = 0.05, headPitch = 0.10, headYaw = Math.sin(t * 0.7) * 0.08, neckPitch = 0.06;
+    const roar = dn.roarT > 0 ? Math.min(1, dn.roarT / 0.4) : 0;
+    if (roar > 0) {
+      jawOpen = 0.05 + 0.68 * roar; headPitch = 0.10 - 0.42 * roar; headYaw = 0; neckPitch = 0.06 - 0.22 * roar;
+      this.body.rotation.x -= 0.11 * roar;
+      for (const L of this.foreLimbs) { L.sh.rotation.x -= 0.30 * roar; }
+    }
+    if (anim === 'bite' || dn.state === 'bite') {
+      const k = Math.max(0, Math.min(1, (dn.biteT || 0.42) / 0.42));
+      const lunge = Math.sin((1 - k) * Math.PI);
+      jawOpen = 0.12 + 0.70 * lunge; headPitch = 0.10 + 0.34 * lunge; neckPitch = 0.06 + 0.30 * lunge;
+      for (const L of this.foreLimbs) { L.sh.rotation.x = -0.06 - 0.22 * lunge; L.elbow.rotation.x = 0.12 - 0.22 * lunge; }
+      this.body.rotation.x += 0.05 * lunge;
+    }
+    if (anim === 'eat') {
+      jawOpen = 0.36 + Math.sin(t * 17) * 0.28;
+      headPitch = 0.34 + Math.sin(t * 8) * 0.10;
+      headYaw = Math.sin(t * 12) * 0.42;
+      neckPitch = 0.36 + Math.sin(t * 4) * 0.05;
+      this.body.rotation.z += Math.sin(t * 6) * 0.045;
+      for (const L of this.foreLimbs) { L.sh.rotation.x = -0.34 + Math.sin(t * 6 + L.sx) * 0.14; L.elbow.rotation.x = -0.16 + Math.sin(t * 5 + L.sx) * 0.08; L.wrist.rotation.x = 0; }
+    }
+    this.jaw.rotation.x = jawOpen;
+    this.jaw.rotation.z = 0.025 + Math.sin(t * 0.5) * 0.008;  // 비뚤어진 턱(왼쪽 노치) — 영구적인 냉소
+    this.head.rotation.x = headPitch;
+    this.head.rotation.y = headYaw;
+    this.head.rotation.z = Math.sin(t * 0.8) * 0.02 + roar * 0.05 * Math.sin(t * 22);
+    this.neck.rotation.x = neckPitch + Math.sin(t * 1.1) * 0.015;
+
+    // ── 가슴 보조 작은 팔: 걸을 때·먹을 때 살짝 흔들리고 떨림 ──
+    for (let i = 0; i < this.smallArms.length; i++) {
+      const A = this.smallArms[i];
+      const sway = Math.sin(t * 2.3 + i * 2.1) * 0.10;
+      const tremble = Math.sin(t * (19 + i * 3) + i) * (0.03 + 0.07 * run + (anim === 'eat' ? 0.12 : 0));
+      A.sh.rotation.x = -0.55 + sway + tremble + (anim === 'eat' ? -0.25 : 0) + roar * 0.30;
+      A.elbow.rotation.x = -0.75 + Math.sin(t * 2.3 + i * 2.1 + 0.9) * 0.16 + Math.sin(t * 23 + i) * 0.05 * (run + 0.3);
+      A.hand.rotation.x = Math.sin(t * 3.1 + i) * 0.2;
+    }
+    // ── 꼬리 ──
+    this.tail.rotation.y = Math.sin(ph * 0.5 + t * 0.9) * (0.10 + run * 0.16);
+    this.tail.rotation.x = Math.sin(t * 1.2) * 0.035 + run * 0.06;
+    this.tailTip.rotation.y = Math.sin(ph * 0.5 + t * 0.9 + 0.7) * (0.13 + run * 0.20);
+    this.tailTip.rotation.x = Math.sin(t * 1.5 + 0.6) * 0.05;
+    this.tailTip2.rotation.y = Math.sin(ph * 0.5 + t * 0.9 + 1.4) * (0.16 + run * 0.22);
+  }
+
+  dispose() {
+    disposeDinoNameplate(this);
+    this.scene.remove(this.root);
+    this.root.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
+    for (const m of Object.values(this.mats)) m.dispose();
+    for (const t of Object.values(this.tex)) t.dispose();
+  }
+}
+
 // ── 🦖 육식공룡 3D 뷰 (쥬라기 공원 우리 — 종별 절차 생성 관절 모델) ──────────
 // sp: DINO_SPECIES 항목 { id, feature, color, belly, accent, scale }
 export class DinoView {
   constructor(scene, sp) {
+    // 🦖 D-렉스는 6지·돔형 머리 전용 모델(DrexView)로 위임한다 (v7)
+    if ((sp.feature || 'rex') === 'drex') return new DrexView(scene, sp);
     this.scene = scene;
     this.sp = sp;
     this.time = 0;
@@ -1186,6 +1622,7 @@ export class DinoView {
       this.arms.push(sh);
     }
 
+    attachDinoNameplate(this, sp); // 머리 위 이름표 (v7)
     root.scale.setScalar(sp.scale);
     scene.add(root);
   }
@@ -1238,6 +1675,7 @@ export class DinoView {
   }
 
   dispose() {
+    disposeDinoNameplate(this);
     this.scene.remove(this.root);
     this.root.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
     for (const m of Object.values(this.mats)) m.dispose();

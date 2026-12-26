@@ -2,7 +2,7 @@
 import {
   WEAPONS, WEAPON_BY_ID, WEAPON_IDS, SKINS, SKIN_IDS, STAGES, STAGE_IDS,
   PART_ORDER, PART_LABEL, PART_STATE_LABEL, comboMult, SLOT_COUNT, isRangedWeapon,
-} from './config.js?v=6';
+} from './config.js?v=7';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));

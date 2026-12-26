@@ -4,15 +4,15 @@ import {
   WEAPON_BY_ID, WEAPON_IDS, SKINS, STAGES, SAVE_KEY, sanitizeSave, saveToString,
   buyWeapon, buySkin, selectSkin, selectStage, comboMult, PART_LABEL, PLAYER, DISASTERS,
   equipWeapon, unequipWeapon, isRangedWeapon, SLOT_COUNT, CAMERA_PITCH, DINO_SPECIES,
-} from './config.js?v=6';
-import { Sandbox } from './combat.js?v=6';
-import { Ragdoll, clamp, lerp } from './physics.js?v=6';
-import { AudioEngine } from './audio.js?v=6';
-import { Vfx, makeLightningPoints } from './effects.js?v=6';
-import { DummyView, ViewModel, HandTool, LionView, DinoView, HeliView } from './models.js?v=6';
-import { buildStage } from './stages.js?v=6';
-import { writeHumanPose, lerpAngle } from './humanoid.js?v=6';
-import { Party, normalizeRoomCode, isValidRoomCode } from './party.js?v=6';
+} from './config.js?v=7';
+import { Sandbox } from './combat.js?v=7';
+import { Ragdoll, clamp, lerp } from './physics.js?v=7';
+import { AudioEngine } from './audio.js?v=7';
+import { Vfx, makeLightningPoints } from './effects.js?v=7';
+import { DummyView, ViewModel, HandTool, LionView, DinoView, HeliView } from './models.js?v=7';
+import { buildStage } from './stages.js?v=7';
+import { writeHumanPose, lerpAngle } from './humanoid.js?v=7';
+import { Party, normalizeRoomCode, isValidRoomCode } from './party.js?v=7';
 
 const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3();
 const _camEuler = new THREE.Euler(0, 0, 0, 'YXZ');

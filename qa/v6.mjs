@@ -114,13 +114,29 @@ section('3. 지명수배 1~10별 · 출동 병력(경찰→SWAT→군인+헬기�
   const hist = [];
   for (let k = 1; k <= 26; k++) { const r = await killCity(); if (!r) break; hist.push({ k, ...r }); }
   const at = (k) => hist.find((h) => h.k === k);
-  console.log('kill progression:', hist.filter((h) => [1, 2, 3, 5, 8, 10, 13, 18, 25].includes(h.k)).map((h) => `k${h.k}:★${h.star}(pol${h.police},swat${h.swat},mil${h.soldier},sf${h.special},us${h.usforce},heli${h.helis})`).join(' | '));
-  check(at(1).star === 0 && at(2).star === 0 && at(3).star === 1, `별이 천천히 상승 — 도시 1~2명 KO ★0, 3명째 ★1 (2~3명당 1별)`);
-  check(at(3).police === 2 && at(3).swat === 0, `★1 → 경찰 ${at(3).police}명 출동`);
-  check(at(8).star === 3 && at(8).swat === 2 && at(8).police === 2, `★3 → 특수경찰(SWAT) ${at(8).swat}명 추가 출동 (★${at(8).star})`);
-  check(at(13).star === 5 && at(13).soldier === 3 && at(13).helis === 1, `★5 → 군인 ${at(13).soldier}명 + 헬리콥터 ${at(13).helis}대`);
-  check(at(18).star === 7 && at(18).special === 3, `★7 → 특수부대 ${at(18).special}명`);
-  check(at(25).star === 10 && at(25).usforce === 4 && at(25).helis === 2, `★10 → 특수미군부대 ${at(25).usforce}명 + 헬리콥터 ${at(25).helis}대`);
+  const tot = (h) => h.police + h.swat + h.soldier + h.special + h.usforce;
+  console.log('kill progression:', hist.filter((h) => [1, 2, 4, 6, 8, 11, 14, 17, 20, 23, 26].includes(h.k)).map((h) => `k${h.k}:★${h.star}(pol${h.police},swat${h.swat},mil${h.soldier},sf${h.special},us${h.usforce},heli${h.helis})`).join(' | '));
+  check(at(1).star === 0 && at(2).star === 1, `별 상승 임계값 — 도시 1명 KO ★0, 2명째 ★1`);
+  check(at(2).police === 6 && at(2).swat === 0, `★1 → 경찰 ${at(2).police}명 출동 (2 → 6명)`);
+  check(at(4).star === 2 && at(4).police === 8, `★2 → 경찰 증원 ${at(4).police}명`);
+  check(at(6).star === 3 && at(6).swat === 5 && at(6).police === 8, `★3 → 특수경찰(SWAT) ${at(6).swat}명 추가 (경찰 ${at(6).police}명 · 합계 ${tot(at(6))}명)`);
+  check(at(8).star === 4, `★4 도달 (별이 1에서 멈추지 않고 계속 상승)`);
+  check(at(11).star === 5 && at(11).soldier === 6 && at(11).helis === 1, `★5 → 군인 ${at(11).soldier}명 + 헬리콥터 ${at(11).helis}대`);
+  check(at(14).star === 6, `★6 도달`);
+  check(at(17).star === 7 && at(17).special === 6, `★7 → 특수부대 ${at(17).special}명`);
+  check(at(20).star === 8 && at(23).star === 9, `★8 · ★9 도달`);
+  check(at(26).star === 10 && at(26).usforce === 8 && at(26).helis === 2 && tot(at(26)) === 26, `★10 → 특수미군부대 ${at(26).usforce}명 + 헬리콥터 ${at(26).helis}대 · 동시 병력 상한 26명 (실제 ${tot(at(26))}명)`);
+  // v7: 출동 병력(경찰·SWAT 등)을 KO해도 지명수배 점수가 오른다
+  const unitKO = await p.evaluate(() => {
+    const g = __ragdol, sb = g.sandbox;
+    const u = sb.agents.find((a) => a.kind === 'swat' && a.alive) || sb.agents.find((a) => a.unitDef && a.alive);
+    if (!u) return null;
+    const s0 = sb.wanted.score, kind = u.kind; sb.wanted.quietT = 5;
+    for (let i = 0; i < 16 && u.alive; i++) { const n = u.rd.node('chest'); sb.applyHit(u, { point: { x: n.x, y: n.y, z: n.z }, dir: { x: 0, y: 0.05, z: 1 }, damage: 60, impulse: 6, up: 0, radius: 0.3, source: 'test', noCrit: true, part: 'body' }); }
+    const evs = sb.drainEvents(); for (const e of evs) (window.__tally = window.__tally || {})[e.type] = (window.__tally[e.type] || 0) + 1; g.handleEvents(evs);
+    return { kind, dead: !u.alive, s0: +s0.toFixed(2), s1: +sb.wanted.score.toFixed(2), q1: sb.wanted.quietT, star: sb.wanted.star };
+  });
+  check(!!unitKO && unitKO.dead && unitKO.s1 > unitKO.s0 && unitKO.q1 === 0 && unitKO.star === 10, `출동 병력(${unitKO?.kind}) KO → 지명수배 점수 상승 (${unitKO?.s0} → ${unitKO?.s1} · 감쇠 타이머 초기화 · ★${unitKO?.star})`);
 
   await p.waitForTimeout(700);
   const heliViews = await p.evaluate(() => ({ views: __ragdol.heliViews.size, helis: __ragdol.sandbox.helis.length }));
@@ -148,11 +164,11 @@ section('3. 지명수배 1~10별 · 출동 병력(경찰→SWAT→군인+헬기�
   check(after.dists.filter((d) => d < 30).length >= after.dists.length - 2 && after.views.every(Boolean), `병력이 플레이어에게 접근 (거리 ${after.dists.join(', ')}m) · 3D 뷰 ${after.views.filter(Boolean).length}/${after.views.length}`);
   await p.screenshot({ path: `${OUT}/v6-wanted.png` });
 
-  // 한동안 조용하면 천천히 해제
+  // 한동안 조용하면 천천히 해제 (감쇠 대기 24초)
   const s0 = await p.evaluate(() => { __ragdol.sandbox.wanted.quietT = 0; return __ragdol.sandbox.wanted.score; });
-  await adv(16);
+  await adv(24 + 14);
   const dec = await p.evaluate(() => ({ score: +__ragdol.sandbox.wanted.score.toFixed(2), star: __ragdol.sandbox.wanted.star }));
-  check(dec.score < s0 - 1 && dec.star < 10, `사건이 없으면 조용히 지명수배가 서서히 내려감 (${s0.toFixed(1)}점 → ${dec.score}점 · ★10 → ★${dec.star})`);
+  check(dec.score < s0 - 1 && dec.star < 10, `사건이 없으면 24초 뒤부터 조용히 지명수배가 서서히 내려감 (${s0.toFixed(1)}점 → ${dec.score}점 · ★10 → ★${dec.star})`);
 }
 
 // ── 4. 설정: 경찰·군인 출동 ON/OFF ─────────────────────────────
@@ -207,7 +223,7 @@ section('4. 설정 ⚙️ — 경찰·군인 출동 OFF → 즉시 철수 · 별
     sb._addWanted(5);
     return { enabled: sb.wanted.enabled, saved: saved ? saved.wantedEnabled : null, star: sb.wanted.star, police: sb.agents.filter((a) => a.kind === 'police').length, on: document.getElementById('set-wanted').classList.contains('on') };
   });
-  check(onAgain.enabled && onAgain.saved === true && onAgain.star === 2 && onAgain.police === 2 && onAgain.on, `다시 ON → 저장 복원 · 별이 차면 경찰 ${onAgain.police}명 정상 출동 (★${onAgain.star})`);
+  check(onAgain.enabled && onAgain.saved === true && onAgain.star === 2 && onAgain.police === 8 && onAgain.on, `다시 ON → 저장 복원 · 별이 차면 경찰 ${onAgain.police}명 정상 출동 (★${onAgain.star})`);
   await p.evaluate(() => { document.getElementById('settings-close').click(); });
 }
 

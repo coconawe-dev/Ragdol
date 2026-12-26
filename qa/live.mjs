@@ -1,6 +1,6 @@
-// RAGDOL 라이브 배포 확인 — 실제 GitHub Pages URL(?v=6) 부팅 · 상태 · 콘솔 오류 0 · 간단한 타격 동작
+// RAGDOL 라이브 배포 확인 — 실제 GitHub Pages URL(?v=7) 부팅 · 상태 · D-렉스/이름표 · 콘솔 오류 0 · 간단한 타격 동작
 import { chromium } from '/workspace/.headless/node_modules/playwright/index.mjs';
-const URL = process.env.URL || 'https://coconawe-dev.github.io/Ragdol/?v=6';
+const URL = process.env.URL || 'https://coconawe-dev.github.io/Ragdol/?v=7';
 const b = await chromium.launch({ args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-dev-shm-usage'] });
 const ctx = await b.newContext({ viewport: { width: 1180, height: 820 } });
 const p = await ctx.newPage();
@@ -20,6 +20,9 @@ const st = await p.evaluate(() => ({
   loading: document.getElementById('loading').className, lost: __ragdol.renderer.getContext().isContextLost(),
   shadows: __ragdol.renderer.shadowMap.enabled, calls: __ragdol.renderer.info.render.calls, frames: __ragdol._frames,
   hasUi: !!window.__ui, url: location.href, hudAlive: document.getElementById('alive-val').textContent, hasParty: !!document.getElementById('btn-party'), hasScope: !!document.getElementById('scope-overlay'),
+  dinos: __ragdol.dinoViews.length, labels: __ragdol.dinoViews.filter((v) => v.nameSprite && v.nameSprite.visible && v.nameSprite.material && v.nameSprite.material.map).length,
+  drex: __ragdol.dinoViews.filter((v) => v.isDrex && v.meta && v.meta.limbCount === 6 && v.meta.dome).length,
+  labelTexts: [...new Set(__ragdol.dinoViews.map((v) => v.nameSprite && v.nameSprite.userData.nameplate && v.nameSprite.userData.nameplate.text))],
 }));
 console.log('STATE', JSON.stringify(st));
 check(st.stage === 'park', '라이브 기본 맵 = 공원');
@@ -29,6 +32,8 @@ check(st.tools === 4 && st.equipped === 'grab,punch,hammer,bat' && st.view === '
 check(st.hasSettings && st.hasAim && !st.koBanner, '⚙️ 설정·🎯 조준 버튼 존재 · KO 배너 제거됨');
 check(/done/.test(st.loading) && st.hasUi, '로딩 완료 · UI 준비됨');
 check(st.shadows === true, '일반 실행: 그림자 렌더링 활성');
+check(st.dinos === 13 && st.labels === 13 && st.labelTexts.length === 10 && st.labelTexts.includes('D-렉스') && st.labelTexts.includes('벨로시랩터'), `🦖 공룡 13마리 전원 머리 위 이름표 스프라이트 (${st.labels}/${st.dinos} · 10종: ${st.labelTexts.join(', ')})`);
+check(st.drex === 1, '🦖 D-렉스 전용 6지·돔 머리 모델(DrexView) 로드');
 // 간단한 타격 동작 (펀치)
 await p.evaluate(() => {
   const g = __ragdol, sb = g.sandbox; g.save.unlocked.includes('punch') || g.save.unlocked.push('punch'); g.selectTool('punch');
