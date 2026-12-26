@@ -4,12 +4,13 @@ import {
   SKINS, SKIN_LOOKS, STAGES, WEAPON_BY_ID, WEAPONS, PART_HP, INJURY, ZONE_MULT, COMBO_WINDOW,
   PLAYER, DISASTERS, DISASTER_LOCK, SAY_LINES,
   WANTED, UNIT_TYPES, UNIT_ORDER, HELI_TIERS, DINO_SPECIES, SECURITY_KEY_DROP, DINO_WANTED, GIANT, PET_DEFS,
+  HERO, HERO_SKILL_BY_ID, HERO_SKILL_IDS,
   isScaryWeapon, isGunWeapon, isDroppableWeapon, isMeleeWeapon,
   coinGain, koReward, comboMult, defaultSave, sanitizeSave, wantedStarForScore, unitCountForStar,
-} from './config.js?v=11';
-import { Ragdoll, STEP_DT, clamp, mulberry32, lerp } from './physics.js?v=11';
-import { getLayout, resolveCircle, isCityZone } from './layout.js?v=11';
-import { writeHumanPose, writeCrawlPose, writeKneelPose, writeFlailPose, lerpAngle } from './humanoid.js?v=11';
+} from './config.js?v=12';
+import { Ragdoll, STEP_DT, clamp, mulberry32, lerp } from './physics.js?v=12';
+import { getLayout, resolveCircle, isCityZone } from './layout.js?v=12';
+import { writeHumanPose, writeCrawlPose, writeKneelPose, writeFlailPose, lerpAngle } from './humanoid.js?v=12';
 
 export const RESPAWN_DELAY = 2.6;  // KO 후 같은 자리에 새 더미가 나타나기까지(초)
 export const CORPSE_TIME = 6.0;    // KO 시체가 남아 있는 시간(초)
@@ -94,6 +95,14 @@ export class Sandbox {
     this.dummyBrawl = this.save.dummyBrawl === true;
     this.droppedWeapons = []; this._weaponId = 1; this._weaponClaimT = 0;
     this.dinoThreat = 0; this._dinoWantedAcc = 0;
+    // ── v12: 히어로 알약 변신 · 스킬 6종 · 파괴된 도시 건물 ──
+    this.destroyedBuildings = new Set();
+    this.hero = {
+      on: false, fly: false, flyUp: false, flyDown: false, action: null, t: 0, dur: 0, hitDone: false,
+      dir: { x: 0, z: 1 }, facing: 0, targetId: -1, thrownId: -1, lock: false, hits: 0, ko: false,
+      cds: Object.fromEntries(HERO_SKILL_IDS.map((id) => [id, 0])),
+      laserOn: false, laserT: 0, barrageNext: 0, barrageCount: 0, phase: '', thrown: false, slamDone: false, slamX: 0, slamZ: 0, apexY: 0, grabEv: false,
+    };
     this._spawnInitial();
     this._initSpecial();
   }
@@ -283,6 +292,8 @@ export class Sandbox {
   // ── 전체 리셋 / 스킨·맵 전환 ─────────────────────────────────
   resetAll(opts = {}) {
     const drop = opts.drop !== false;
+    this._restoreBuildings(); // v12: 히어로 진심 펀치로 무너뜨린 도시 건물 원상 복구
+    this._heroCancel();
     for (const dm of this.dummies) this.events.push({ type: 'remove', id: dm.id, x: dm.rd.center().x, z: dm.rd.center().z });
     this.dummies.length = 0;
     for (const a of this.agents) this.events.push({ type: 'remove', id: a.id, x: a.ai.x, z: a.ai.z });
@@ -341,6 +352,7 @@ export class Sandbox {
 
   setStage(stageId) {
     if (!STAGES[stageId]) return false;
+    this._restoreBuildings(); // v12: 이전 맵에서 무너뜨린 건물 되돌리기 (레이아웃 캐시 공유)
     this.stage = STAGES[stageId];
     this.layout = getLayout(stageId);
     this.obstacles = this.layout.obstacles;
@@ -369,11 +381,43 @@ export class Sandbox {
 
   _updatePlayer(dt) {
     const pl = this.player, P = PLAYER;
+    const hero = !!(this.hero && this.hero.on);
+    // v12: 히어로 공중 콤보 시퀀스 중 — 플레이어 위치는 _updateHero 가 직접 제어
+    if (hero && this.hero.lock) {
+      pl.vx = 0; pl.vz = 0; pl.vy = 0; pl.speed = 0; pl.jumpQueued = false;
+      pl.onGround = pl.y <= 0.001;
+      return;
+    }
     let ix = this.moveInput.x, iz = this.moveInput.z;
     const l = Math.hypot(ix, iz);
     if (l > 1) { ix /= l; iz /= l; }
     const has = l > 0.02;
-    const tvx = has ? ix * P.speed : 0, tvz = has ? iz * P.speed : 0;
+    const flying = hero && this.hero.fly;
+    const spd = flying ? HERO.flySpeed : P.speed * (hero ? HERO.speedMul : 1);
+    const tvx = has ? ix * spd : 0, tvz = has ? iz * spd : 0;
+    if (flying) {
+      // ── v12: 히어로 비행 — 중력 해제, 이동 방향 비행 + 상승·하강(flyUp/flyDown) ──
+      const acc = 36 * dt;
+      const dvx = tvx - pl.vx, dvz = tvz - pl.vz; const dl = Math.hypot(dvx, dvz);
+      if (dl <= acc || dl < 1e-6) { pl.vx = tvx; pl.vz = tvz; } else { pl.vx += (dvx / dl) * acc; pl.vz += (dvz / dl) * acc; }
+      const want = (this.hero.flyUp ? 1 : 0) - (this.hero.flyDown ? 1 : 0);
+      const tvy = want * HERO.flySpeedY;
+      pl.vy += (tvy - pl.vy) * Math.min(1, dt * 7);
+      const maxY = Math.max(3, this.stage.height - 1.6);
+      pl.y = clamp(pl.y + pl.vy * dt, 0, maxY);
+      if (pl.y <= 0 && pl.vy < 0) pl.vy = 0;
+      pl.onGround = pl.y <= 0.001;
+      let nx = pl.x + pl.vx * dt, nz = pl.z + pl.vz * dt;
+      if (pl.y > HERO.flyClearY) {
+        // 이 높이 위로 날면 건물·나무 등을 넘어 자유롭게 비행
+        nx = clamp(nx, -this.stage.halfX + 1.2, this.stage.halfX - 1.2); nz = clamp(nz, -this.stage.halfZ + 1.2, this.stage.halfZ - 1.2);
+      } else {
+        const res = resolveCircle(nx, nz, P.radius, this.obstacles, this.stage.halfX - 0.5, this.stage.halfZ - 0.5);
+        nx = res.x; nz = res.z;
+      }
+      pl.x = nx; pl.z = nz; pl.speed = Math.hypot(pl.vx, pl.vz); pl.jumpQueued = false;
+      return;
+    }
     if (this._playerOnIce && pl.onGround) {
       // 얼음판: 가속·정지가 아주 느려져 쭈욱 미끄러진다
       const k = Math.min(1, dt * 1.5);
@@ -385,7 +429,7 @@ export class Sandbox {
       if (dl <= step || dl < 1e-6) { pl.vx = tvx; pl.vz = tvz; }
       else { pl.vx += (dvx / dl) * step; pl.vz += (dvz / dl) * step; }
     }
-    if (pl.onGround && pl.jumpQueued) { pl.vy = P.jumpVel; pl.onGround = false; }
+    if (pl.onGround && pl.jumpQueued) { pl.vy = hero ? HERO.jumpVel : P.jumpVel; pl.onGround = false; }
     pl.jumpQueued = false;
     if (!pl.onGround || pl.y > 0) {
       pl.vy -= P.gravity * dt;
@@ -1741,6 +1785,420 @@ export class Sandbox {
       return true;
     }
     return false;
+  }
+
+  // ══════════════════════ v12: 히어로 알약 — 변신 · 비행 · 스킬 6종 ══════════════════════
+  // 방향·시점은 game.js 가 넘겨준다(샌드박스는 three.js·카메라를 모른다).
+  setHero(on) {
+    const h = this.hero; on = !!on;
+    if (h.on === on) return h.on;
+    const pl = this.player; h.on = on;
+    if (!on) { this._heroCancel(); }
+    this.events.push({ type: 'heroToggle', on, x: pl.x, y: pl.y, z: pl.z });
+    return h.on;
+  }
+  setHeroFly(on) {
+    const h = this.hero; if (!h.on) return false;
+    h.fly = !!on;
+    if (!h.fly) { h.flyUp = false; h.flyDown = false; }
+    if (h.fly) { h.laserOn = false; }
+    this.events.push({ type: 'heroFly', on: h.fly, x: this.player.x, y: this.player.y, z: this.player.z });
+    return h.fly;
+  }
+  setHeroFlyInput(up, down) { const h = this.hero; h.flyUp = !!up && h.on && h.fly; h.flyDown = !!down && h.on && h.fly; }
+  setHeroLaser(on) {
+    const h = this.hero; if (!h.on) return false;
+    on = !!on;
+    if (on && (h.action || h.cds.heroLaser > 0)) return false;
+    h.laserOn = on; if (on) h.laserT = 0;
+    this.events.push({ type: 'heroLaser', on, x: this.player.x, y: this.player.y, z: this.player.z });
+    return h.laserOn;
+  }
+  _heroCancel() {
+    const h = this.hero;
+    if (h.targetId >= 0) {
+      const t = this._dinoPreyById(h.targetId);
+      if (t) { if (t.heldByDino === -2) t.heldByDino = 0; if (t.rd.state === 'kin' || t.rd.state === 'stand') { t.rd.wake(); t.wasRagdoll = true; } }
+    }
+    h.action = null; h.t = 0; h.lock = false; h.hitDone = false; h.laserOn = false; h.fly = false; h.flyUp = false; h.flyDown = false;
+    h.barrageNext = 0; h.barrageCount = 0; h.targetId = -1; h.thrownId = -1; h.phase = ''; h.thrown = false; h.slamDone = false;
+  }
+  // 스킬 발동 — dir: {x,z} (보고 있는 방향)
+  heroCast(id, dir) {
+    const h = this.hero, pl = this.player;
+    if (!h.on) return { ok: false, reason: 'off' };
+    const sk = HERO_SKILL_BY_ID[id]; if (!sk) return { ok: false, reason: 'unknown' };
+    if (h.action) return { ok: false, reason: 'busy' };
+    if (h.cds[id] > 0) return { ok: false, reason: 'cd', cd: h.cds[id] };
+    if (sk.toggle) { const on = this.setHeroFly(!h.fly); h.cds[id] = sk.cd; return { ok: true, id, toggled: on }; }
+    let dx = dir && Number.isFinite(dir.x) ? dir.x : Math.sin(h.facing || 0);
+    let dz = dir && Number.isFinite(dir.z) ? dir.z : Math.cos(h.facing || 0);
+    const dl = Math.hypot(dx, dz) || 1; dx /= dl; dz /= dl;
+    h.dir.x = dx; h.dir.z = dz; h.facing = Math.atan2(dx, dz);
+    h.lock = true; h.laserOn = false;
+    h.cds[id] = sk.cd; h.action = id; h.t = 0; h.dur = sk.dur; h.hitDone = false; h.hits = 0; h.ko = false;
+    h.barrageNext = sk.startAt ?? 0; h.barrageCount = 0; h.thrownId = -1; h.thrown = false; h.slamDone = false;
+    h.slamX = 0; h.slamZ = 0; h.startY = pl.y; h.apexY = 0; h.phase = ''; h.grabEv = false;
+    if (id === 'heroCombo') {
+      h.targetId = -1;
+      let best = null, bs = 1e9;
+      for (const dm of this.allHumans()) {
+        if (!dm.alive || dm.isGiant || dm.beingEaten || dm.heldByDino) continue;
+        const c = dm.rd.center(); const ox = c.x - pl.x, oz = c.z - pl.z; const d = Math.hypot(ox, oz);
+        if (d > sk.grabRange) continue;
+        const dot = d > 0.05 ? (ox * dx + oz * dz) / d : 1;
+        const sc = d - dot * 1.6;
+        if (sc < bs) { bs = sc; best = dm; }
+      }
+      if (best) {
+        h.targetId = best.id; best.heldByDino = -2; best.rd.setKinematic(); best.ai.state = 'idle'; best.ai.moveAmt = 0; best.ai.runAmt = 0; best.ai.fleeT = 0;
+      }
+      h.apexY = Math.min(sk.height, Math.max(4, this.stage.height - 2.2));
+    }
+    this.events.push({ type: 'heroSkill', skill: id, phase: 'start', x: pl.x, y: pl.y, z: pl.z, dirX: dx, dirZ: dz, yaw: h.facing, targetId: h.targetId, cd: sk.cd, dur: sk.dur });
+    return { ok: true, id, targetId: h.targetId, dur: h.dur };
+  }
+  _updateHero(dt) {
+    const h = this.hero; if (!h) return;
+    for (const k of Object.keys(h.cds)) if (h.cds[k] > 0) h.cds[k] = Math.max(0, h.cds[k] - dt);
+    if (!h.on) return;
+    const pl = this.player;
+    if (h.action === 'heroPunch' || h.action === 'heroFinisher') {
+      const sk = HERO_SKILL_BY_ID[h.action];
+      const prev = h.t; h.t += dt;
+      if (prev <= 0 && h.t > 0) this.events.push({ type: 'heroSkill', skill: h.action, phase: 'charge', x: pl.x, y: pl.y, z: pl.z, yaw: h.facing, chargeDur: sk.hitAt });
+      if (!h.hitDone && h.t >= sk.hitAt) { h.hitDone = true; if (h.action === 'heroPunch') this._heroPunchStrike(); else this._heroFinisherStrike(); }
+      if (h.t >= h.dur) { h.action = null; h.lock = false; pl.vy = 0; pl.onGround = pl.y <= 0.001; }
+      return;
+    }
+    if (h.action === 'heroBarrage') {
+      const sk = HERO_SKILL_BY_ID.heroBarrage;
+      h.t += dt;
+      let guard = 0;
+      while (h.t >= h.barrageNext && h.barrageCount < 12 && guard++ < 4) {
+        h.barrageCount++;
+        const last = h.barrageNext + sk.interval >= h.dur - 0.02;
+        this._heroBarrageStrike(last, h.barrageCount);
+        h.barrageNext += sk.interval;
+      }
+      if (h.t >= h.dur) { h.action = null; h.lock = false; }
+      return;
+    }
+    if (h.action === 'heroCombo') { this._heroComboUpdate(dt); return; }
+  }
+  _heroComboUpdate(dt) {
+    const h = this.hero, pl = this.player, sk = HERO_SKILL_BY_ID.heroCombo;
+    h.t += dt; const t = h.t;
+    const fx = h.dir.x, fz = h.dir.z;
+    let tgt = h.targetId >= 0 ? this._dinoPreyById(h.targetId) : null;
+    if (tgt && !tgt.alive) { tgt.heldByDino = 0; tgt = null; h.targetId = -1; }
+    const phase = t < sk.grabAt ? 'grab' : t < sk.riseEnd ? 'rise' : t < sk.smashAt ? 'apex' : t < sk.landAt ? 'smash' : 'land';
+    if (phase !== h.phase) {
+      h.phase = phase;
+      this.events.push({ type: 'heroSkill', skill: 'heroCombo', phase, x: pl.x, y: pl.y, z: pl.z, yaw: h.facing, targetId: h.targetId, apexY: h.apexY });
+    }
+    const holdPose = (tx, ty, tz) => {
+      if (!tgt) return;
+      tgt.ai.x = tx; tgt.ai.z = tz;
+      writeFlailPose(tgt.rd, { x: tx, y: ty, z: tz, yaw: h.facing + Math.PI + Math.sin(this.time * 9) * 0.5, time: this.time, flail: 1, shrink: 1, headUp: 0 });
+    };
+    if (phase === 'grab') {
+      pl.y = 0;
+      if (tgt) holdPose(pl.x + fx * 1.35, 1.15, pl.z + fz * 1.35);
+    } else if (phase === 'rise') {
+      const u = clamp((t - sk.grabAt) / Math.max(0.05, sk.riseEnd - sk.grabAt), 0, 1);
+      const e = u * u * (3 - 2 * u);
+      pl.y = lerp(0, h.apexY, e);
+      if (tgt) holdPose(pl.x + fx * 0.32, pl.y + 2.2 + 0.12 * Math.sin(t * 10), pl.z + fz * 0.32);
+    } else if (phase === 'apex') {
+      pl.y = h.apexY + 0.15 * Math.sin(t * 8);
+      if (tgt) holdPose(pl.x + fx * 0.2, pl.y + 2.45, pl.z + fz * 0.2);
+    } else if (phase === 'smash') {
+      if (!h.thrown) { h.thrown = true; if (tgt) { tgt.heldByDino = 0; this._heroThrowDown(tgt); } }
+      const u = clamp((t - sk.smashAt) / Math.max(0.05, sk.landAt - sk.smashAt), 0, 1);
+      pl.y = lerp(h.apexY, 0, u * u);
+      // 내던져진 대상이 바닥에 부딪히면 그 지점에 착지 충격파
+      if (h.thrownId >= 0) {
+        const v = this._dinoPreyById(h.thrownId);
+        if (!v) h.thrownId = -1;
+        else {
+          const c = v.rd.center();
+          if (c.y <= 1.2 || !v.alive || v.rd.state !== 'limbo') {
+            const sx = clamp(c.x, -this.stage.halfX + 1, this.stage.halfX - 1), sz = clamp(c.z, -this.stage.halfZ + 1, this.stage.halfZ - 1);
+            this._heroSlam(sx, sz); h.thrownId = -1; h.slamDone = true;
+          }
+        }
+      }
+    } else { // land
+      pl.y = 0; pl.vy = 0; pl.onGround = true;
+      if (h.thrownId >= 0) {
+        const v = this._dinoPreyById(h.thrownId);
+        if (v) { const c = v.rd.center(); this._heroSlam(clamp(c.x, -this.stage.halfX + 1, this.stage.halfX - 1), clamp(c.z, -this.stage.halfZ + 1, this.stage.halfZ - 1)); h.thrownId = -1; h.slamDone = true; }
+      }
+      if (!h.slamDone) {
+        const sx = clamp(pl.x + fx * 4.2, -this.stage.halfX + 1, this.stage.halfX - 1), sz = clamp(pl.z + fz * 4.2, -this.stage.halfZ + 1, this.stage.halfZ - 1);
+        this._heroSlam(sx, sz); h.slamDone = true;
+      }
+      if (t >= sk.dur) { h.action = null; h.lock = false; h.targetId = -1; h.thrownId = -1; h.phase = ''; }
+    }
+    if (t >= sk.dur + 0.01) { h.action = null; h.lock = false; pl.y = 0; pl.vy = 0; pl.onGround = true; h.targetId = -1; h.thrownId = -1; h.phase = ''; }
+  }
+  _heroThrowDown(tgt) {
+    const h = this.hero, pl = this.player, sk = HERO_SKILL_BY_ID.heroCombo;
+    const fx = h.dir.x, fz = h.dir.z, sc = tgt.scale || 1;
+    tgt.heldByDino = 0; tgt.wasRagdoll = true; tgt.rd.autoGetUp = false;
+    const tx = clamp(pl.x + fx * 0.9, -this.stage.halfX + 1, this.stage.halfX - 1), tz = clamp(pl.z + fz * 0.9, -this.stage.halfZ + 1, this.stage.halfZ - 1);
+    tgt.rd.reset(tx, tz, pl.y + 1.9 * sc, true);
+    const c = tgt.rd.center();
+    tgt.rd.addVelocity(fx * 7.5, -30, fz * 7.5);
+    tgt.rd.impulseAt({ x: c.x, y: c.y, z: c.z }, fx * 46, -78, fz * 46, 0.85, true);
+    this._damageDirect(tgt, sk.damage, 'body', { source: 'heroCombo' });
+    tgt.ai.state = 'idle'; tgt.ai.moveAmt = 0; tgt.ai.runAmt = 0;
+    h.targetId = -1; h.thrownId = tgt.id;
+    this.events.push({ type: 'heroSkill', skill: 'heroCombo', phase: 'throw', x: pl.x, y: pl.y, z: pl.z, yaw: h.facing, preyId: tgt.id });
+  }
+  _heroSlam(x, z) {
+    const h = this.hero, pl = this.player, sk = HERO_SKILL_BY_ID.heroCombo;
+    const R = sk.slamRadius, R2 = R * 1.12;
+    let hits = 0, ko = false, broke = 0;
+    for (const dm of this.allHumans()) {
+      if (!dm.alive || dm.beingEaten || dm.heldByDino) continue;
+      const c = dm.rd.center(); const dx = c.x - x, dz = c.z - z; const d = Math.hypot(dx, dz);
+      const fall = clamp(1 - d / R2, 0, 1); if (fall <= 0.02) continue;
+      const f = Math.pow(fall, 0.75);
+      const nx = d > 0.05 ? dx / d : 1, nz = d > 0.05 ? dz / d : 0;
+      const r = this.applyHit(dm, { point: { x: c.x, y: c.y, z: c.z }, dir: { x: nx, y: 0.5, z: nz }, damage: sk.slamDamage * (0.35 + 0.65 * f), impulse: sk.slamImpulse * (0.4 + 0.6 * f), up: sk.slamUp * (0.5 + 0.5 * f), radius: 0.9, source: 'heroCombo', fromX: x, fromZ: z, alertRadius: 16, alwaysTopple: true, noCrit: true });
+      hits++; ko = ko || r.ko;
+    }
+    for (const dn of this.dinos) {
+      if (!dn.alive || dn.state === 'pen') continue;
+      const d = Math.hypot(dn.x - x, dn.z - z) - 0.8 * dn.scale; const ff = clamp(1 - d / R2, 0, 1); if (ff <= 0.02) continue;
+      const f = Math.pow(ff, 0.75);
+      this.damageDino(dn, sk.slamDino * (0.4 + 0.6 * f), { source: 'heroCombo', x: dn.x, y: 1.2 * dn.scale, z: dn.z });
+      const dxn = dn.x - x, dzn = dn.z - z, dl = Math.hypot(dxn, dzn) || 1;
+      const nr = resolveCircle(dn.x + (dxn / dl) * 2.5 * f, dn.z + (dzn / dl) * 2.5 * f, Math.max(0.5, 0.85 * dn.scale), this.obstacles, this.stage.halfX - 2, this.stage.halfZ - 2);
+      dn.x = nr.x; dn.z = nr.z; hits++;
+    }
+    for (const pet of this.pets) {
+      if (!pet.alive) continue; const d = Math.hypot(pet.x - x, pet.z - z) - (pet.bodyR || 5.4) * 0.8; const ff = clamp(1 - d / R2, 0, 1); if (ff <= 0.02) continue;
+      this.damagePet(pet, 60 * (0.4 + 0.6 * ff), { source: 'heroCombo' }); hits++;
+    }
+    for (const b of this.breakables) {
+      if (!b.alive) continue; const d = Math.hypot(b.x - x, b.z - z) - b.radius * 0.4; const ff = clamp(1 - d / R2, 0, 1); if (ff <= 0.02) continue;
+      if (this.damageBreakable(b, sk.slamBreak * (0.4 + 0.6 * ff), b.x - x, b.z - z, 'heroCombo')) broke++;
+    }
+    this.events.push({ type: 'heroSkill', skill: 'heroCombo', phase: 'slam', x, y: 0.1, z, radius: R, hits, ko, broke });
+    h.hits = (h.hits || 0) + hits;
+    return hits;
+  }
+  _heroPunchStrike() {
+    const h = this.hero, pl = this.player, sk = HERO_SKILL_BY_ID.heroPunch;
+    const dx0 = h.dir.x, dz0 = h.dir.z, cosArc = Math.cos(sk.halfArc);
+    // 스텝 — 앞으로 살짝 파고들며 강타
+    const res = resolveCircle(pl.x + dx0 * 1.1, pl.z + dz0 * 1.1, PLAYER.radius, this.obstacles, this.stage.halfX - 0.5, this.stage.halfZ - 0.5);
+    pl.x = res.x; pl.z = res.z;
+    const origin = { x: pl.x, y: 1.1 + pl.y, z: pl.z };
+    let hits = 0, ko = false, broke = 0;
+    for (const dm of this.allHumans()) {
+      if (!dm.alive || dm.beingEaten || dm.heldByDino) continue;
+      const c = dm.rd.center(); const dx = c.x - origin.x, dz = c.z - origin.z; const d = Math.hypot(dx, dz);
+      const reach = sk.range + (dm.scale > 1.2 ? dm.scale * 0.8 : 0);
+      if (d > reach) continue;
+      if (d > 0.6 && (dx * dx0 + dz * dz0) / d < cosArc) continue;
+      const nx = d > 0.05 ? dx / d : dx0, nz = d > 0.05 ? dz / d : dz0;
+      const r = this.applyHit(dm, { point: { x: c.x, y: c.y, z: c.z }, dir: { x: nx, y: 0.35, z: nz }, damage: sk.damage * (0.92 + this.rng() * 0.16), impulse: sk.impulse, up: sk.up, radius: 0.95, source: 'heroPunch', fromX: origin.x, fromZ: origin.z, alertRadius: 14, alwaysTopple: true, noCrit: true });
+      hits++; ko = ko || r.ko;
+    }
+    for (const dn of this.dinos) {
+      if (!dn.alive || dn.state === 'pen') continue;
+      const dx = dn.x - origin.x, dz = dn.z - origin.z, d = Math.hypot(dx, dz);
+      const reach = sk.range + 0.9 * dn.scale;
+      if (d > reach) continue;
+      if (d > 0.6 && (dx * dx0 + dz * dz0) / d < cosArc) continue;
+      const nx = d > 0.05 ? dx / d : dx0, nz = d > 0.05 ? dz / d : dz0;
+      this.damageDino(dn, sk.dinoDamage, { source: 'heroPunch', x: dn.x, y: 1.2 * dn.scale, z: dn.z });
+      const nr = resolveCircle(dn.x + nx * sk.dinoPush * dn.scale, dn.z + nz * sk.dinoPush * dn.scale, Math.max(0.5, 0.85 * dn.scale), this.obstacles, this.stage.halfX - 2, this.stage.halfZ - 2);
+      dn.x = nr.x; dn.z = nr.z; hits++;
+    }
+    for (const pet of this.pets) {
+      if (!pet.alive) continue; const dx = pet.x - origin.x, dz = pet.z - origin.z, d = Math.hypot(dx, dz) - (pet.bodyR || 5.4) * 0.8; if (d > sk.range + 2) continue;
+      if (d > 0.6 && (dx * dx0 + dz * dz0) / Math.max(0.01, Math.hypot(dx, dz)) < cosArc) continue;
+      this.damagePet(pet, sk.dinoDamage, { source: 'heroPunch' }); hits++;
+    }
+    for (const b of this.breakables) {
+      if (!b.alive) continue; const dx = b.x - origin.x, dz = b.z - origin.z, d = Math.hypot(dx, dz);
+      if (d > sk.range + b.radius * 0.6) continue;
+      if (d > 0.6 && (dx * dx0 + dz * dz0) / d < cosArc) continue;
+      if (this.damageBreakable(b, sk.breakDmg, dx, dz, 'heroPunch')) broke++;
+    }
+    this.events.push({ type: 'heroSkill', skill: 'heroPunch', phase: 'hit', x: origin.x, y: origin.y, z: origin.z, yaw: h.facing, dirX: dx0, dirZ: dz0, range: sk.range, hits, ko, broke });
+    h.hits = (h.hits || 0) + hits; h.ko = ko;
+    return hits;
+  }
+  _heroBarrageStrike(last, count) {
+    const h = this.hero, pl = this.player, sk = HERO_SKILL_BY_ID.heroBarrage;
+    const dx0 = h.dir.x, dz0 = h.dir.z, cosArc = Math.cos(sk.halfArc);
+    const origin = { x: pl.x, y: 1.1 + pl.y, z: pl.z };
+    const imp = last ? sk.lastImpulse : sk.impulse, up = last ? sk.lastUp : sk.up;
+    let hits = 0, ko = false, broke = 0;
+    for (const dm of this.allHumans()) {
+      if (!dm.alive || dm.beingEaten || dm.heldByDino) continue;
+      const c = dm.rd.center(); const dx = c.x - origin.x, dz = c.z - origin.z; const d = Math.hypot(dx, dz);
+      if (d > sk.range + (dm.scale > 1.2 ? dm.scale : 0)) continue;
+      if (d > 0.5 && (dx * dx0 + dz * dz0) / d < cosArc) continue;
+      const nx = d > 0.05 ? dx / d : dx0, nz = d > 0.05 ? dz / d : dz0;
+      const r = this.applyHit(dm, { point: { x: c.x, y: c.y, z: c.z }, dir: { x: nx, y: last ? 0.35 : 0.12, z: nz }, damage: sk.damage * (0.9 + this.rng() * 0.2), impulse: imp, up, radius: 0.7, source: 'heroBarrage', fromX: origin.x, fromZ: origin.z, alertRadius: 10, alwaysTopple: !!last, noCrit: !last });
+      hits++; ko = ko || r.ko;
+    }
+    for (const dn of this.dinos) {
+      if (!dn.alive || dn.state === 'pen') continue;
+      const dx = dn.x - origin.x, dz = dn.z - origin.z, d = Math.hypot(dx, dz);
+      if (d > sk.range + 0.9 * dn.scale) continue;
+      if (d > 0.5 && (dx * dx0 + dz * dz0) / d < cosArc) continue;
+      this.damageDino(dn, sk.dinoDamage, { source: 'heroBarrage', x: dn.x, y: 1.2 * dn.scale, z: dn.z }); hits++;
+    }
+    for (const b of this.breakables) {
+      if (!b.alive) continue; const dx = b.x - origin.x, dz = b.z - origin.z, d = Math.hypot(dx, dz);
+      if (d > sk.range + b.radius * 0.6) continue;
+      if (d > 0.5 && (dx * dx0 + dz * dz0) / d < cosArc) continue;
+      if (this.damageBreakable(b, sk.breakDmg, dx, dz, 'heroBarrage')) broke++;
+    }
+    this.events.push({ type: 'heroSkill', skill: 'heroBarrage', phase: 'hit', count, last: !!last, x: origin.x, y: origin.y, z: origin.z, yaw: h.facing, hits, ko, broke });
+    h.hits = (h.hits || 0) + hits; h.ko = h.ko || ko;
+    return hits;
+  }
+  _heroFinisherStrike() {
+    const h = this.hero, pl = this.player, sk = HERO_SKILL_BY_ID.heroFinisher;
+    const dx0 = h.dir.x, dz0 = h.dir.z, cosArc = Math.cos(sk.halfArc);
+    const res = resolveCircle(pl.x + dx0 * 2.2, pl.z + dz0 * 2.2, PLAYER.radius, this.obstacles, this.stage.halfX - 0.5, this.stage.halfZ - 0.5);
+    pl.x = res.x; pl.z = res.z;
+    const origin = { x: pl.x, y: 1.1 + pl.y, z: pl.z };
+    let hits = 0, ko = false, broke = 0, buildings = 0;
+    for (const dm of this.allHumans()) {
+      if (!dm.alive || dm.beingEaten || dm.heldByDino) continue;
+      const c = dm.rd.center(); const dx = c.x - origin.x, dz = c.z - origin.z; const d = Math.hypot(dx, dz);
+      const reach = sk.range + (dm.scale > 1.2 ? dm.scale * 2 : 0);
+      if (d > reach) continue;
+      if (d > 1.6 && (dx * dx0 + dz * dz0) / d < cosArc) continue;
+      const nx = d > 0.05 ? dx / d : dx0, nz = d > 0.05 ? dz / d : dz0;
+      const fall = d < 8 ? 1 : Math.max(0.55, 1 - (d - 8) / 40);
+      const r = this.applyHit(dm, { point: { x: c.x, y: c.y, z: c.z }, dir: { x: nx, y: 0.42, z: nz }, damage: sk.damage * fall, impulse: sk.impulse * fall, up: sk.up * fall, radius: 1.0, source: 'heroFinisher', fromX: origin.x, fromZ: origin.z, alertRadius: 24, alwaysTopple: true, noCrit: true });
+      hits++; ko = ko || r.ko;
+    }
+    for (const dn of this.dinos) {
+      if (!dn.alive || dn.state === 'pen') continue;
+      const dx = dn.x - origin.x, dz = dn.z - origin.z, d = Math.hypot(dx, dz);
+      const reach = sk.range + 0.9 * dn.scale;
+      if (d > reach) continue;
+      if (d > 1.6 && (dx * dx0 + dz * dz0) / d < cosArc) continue;
+      const nx = d > 0.05 ? dx / d : dx0, nz = d > 0.05 ? dz / d : dz0;
+      this.damageDino(dn, sk.dinoDamage, { source: 'heroFinisher', x: dn.x, y: 1.2 * dn.scale, z: dn.z });
+      const nr = resolveCircle(dn.x + nx * sk.dinoPush * dn.scale, dn.z + nz * sk.dinoPush * dn.scale, Math.max(0.5, 0.85 * dn.scale), this.obstacles, this.stage.halfX - 2, this.stage.halfZ - 2);
+      dn.x = nr.x; dn.z = nr.z; hits++;
+    }
+    for (const pet of this.pets) {
+      if (!pet.alive) continue; const dx = pet.x - origin.x, dz = pet.z - origin.z, d = Math.hypot(dx, dz) - (pet.bodyR || 5.4) * 0.8; if (d > sk.range) continue;
+      if (d > 1.6 && (dx * dx0 + dz * dz0) / Math.max(0.01, Math.hypot(dx, dz)) < cosArc) continue;
+      this.damagePet(pet, sk.petDamage, { source: 'heroFinisher' }); hits++;
+    }
+    for (const b of this.breakables) {
+      if (!b.alive) continue; const dx = b.x - origin.x, dz = b.z - origin.z, d = Math.hypot(dx, dz);
+      if (d > sk.range + b.radius * 0.6) continue;
+      if (d > 1.6 && (dx * dx0 + dz * dz0) / d < cosArc) continue;
+      if (this.damageBreakable(b, sk.breakDmg, dx, dz, 'heroFinisher')) broke++;
+    }
+    // 도시 건물 파괴 — 원뿔 범위 안의 건물(상자에서 가장 가까운 점 기준)이 무너진다
+    const bs = this.layout.cityBuildings || [];
+    for (let i = 0; i < bs.length; i++) {
+      if (this.destroyedBuildings.has(i)) continue;
+      const b = bs[i];
+      const nx0 = clamp(origin.x, b.x - b.hw, b.x + b.hw), nz0 = clamp(origin.z, b.z - b.hd, b.z + b.hd);
+      const dx = nx0 - origin.x, dz = nz0 - origin.z, d = Math.hypot(dx, dz);
+      if (d > sk.range) continue;
+      if (d > 1.6 && (dx * dx0 + dz * dz0) / d < cosArc) continue;
+      if (this.destroyBuilding(i)) buildings++;
+    }
+    this.events.push({ type: 'heroSkill', skill: 'heroFinisher', phase: 'hit', x: origin.x, y: origin.y, z: origin.z, yaw: h.facing, dirX: dx0, dirZ: dz0, range: sk.range, halfArc: sk.halfArc, hits, ko, broke, buildings });
+    h.hits = (h.hits || 0) + hits; h.ko = h.ko || ko;
+    return hits;
+  }
+  destroyBuilding(i) {
+    const bs = this.layout.cityBuildings || []; const b = bs[i];
+    if (!b || this.destroyedBuildings.has(i)) return false;
+    this.destroyedBuildings.add(i);
+    if (b.obs) b.obs.enabled = false;
+    this._gainCoins(30, b.x, b.h, b.z);
+    this.events.push({ type: 'buildingDestroyed', index: i, x: b.x, z: b.z, hw: b.hw, hd: b.hd, h: b.h, hh: b.h, color: b.color, seed: b.seed });
+    return true;
+  }
+  _restoreBuildings() {
+    if (!this.destroyedBuildings || !this.destroyedBuildings.size) return 0;
+    const bs = (this.layout && this.layout.cityBuildings) || [];
+    const idx = [...this.destroyedBuildings];
+    for (const i of idx) { const b = bs[i]; if (b && b.obs) b.obs.enabled = true; }
+    this.destroyedBuildings.clear();
+    this.events.push({ type: 'buildingsRestored', indices: idx });
+    return idx.length;
+  }
+  // 눈 레이저 — 카메라 조준 방향의 광선 위 대상(더미·경찰·공룡·장갑·파괴물)을 태우고 밀어낸다 (tick마다 묶어서 피해)
+  heroLaserTick(origin, dir, dt) {
+    const h = this.hero;
+    if (!h.on || !h.laserOn) return { hits: 0, end: null, ticked: false };
+    const sk = HERO_SKILL_BY_ID.heroLaser;
+    const o = origin || { x: this.player.x, y: this.player.y + 1.62, z: this.player.z };
+    let dx = dir.x, dy = dir.y || 0, dz = dir.z; const dl = Math.hypot(dx, dy, dz) || 1; dx /= dl; dy /= dl; dz /= dl;
+    const maxR = sk.range;
+    let end = { x: o.x + dx * maxR, y: o.y + dy * maxR, z: o.z + dz * maxR };
+    if (dy < -1e-4) { const tG = -o.y / dy; if (tG > 0 && tG < maxR) end = { x: o.x + dx * tG, y: 0.03, z: o.z + dz * tG }; }
+    const rayT = (px, py, pz, r) => { const ox = px - o.x, oy = py - o.y, oz = pz - o.z; const tt = ox * dx + oy * dy + oz * dz; if (tt < 0.25 || tt > maxR) return -1; const cx = ox - dx * tt, cy = oy - dy * tt, cz = oz - dz * tt; const d2 = cx * cx + cy * cy + cz * cz; return d2 <= r * r ? tt : -1; };
+    let hits = 0, bestT = Infinity, bestPt = null;
+    const hitList = [];
+    for (const dm of this.allHumans()) {
+      if (!dm.alive || dm.beingEaten || dm.heldByDino) continue;
+      let bt = -1, bn = null;
+      for (const n of dm.rd.nodes) { const tt = rayT(n.x, n.y, n.z, 0.52); if (tt >= 0 && (bt < 0 || tt < bt)) { bt = tt; bn = n; } }
+      if (bt < 0) continue;
+      hits++; hitList.push({ kind: 'human', dm, t: bt, node: bn });
+      if (bt < bestT) { bestT = bt; bestPt = { x: bn.x, y: bn.y, z: bn.z }; }
+    }
+    for (const dn of this.dinos) {
+      if (!dn.alive || dn.state === 'pen' || dn.state === 'dead') continue;
+      const tt = rayT(dn.x, 0.9 * dn.scale, dn.z, 1.0 * dn.scale);
+      if (tt < 0) continue;
+      hits++; hitList.push({ kind: 'dino', dn, t: tt });
+      if (tt < bestT) { bestT = tt; bestPt = { x: o.x + dx * tt, y: o.y + dy * tt, z: o.z + dz * tt }; }
+    }
+    for (const pet of this.pets) {
+      if (!pet.alive) continue; const tt = rayT(pet.x, (pet.height || 12) * 0.5, pet.z, (pet.bodyR || 5.4) * 0.9);
+      if (tt < 0) continue; hits++; hitList.push({ kind: 'pet', pet, t: tt }); if (tt < bestT) { bestT = tt; bestPt = { x: o.x + dx * tt, y: o.y + dy * tt, z: o.z + dz * tt }; }
+    }
+    for (const b of this.breakables) {
+      if (!b.alive) continue; const tt = rayT(b.x, b.height * 0.5, b.z, Math.max(0.7, b.radius));
+      if (tt < 0) continue; hits++; hitList.push({ kind: 'break', b, t: tt }); if (tt < bestT) { bestT = tt; bestPt = { x: o.x + dx * tt, y: o.y + dy * tt, z: o.z + dz * tt }; }
+    }
+    if (bestPt) end = bestPt;
+    // 타격은 tick 간격으로 묶어서 피해·콤보 이벤트가 매 프레임 쏟아지지 않게 한다
+    h.laserT += dt;
+    let ticked = false;
+    if (h.laserT >= sk.tick) {
+      const step = h.laserT; h.laserT = 0; ticked = true;
+      const wdt = Math.min(step, 0.2);
+      for (const hl of hitList) {
+        if (hl.kind === 'human') {
+          const bn = hl.node;
+          this.applyHit(hl.dm, { point: { x: bn.x, y: bn.y, z: bn.z }, dir: { x: dx, y: Math.max(0.12, dy + 0.3), z: dz }, damage: sk.dps * wdt, impulse: sk.push, up: 0.6, radius: 0.5, source: 'heroLaser', fromX: o.x, fromZ: o.z, alertRadius: 0, noCrit: true });
+          hl.dm.burning = Math.max(hl.dm.burning || 0, sk.burn);
+        } else if (hl.kind === 'dino') {
+          this.damageDino(hl.dn, sk.dinoDps * wdt, { source: 'heroLaser', x: hl.dn.x, y: 1.1 * hl.dn.scale, z: hl.dn.z });
+        } else if (hl.kind === 'pet') {
+          this.damagePet(hl.pet, sk.petDps * wdt, { source: 'heroLaser' });
+        } else if (hl.kind === 'break') {
+          this.damageBreakable(hl.b, sk.breakDps * wdt, dx, dz, 'heroLaser');
+        }
+      }
+      this.events.push({ type: 'heroSkill', skill: 'heroLaser', phase: 'tick', x: end.x, y: end.y, z: end.z, fromX: o.x, fromY: o.y, fromZ: o.z, hits, ticked: true });
+    }
+    return { hits, end, ticked, from: o };
   }
 
   // ── 범위 폭발 ────────────────────────────────────────────────
@@ -3280,8 +3738,8 @@ export class Sandbox {
         if (dn.waitT <= 0 || Math.hypot(dn.tx - dn.x, dn.tz - dn.z) < 0.6) {
           dn.waitT = 1.5 + this.rng() * 2.5;
           const pen = this.layout.pens[dn.penIdx];
-          // D-렉스처럼 유난히 큰 공룡(scale 1.3+)은 우리 벽을 뚫지 않게 중앙 부근만 배회
-          const big = dn.scale >= 1.25;
+          // D-렉스·v12 사르코수쿠스·티타노보아처럼 아주 큰/긴 공룡은 우리 벽을 뚫지 않게 중앙 부근만 배회
+          const big = dn.scale >= 1.25 || (dn.sp && dn.sp.longBody);
           dn.tx = pen.cx + (this.rng() * 2 - 1) * (big ? 3.0 : 6); dn.tz = pen.cz + (this.rng() * 2 - 1) * (big ? 2.0 : 5);
         }
         const bx = dn.x, bz = dn.z;
@@ -3753,6 +4211,7 @@ export class Sandbox {
     }
 
     this._updateHazards(dt);
+    this._updateHero(dt); // v12: 히어로 스킬 시퀀스(공중 콤보·차징 등) — 플레이어 위치를 먼저 갱신
     this._updatePlayer(dt);
     this._updateAI(dt);
     // ── v6: 특수 인물 · 헬기 · 지명수배 · 공룡 · 열쇠 ──

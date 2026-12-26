@@ -3,7 +3,8 @@ import {
   WEAPONS, WEAPON_BY_ID, WEAPON_IDS, WEAPON_CATS, SKINS, SKIN_IDS, STAGES, STAGE_IDS,
   PART_ORDER, PART_LABEL, PART_STATE_LABEL, comboMult, SLOT_COUNT, isRangedWeapon, isGunWeapon, isDroppableWeapon,
   PLAYER_SKIN_PARTS, PLAYER_SKIN_PALETTE, HAT_STYLES, defaultPlayerSkin, sanitizePlayerSkin,
-} from './config.js?v=11';
+  HERO_SKILL_BY_ID,
+} from './config.js?v=12';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -43,6 +44,10 @@ export class UI {
       partyStatus: $('party-status'), partyRoom: $('party-room'), partyCode: $('party-code'), partyCopy: $('party-copy'),
       partyCount: $('party-count'), partyPlayers: $('party-players'), partyHostBtn: $('party-host'), partyJoinBtn: $('party-join'),
       partyCodeInput: $('party-code-input'), partyLeaveBtn: $('party-leave'),
+      heroBar: $('hero-bar'), heroState: $('hero-state'), heroBack: $('hero-back'),
+      heroFlyBtn: $('hero-fly-btn'), heroLaserBtn: $('hero-laser-btn'), heroFlyPad: $('hero-fly-pad'),
+      heroSkillBtns: [...document.querySelectorAll('#hero-bar .hero-skill')],
+      heroFlyUpBtn: document.querySelector('#hero-fly-pad [data-hero="heroFlyUp"]'), heroFlyDownBtn: document.querySelector('#hero-fly-pad [data-hero="heroFlyDown"]'),
     };
     this._scanSvg = {};
     for (const k of PART_ORDER) this._scanSvg[k] = $(SCAN_SVG[k]);
@@ -64,6 +69,24 @@ export class UI {
   }
 
   bind() {
+    // v12: 히어로 스킬 바 — 탭/홀드(눈 레이저·상승/하강) · 일반 복귀
+    {
+      const gl = this.game;
+      if (this.el.heroBack) this.el.heroBack.addEventListener('click', (e) => { e.stopPropagation(); gl.audio.ensure(); gl.audio.click(); gl.setHeroMode(false); });
+      for (const btn of this.el.heroSkillBtns) {
+        const id = btn.dataset.hero;
+        btn.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); try { btn.setPointerCapture(e.pointerId); } catch { /* ignore */ } gl.heroSkillDown(id); });
+        const end = (e) => { e.preventDefault(); e.stopPropagation(); gl.heroSkillUp(id); };
+        btn.addEventListener('pointerup', end); btn.addEventListener('pointercancel', end); btn.addEventListener('lostpointercapture', () => gl.heroSkillUp(id));
+        btn.addEventListener('contextmenu', (e) => e.preventDefault());
+      }
+      for (const [btn, id] of [[this.el.heroFlyUpBtn, 'heroFlyUp'], [this.el.heroFlyDownBtn, 'heroFlyDown']]) {
+        if (!btn) continue;
+        btn.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); try { btn.setPointerCapture(e.pointerId); } catch { /* ignore */ } gl.heroSkillDown(id); });
+        const end = (e) => { e.preventDefault(); e.stopPropagation(); gl.heroSkillUp(id); };
+        btn.addEventListener('pointerup', end); btn.addEventListener('pointercancel', end); btn.addEventListener('lostpointercapture', () => gl.heroSkillUp(id));
+      }
+    }
     const g = this.game;
     this.el.btnShop.addEventListener('click', () => { g.audio.ensure(); g.audio.uiOpen(); this.openShop(); });
     this.el.btnReset.addEventListener('click', () => { g.audio.ensure(); g.audio.click(); g.resetPark(); });
@@ -236,6 +259,19 @@ export class UI {
     btn.setAttribute('aria-pressed', show && g.ads ? 'true' : 'false');
   }
 
+  // v12: 히어로 스킬 바 표시·상태 (변신 중에만 표시)
+  refreshHeroBar() {
+    const g = this.game, sb = g.sandbox, bar = this.el.heroBar; if (!bar) return;
+    const on = !!(sb && sb.hero && sb.hero.on);
+    bar.classList.toggle('hidden', !on);
+    if (!on) return;
+    const fly = !!sb.hero.fly;
+    if (this.el.heroFlyBtn) this.el.heroFlyBtn.classList.toggle('on', fly);
+    if (this.el.heroLaserBtn) this.el.heroLaserBtn.classList.toggle('on', !!sb.hero.laserOn);
+    if (this.el.heroFlyPad) this.el.heroFlyPad.classList.toggle('hidden', !fly);
+    if (this.el.heroState) this.el.heroState.textContent = fly ? '🕊️ 비행 중 (Space/⬆ 상승 · Shift/⬇ 하강)' : (sb.hero.action ? '⚔️ 스킬 발동!' : '변신 중');
+  }
+
   // v9: 총 버리기 버튼 표시/상태 (총기를 들었을 때만)
   refreshDropButton() {
     const btn = this.el.btnDrop; if (!btn) return;
@@ -370,6 +406,7 @@ export class UI {
     this.applyCombo();
     this.refreshWanted();
     this.refreshDropButton();
+    this.refreshHeroBar();
     this._lastKeys = null;
     this.updateHp(true);
   }
@@ -487,6 +524,19 @@ export class UI {
         el.classList.toggle('cooling', frac > 0);
       }
     }
+    // v12: 히어로 스킬 쿨타임·상태 표시
+    if (this.el.heroBar && sb.hero && sb.hero.on) {
+      for (const btn of this.el.heroSkillBtns) {
+        const id = btn.dataset.hero; const sk = HERO_SKILL_BY_ID[id]; if (!sk) continue;
+        const cd = sb.hero.cds[id] || 0;
+        const frac = sk.cd > 0 ? Math.min(1, cd / sk.cd) : 0;
+        const key = Math.round(frac * 24);
+        if (this._last['hcd_' + id] !== key) { this._last['hcd_' + id] = key; btn.style.setProperty('--cd', `${Math.round(frac * 100)}%`); btn.classList.toggle('cooling', frac > 0.02); }
+      }
+      const fly = !!sb.hero.fly, las = !!sb.hero.laserOn;
+      const key = (fly ? 1 : 0) + (las ? 2 : 0) + (sb.hero.action ? 4 : 0);
+      if (this._last.heroState !== key) { this._last.heroState = key; this.refreshHeroBar(); }
+    } else if (this._last.heroState !== -1) { this._last.heroState = -1; this.refreshHeroBar(); }
     // 바디 스캔 패널 갱신
     if (this._scanOpen) {
       this._scanT -= dt;

@@ -11,7 +11,7 @@
 <meta name="theme-color" content="#7cc0f2" />
 <meta name="description" content="공원에서 움직이는 더미들을 17종 무기와 재해로 날려버리는 3인칭 3D 래그돌 샌드박스 게임." />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E💥%3C/text%3E%3C/svg%3E" />
-<link rel="stylesheet" href="./styles.css?v=11" />
+<link rel="stylesheet" href="./styles.css?v=12" />
 </head>
 <body>
 <div id="app">
@@ -118,7 +118,7 @@
 
   <!-- 힌트 -->
   <div id="hint" class="hidden"></div>
-  <div id="desk-hint">WASD 이동 · Space 점프 · 드래그 시점 · 클릭 공격 · 우클릭/Shift 조준 · 1~7 도구 · G 총 버리기 · V 스캔</div>
+  <div id="desk-hint">WASD 이동 · Space 점프 · 드래그 시점 · 클릭 공격 · 우클릭/Shift 조준 · 1~7 도구 · G 총 버리기 · V 스캔 · 히어로: Z X C F R T · B 복귀</div>
 
   <!-- v9: 거인 소환 버튼 -->
   <button id="btn-giant" class="giant-btn" aria-label="거인 소환" title="엄청 큰 거인 더미를 소환합니다 (최대 3마리)"><b>🗿</b><span>거인 소환</span></button>
@@ -145,6 +145,26 @@
 
   <!-- 하단 도구 바 -->
   <button id="btn-interact" class="interact-btn hidden" aria-label="우리 문 열기"><span id="interact-label">🚪 문 열기</span></button>
+  <!-- v12: 히어로 스킬 바 (히어로 알약으로 변신 중에만 표시) -->
+  <div id="hero-bar" class="hidden" aria-label="히어로 스킬">
+    <div class="hero-head">
+      <b>🦸 히어로</b>
+      <span id="hero-state">변신 중</span>
+      <button id="hero-back" aria-label="일반 복귀">🧪 일반 복귀 (B)</button>
+    </div>
+    <div class="hero-skills">
+      <button class="hero-skill" data-hero="heroPunch" aria-label="강력 펀치"><b>👊</b><span>강력 펀치</span><i>Z</i><em class="hcd"></em></button>
+      <button class="hero-skill" data-hero="heroCombo" aria-label="공중 콤보"><b>🌪️</b><span>공중 콤보</span><i>X</i><em class="hcd"></em></button>
+      <button class="hero-skill" data-hero="heroFly" id="hero-fly-btn" aria-label="날기"><b>🕊️</b><span>날기</span><i>C</i><em class="hcd"></em></button>
+      <button class="hero-skill" data-hero="heroLaser" id="hero-laser-btn" aria-label="눈 레이저"><b>👁️</b><span>눈 레이저</span><i>F</i><em class="hcd"></em></button>
+      <button class="hero-skill" data-hero="heroBarrage" aria-label="연속 펀치"><b>🥊</b><span>연속 펀치</span><i>R</i><em class="hcd"></em></button>
+      <button class="hero-skill" data-hero="heroFinisher" aria-label="진심 펀치"><b>💥</b><span>진심 펀치</span><i>T</i><em class="hcd"></em></button>
+    </div>
+    <div id="hero-fly-pad" class="hidden">
+      <button data-hero="heroFlyUp" aria-label="상승">⬆ 상승</button>
+      <button data-hero="heroFlyDown" aria-label="하강">⬇ 하강</button>
+    </div>
+  </div>
   <footer id="toolbar-wrap"><div id="toolbar"></div></footer>
 
   <!-- 상점/방/더미 시트 -->
@@ -258,6 +278,6 @@
     <div class="load-sub">공원 준비 중…</div>
   </div>
 </div>
-<script type="module" src="./src/main.js?v=11"></script>
+<script type="module" src="./src/main.js?v=12"></script>
 </body>
 </html>

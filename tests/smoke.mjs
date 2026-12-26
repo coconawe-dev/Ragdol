@@ -7,6 +7,7 @@ import {
   equipWeapon, unequipWeapon, defaultEquipped, SLOT_COUNT, RANGED_WEAPONS,
   coinGain, koReward, comboMult, SECURITY_KEY_DROP,
   DINO_SKILLS, DINO_SKILL_IDS, DINO_SKILL_COUNT, TELEPORT_ONLY_STAGES, GIANT, PET_DEFS,
+  DINO_SPECIES, HERO, HERO_SKILL_BY_ID, HERO_SKILL_IDS, isDroppableWeapon, isMeleeWeapon, isGunWeapon, isRangedWeapon,
 } from '../src/config.js';
 import { Ragdoll, STEP_DT, STAND_POSE, NODE_DEFS } from '../src/physics.js';
 import { Sandbox, RESPAWN_DELAY, CORPSE_TIME, LOD_FAR_DIST, LOD_FAR_INTERVAL, LOD_NEAR_DIST } from '../src/combat.js';
@@ -40,11 +41,11 @@ const hitPart = (sb, dm, part, damage, opts = {}) => {
 
 // ── 1. 설정 무결성 ──────────────────────────────────────────
 section('1. 설정 무결성');
-check(WEAPONS.length === 29 && new Set(WEAPON_IDS).size === WEAPONS.length, `도구 29종(v7 19종 + v8 신규 10종), ID 중복 없음`);
+check(WEAPONS.length === 30 && new Set(WEAPON_IDS).size === WEAPONS.length, `도구 30종(v7 19종 + v8 신규 10종 + v12 히어로 알약 1종), ID 중복 없음`);
 check(WEAPON_IDS.every((id) => WEAPON_BY_ID[id].emoji && WEAPON_BY_ID[id].name && WEAPON_BY_ID[id].desc && WEAPON_BY_ID[id].cooldown >= 0), '모든 도구에 이모지·이름·설명·쿨다운 존재');
 const requiredKinds = ['grab', 'instant', 'beam', 'projectile', 'place', 'sky', 'heal'];
 check(requiredKinds.every((k) => WEAPONS.some((w) => w.kind === k)), '7가지 도구 방식(grab/instant/beam/projectile/place/sky/heal) 모두 존재');
-check(FREE_WEAPONS.length === 5 && ['grab', 'punch', 'hammer', 'bat', 'medkit'].every((id) => FREE_WEAPONS.includes(id)), '기본 무료 도구 5종(잡기·펀치·망치·배트·구급상자)');
+check(FREE_WEAPONS.length === 6 && ['grab', 'punch', 'hammer', 'bat', 'medkit', 'hero_pill'].every((id) => FREE_WEAPONS.includes(id)), '기본 무료 도구 6종(잡기·펀치·망치·배트·구급상자·v12 히어로 알약)');
 check(WEAPON_BY_ID.katana && WEAPON_BY_ID.katana.kind === 'instant' && WEAPON_BY_ID.katana.price > 0, `🗡️ 카타나 추가 (가격 ${WEAPON_BY_ID.katana?.price})`);
 check(WEAPON_BY_ID.railgun && WEAPON_BY_ID.railgun.pierceRadius > 0 && WEAPON_BY_ID.railgun.hitscan, `🎯 스나이퍼 레일건 추가 (관통 반경 ${WEAPON_BY_ID.railgun?.pierceRadius})`);
 check(WEAPON_BY_ID.gun && WEAPON_BY_ID.gun.pellets === 8 && WEAPON_BY_ID.gun.spread > 0.05,
@@ -704,8 +705,8 @@ section('12. 맵·스킨 전환');
 section('13. 경제 · 세이브 호환');
 {
   const s = defaultSave();
-  check(s.v === SAVE_VERSION && s.coins === START_COINS && s.unlocked.length === 5 && s.skinsUnlocked.length === 2 && s.stage === 'park' && s.skin === 'crash', '기본 세이브: 공원 · 무료 도구 5종 · 시작 코인 150');
-  check(Array.isArray(s.equipped) && s.equipped.length === SLOT_COUNT && s.equipped.join() === 'grab,punch,hammer,bat,medkit,,' && s.slot === 0 && s.showNumbers === true,
+  check(s.v === SAVE_VERSION && s.coins === START_COINS && s.unlocked.length === 6 && s.skinsUnlocked.length === 2 && s.stage === 'park' && s.skin === 'crash', '기본 세이브: 공원 · 무료 도구 6종(v12 히어로 알약 포함) · 시작 코인 150');
+  check(Array.isArray(s.equipped) && s.equipped.length === SLOT_COUNT && s.equipped.join() === 'grab,punch,hammer,bat,medkit,hero_pill,' && s.slot === 0 && s.showNumbers === true,
     `🂱 7칸 인벤토리 기본 장착 [${s.equipped.join(', ')}] · slot ${s.slot} · 숫자 표시 ${s.showNumbers}`);
   let r = buyWeapon(s, 'meteor');
   check(!r.ok && r.reason === 'poor' && r.need === WEAPON_BY_ID.meteor.price - START_COINS, `코인 부족 구매 거부 (부족 ${r.need})`);
@@ -729,20 +730,25 @@ section('13. 경제 · 세이브 호환');
   const legacy = sanitizeSave(JSON.stringify({ v: 1, coins: 777, unlocked: ['punch', 'hammer', 'bat', 'grab', 'meteor'], skinsUnlocked: ['crash', 'wood', 'gold'], skin: 'gold', stage: 'lab', kills: 12, totalDamage: 999, bestCombo: 9, mute: false, seenHint: true }));
   check(legacy.stage === 'park' && legacy.coins === 777 && legacy.unlocked.includes('meteor') && legacy.skinsUnlocked.includes('gold') && legacy.skin === 'gold' && legacy.kills === 12, 'v1 세이브 → 공원 이전 · 코인/해금/스킨/처치 수 유지');
   check(legacy.unlocked.includes('medkit'), 'v1 세이브에도 새 무료 도구(구급상자) 자동 지급');
-  check(legacy.equipped.length === SLOT_COUNT && legacy.equipped.join() === 'grab,punch,hammer,bat,meteor,medkit,' && legacy.equipped.every((id) => id === null || legacy.unlocked.includes(id)) && legacy.showNumbers === true,
+  check(legacy.equipped.length === SLOT_COUNT && legacy.equipped.join() === 'grab,punch,hammer,bat,meteor,medkit,hero_pill' && legacy.equipped.every((id) => id === null || legacy.unlocked.includes(id)) && legacy.showNumbers === true,
     `구 세이브 마이그레이션: 7칸으로 확장·보유 도구로 빈 칸 채움 [${legacy.equipped.join(', ')}] · 숫자 표시 기본 ON`);
   // v8 이전 4칸 equipped 세이브 → 앞 4칸 유지 + 남은 3칸 자동 채움
   const v8 = sanitizeSave({ v: 2, equipped: ['grab', 'punch', 'hammer', 'bat'], unlocked: ['grab', 'punch', 'hammer', 'bat', 'medkit', 'ar'], slot: 2 });
   check(v8.equipped.length === 7 && v8.equipped.slice(0, 4).join() === 'grab,punch,hammer,bat' && v8.equipped[4] === 'ar' && v8.equipped[5] === 'medkit' && v8.slot === 2,
     `4칸 → 7칸 마이그레이션: 기존 4칸 유지 + 남은 2칸 자동 장착 [${v8.equipped.join(', ')}]`);
-  // 이미 7칸짜리면 사용자가 비운 빈 칸(null)은 그대로 둔다
-  const kept = sanitizeSave({ v: 2, equipped: ['grab', null, 'hammer', null, null, 'katana', null], unlocked: ['grab', 'hammer', 'katana', 'medkit'], slot: 0 });
-  check(kept.equipped.length === 7 && kept.equipped[1] === null && kept.equipped[5] === 'katana' && kept.equipped[6] === null, '7칸 세이브의 사용자가 비운 빈 칸 유지');
+  // 이미 7칸짜리면 사용자가 비운 빈 칸(null)은 그대로 둔다 (v12 히어로 알약까지 가진 세이브)
+  const kept = sanitizeSave({ v: 2, equipped: ['grab', null, 'hammer', null, null, 'katana', null], unlocked: ['grab', 'hammer', 'katana', 'medkit', 'hero_pill'], slot: 0 });
+  check(kept.equipped.length === 7 && kept.equipped[1] === null && kept.equipped[5] === 'katana' && kept.equipped[6] === null, '7칸 세이브의 사용자가 비운 빈 칸 유지 (v12 세이브)');
+  // v12: 구버전 세이브(히어로 알약 없음) → 빈 칸에 히어로 알약 자동 장착
+  const pre12 = sanitizeSave({ v: 2, equipped: ['grab', 'punch', 'hammer', 'bat', 'medkit', null, null], unlocked: ['grab', 'punch', 'hammer', 'bat', 'medkit'], slot: 0 });
+  check(pre12.unlocked.includes('hero_pill') && pre12.equipped[5] === 'hero_pill' && pre12.equipped[6] === null, `v12 마이그레이션: 구버전 세이브 빈 칸에 히어로 알약 자동 장착 [${pre12.equipped.join(', ')}]`);
+  const pre12Full = sanitizeSave({ v: 2, equipped: ['grab', 'punch', 'hammer', 'bat', 'medkit', 'katana', 'railgun'], unlocked: ['grab', 'punch', 'hammer', 'bat', 'medkit', 'katana', 'railgun'], slot: 0 });
+  check(pre12Full.unlocked.includes('hero_pill') && pre12Full.equipped.join() === 'grab,punch,hammer,bat,medkit,katana,railgun', '7칸 꽉 찬 구버전 세이브: 히어로 알약은 보유만 · 장착은 그대로');
   const badEq = sanitizeSave({ v: 2, unlocked: ['punch', 'katana'], equipped: ['katana', 'katana', 'hack', null], slot: 9, showNumbers: false });
   check(badEq.equipped.filter((x) => x === 'katana').length === 1 && badEq.equipped.every((id) => id === null || badEq.unlocked.includes(id)) && badEq.showNumbers === false && badEq.slot <= 6,
     `잘못된 equipped 보정 [${badEq.equipped.map((x) => x || '∅').join(', ')}] · showNumbers ${badEq.showNumbers}`);
   const bad = sanitizeSave('{broken json');
-  check(bad.coins === START_COINS && bad.unlocked.length === 5 && bad.stage === 'park', '깨진 JSON → 공원 기본값 복구');
+  check(bad.coins === START_COINS && bad.unlocked.length === 6 && bad.stage === 'park', '깨진 JSON → 공원 기본값 복구');
   const old = sanitizeSave({ v: 2, coins: -50, unlocked: ['punch', 'hackme', 42], skinsUnlocked: ['robot', 'alien'], skin: 'robot', stage: 'moon', kills: 'NaN', totalDamage: 1e99 });
   check(old.coins === 0 && old.unlocked.includes('hammer') && !old.unlocked.includes('hackme') && old.skin === 'robot' && old.stage === 'park' && old.kills === 0, 'v2 이상한 값 보정 · 알 수 없는 맵 → 공원');
   const str = sanitizeSave('{"v":2,"coins":"777","unlocked":["meteor"],"stage":"arena"}');
@@ -770,6 +776,7 @@ section('13. 경제 · 세이브 호환');
   const s = defaultSave();
   check(SLOT_COUNT === 7, '🂱 인벤토리 7칸(SLOT_COUNT 7)');
   s.coins = 5000;
+  unequipWeapon(s, 5); // v12: 5번 칸의 히어로 알약을 비워 기존 빈 칸 시나리오 유지
   let r = buyWeapon(s, 'katana');
   check(r.ok && r.equippedSlot === 5 && s.equipped.join() === 'grab,punch,hammer,bat,medkit,katana,' && s.unlocked.includes('katana'), '🂱 빈 칸(6번) 있는 상태에서 카타나 구매 → 자동 장착');
   r = buyWeapon(s, 'railgun');
@@ -1025,13 +1032,13 @@ section('18. 🏙️ 독립 도시 스테이지(순간이동 전용) · 🦖 쥬
   check(LC.citySpawns.length >= 30 && LC.cityWaypoints.length >= 30, `도시 사람 스폰 지점 ${LC.citySpawns.length} · 웨이포인트 ${LC.cityWaypoints.length}`);
   check(L.cityBuildings.length === 0 && L.cityLamps.length === 0 && L.signals.length === 0 && STAGES.city.cityStage === true && TELEPORT_ONLY_STAGES.includes('city') && TELEPORT_ONLY_STAGES.includes('giant_house'),
     '공원에는 도시 구역이 없다 — 도시·거인의 집은 완전히 분리된 독립 맵(맵 선택/순간이동으로만 이동)');
-  check(L.pens.length === 10 && L.gates.length === 10 && L.gates.filter((g) => g.locked).map((g) => g.penIdx).join() === '8,9', '쥬라기 공원 우리 10개 · 잠긴 우리 2개(인도미누스 렉스 pen8 · D-렉스 pen9)');
+  check(L.pens.length === 12 && L.gates.length === 12 && L.gates.filter((g) => g.locked).map((g) => g.penIdx).join() === '8,9', '쥬라기 공원 우리 12개(v12 사르코수쿠스·티타노보아 추가) · 잠긴 우리 2개(인도미누스 렉스 pen8 · D-렉스 pen9)');
   check(L.gates.every((g) => g.x >= -259 && g.x <= -175 && Math.abs(g.z) <= 175 && g.width >= 3 && g.width <= 8) && L.pens.every((p) => p.x0 >= -259 && p.x1 <= -182 && Math.abs(p.z0) <= 170 && Math.abs(p.z1) <= 170),
     `쥬라기 우리·게이트 10개가 확대된 서쪽 구역(-259..-175m)에 정확히 위치 (pen0 게이트 x ${L.gates[0].x}m · 폭 ${L.gates[0].width}m · 북쪽 우리 z ${L.pens[9].z0}..${L.pens[9].z1})`);
   const sb = new Sandbox({ seed: 20261225 });
   const city = sb.dummies.filter((d) => d.city), park = sb.dummies.filter((d) => !d.city);
   check(park.length === STAGES.park.dummyCount && city.length === STAGES.park.cityPeople && park.every((d) => Math.abs(d.ai.x) <= 175 && Math.abs(d.ai.z) <= 175), `공원 더미 ${park.length}마리 전부 공원(±175m) 안 · 도시 사람 ${city.length}명 (공원에 도시 없음)`);
-  check(sb.dinos.length === 13 && ['trex', 'spino', 'raptor', 'baryonyx', 'carno', 'giga', 'allo', 'dilo', 'indominus', 'drex'].every((id) => sb.dinos.some((d) => d.speciesId === id)), `육식공룡 10종 ${sb.dinos.length}마리 (랩터 군단 4마리 무리)`);
+  check(sb.dinos.length === 15 && ['trex', 'spino', 'raptor', 'baryonyx', 'carno', 'giga', 'allo', 'dilo', 'indominus', 'drex', 'sarcosuchus', 'titanoboa'].every((id) => sb.dinos.some((d) => d.speciesId === id)), `공룡·선사시대 포식자 12종 ${sb.dinos.length}마리 (랩터 군단 4마리 무리 + v12 사르코수쿠스·티타노보아)`);
   check(sb.agents.filter((a) => a.kind === 'security').length === 4, '쥬라기 공원 보안요원 4명 배치');
   // 건물 상자 충돌: 독립 도시 맵 건물 중심에 있으면 밖으로 밀려남
   const b = LC.cityBuildings[0];
@@ -1383,7 +1390,7 @@ section('25. v9 — 도망 AI · 더미끼리 싸우기 · 총 줍기 · 공룡 
   check(evP.some((e) => e.type === 'weaponPickupPlayer') && sbW2.droppedWeapons.length === 0, '🙋 플레이어가 다가가 버린 총을 다시 주움');
   // (5) 공룡 HP — 모든 공룡에 hp, 피격 시 감소, 0이면 쓰러져 사망
   const sbH = new Sandbox({ seed: 96 });
-  check(sbH.dinos.length === 13 && sbH.dinos.every((d) => d.hp === d.maxHp && d.hp > 0 && d.alive), '🦖 모든 공룡(13마리) 최대 HP 보유');
+  check(sbH.dinos.length === 15 && sbH.dinos.every((d) => d.hp === d.maxHp && d.hp > 0 && d.alive), '🦖 모든 공룡·포식자(15마리) 최대 HP 보유');
   const hpBySp = Object.fromEntries(Object.entries(Object.fromEntries(sbH.dinos.map((d) => [d.speciesId, d.maxHp]))));
   check(hpBySp.raptor === 360 && hpBySp.dilo === 520 && hpBySp.baryonyx === 900 && hpBySp.carno === 980 && hpBySp.allo === 1050 && hpBySp.trex === 2100 && hpBySp.spino === 1950 && hpBySp.giga === 1800 && hpBySp.indominus === 3600 && hpBySp.drex === 5500,
     `🦖 공룡 종별 HP 상향 밸런스 (v10: 랩터 ${hpBySp.raptor} · 딜로 ${hpBySp.dilo} · 바리오 ${hpBySp.baryonyx} · 카르노 ${hpBySp.carno} · 알로 ${hpBySp.allo} · 기가 ${hpBySp.giga} · 스피노 ${hpBySp.spino} · 티라노 ${hpBySp.trex} · 인도미누스 ${hpBySp.indominus} · D-렉스 ${hpBySp.drex})`);
@@ -1522,10 +1529,11 @@ section('25. v9 — 도망 AI · 더미끼리 싸우기 · 총 줍기 · 공룡 
 // ── 21. v10: 공룡 10종 고유 스킬(초강력 넉백) ──────────────────
 section('21. 🦖 v10 공룡 10종 고유 스킬 — 쿨타임 · 초강력 넉백 · D-렉스 잡고 던지기');
 {
-  check(DINO_SKILL_COUNT === 10 && new Set(DINO_SKILL_IDS).size === 10, `공룡 10종 모두 고유 스킬 보유 (${DINO_SKILL_IDS.join(', ')})`);
+  check(DINO_SKILL_COUNT === 12 && new Set(DINO_SKILL_IDS).size === 12, `공룡·포식자 12종 모두 고유 스킬 보유 (${DINO_SKILL_IDS.join(', ')})`);
   const expect = {
     trex: 'tailSweep', spino: 'clawSwipe', raptor: 'leapKick', baryonyx: 'clawSweep', carno: 'hornCharge',
     giga: 'headbutt', allo: 'clawSlam', dilo: 'frillRush', indominus: 'punch', drex: 'grabThrow',
+    sarcosuchus: 'deathRoll', titanoboa: 'constrictFling',
   };
   check(Object.entries(expect).every(([id, sk]) => DINO_SKILLS[id] && DINO_SKILLS[id].id === sk), '종별 스킬 매핑: 티라노=꼬리 치기 · 스피노=발톱 할퀴기 · 기가노토=박치기 · 인도미누스=펀치 · D-렉스=잡고 던지기 외 5종');
   const skAll = Object.values(DINO_SKILLS);
@@ -1904,6 +1912,355 @@ section('24. 🚓 v11 — 공원 경찰 출동 토글 · 거인 ×20 · 거대 �
   const cj = copJ.rd.node('chest');
   sbJ.applyHit(copJ, { point: { x: cj.x, y: cj.y, z: cj.z }, dir: { x: 0, y: 0, z: 1 }, damage: 6, impulse: 2, up: 0.5, radius: 0.3, source: 'pistol', noCrit: true });
   check(copJ.rd.state === 'kin' && copJ.joltT > 0 && !!sbJ._joltOf(copJ), `👮 경찰 NPC도 약한 피격에 흔들림 활성 (joltT ${copJ.joltT.toFixed(2)}s)`);
+}
+
+
+// ── 30. v12: 🐊 사르코수쿠스 · 🐍 티타노보아 — 정의·우리 배치·스킬·포식 ──────────────
+section('30. 🐊 v12 사르코수쿠스 · 🐍 티타노보아 — 외형 정의 · 우리 배치 · 고유 스킬 · 포식');
+{
+  const spS = DINO_SPECIES.find((x) => x.id === 'sarcosuchus'), spT = DINO_SPECIES.find((x) => x.id === 'titanoboa');
+  check(!!spS && spS.name === '사르코수쿠스' && spS.feature === 'croco' && spS.hp === 1850 && spS.emoji === '🐊', `🐊 사르코수쿠스 정의 (${spS?.name} · HP ${spS?.hp} · feature ${spS?.feature})`);
+  check(!!spT && spT.name === '티타노보아' && spT.feature === 'boa' && spT.hp === 1750 && spT.emoji === '🐍', `🐍 티타노보아 정의 (${spT?.name} · HP ${spT?.hp} · feature ${spT?.feature})`);
+  check(spS.skill.id === 'deathRoll' && spS.skill.kind === 'aoe' && spS.skill.cd >= 4.5 && spS.skill.cd <= 6.5 && spS.skill.impulse >= 60 && spS.skill.sound === 'roll',
+    `🐊 사르코수쿠스 고유 스킬 "${spS.skill.name}" (${spS.skill.id}) — 광역 360° · 쿨 ${spS.skill.cd}s · 임펄스 ${spS.skill.impulse} · 전용 저음 '${spS.skill.sound}'`);
+  check(spT.skill.id === 'constrictFling' && spT.skill.kind === 'aoe' && spT.skill.cd >= 4.5 && spT.skill.cd <= 6.5 && spT.skill.impulse >= 60 && spT.skill.sound === 'whip',
+    `🐍 티타노보아 고유 스킬 "${spT.skill.name}" (${spT.skill.id}) — 광역 360° · 쿨 ${spT.skill.cd}s · 임펄스 ${spT.skill.impulse} · 전용 저음 '${spT.skill.sound}'`);
+  check(spS.longBody === true && spT.longBody === true && DINO_SKILLS.sarcosuchus.id === 'deathRoll' && DINO_SKILLS.titanoboa.id === 'constrictFling', 'DINO_SKILLS 매핑에 사르코수쿠스·티타노보아 포함 · longBody(긴 몸) 표시');
+
+  // 우리 배치 — 서쪽 쥬라기 공원 남쪽 새 줄(pen 10 서쪽=사르코수쿠스, pen 11 동쪽=티타노보아)
+  const L = getLayout('park');
+  const p10 = L.pens[10], p11 = L.pens[11];
+  check(p10.speciesId === 'sarcosuchus' && p10.idx === 10 && !p10.west && false || (p10.speciesId === 'sarcosuchus' && p10.west === true && p11.speciesId === 'titanoboa' && p11.west === false),
+    `우리 배치: pen10=사르코수쿠스(서쪽 열) · pen11=티타노보아(동쪽 열)`);
+  check(L.gates[10].speciesId === 'sarcosuchus' && L.gates[11].speciesId === 'titanoboa' && !L.gates[10].locked && !L.gates[11].locked, '새 두 우리의 게이트(문 열기 가능 · 잠금 없음)');
+  const inJur = (p) => p.x0 >= -259 && p.x1 <= -182 && p.z0 >= -170 && p.z1 <= 170;
+  check(inJur(p10) && inJur(p11) && p10.z0 === 14 && p10.z1 === 42 && p11.z0 === 14 && p11.z1 === 42 && p10.x1 === -224 && p11.x0 === -217,
+    `새 우리 2개가 서쪽 쥬라기 구역(-259..-182m) · 입구 길 남쪽 z ${p10.z0}..${p10.z1}m에 정렬 (서쪽 ${p10.x0}..${p10.x1} · 동쪽 ${p11.x0}..${p11.x1})`);
+  let ov = 0;
+  for (let i = 0; i < L.pens.length; i++) for (let j = i + 1; j < L.pens.length; j++) { const a = L.pens[i], b = L.pens[j]; if (a.x0 < b.x1 && a.x1 > b.x0 && a.z0 < b.z1 && a.z1 > b.z0) ov++; }
+  check(ov === 0, `우리 12개 겹침 없음 (overlap ${ov})`);
+  const insidePen = (x, z) => L.pens.some((p) => x >= p.x0 && x <= p.x1 && z >= p.z0 && z <= p.z1);
+  check(L.guardSpawns.every((g) => !insidePen(g.x, g.z)) && L.guardWaypoints.every((g) => !insidePen(g.x, g.z)) && L.spawns.every((g) => !insidePen(g.x, g.z)),
+    `보안요원 스폰 ${L.guardSpawns.length} · 순찰 ${L.guardWaypoints.length} · 사람 스폰 ${L.spawns.length} 모두 우리 밖`);
+  const newPenObs = L.obstacles.filter((o) => (o.kind === 'fence' || o.kind === 'gate') && o.x >= -259 && o.x <= -182 && o.z >= 14 && o.z <= 42).length;
+  check(newPenObs >= 12, `새 우리 울타리·게이트 장애물 ${newPenObs}개로 둘러싸여 있음 (우리당 벽 5 + 게이트 1)`);
+
+  // 샌드박스: 공룡·포식자 15마리 (사르코수쿠스·티타노보아가 각자 우리 안에)
+  const sb = new Sandbox({ seed: 12 });
+  const ds = sb.dinos.find((d) => d.speciesId === 'sarcosuchus'), dtb = sb.dinos.find((d) => d.speciesId === 'titanoboa');
+  check(sb.dinos.length === 15 && ds && dtb && ds.penIdx === 10 && dtb.penIdx === 11 && ds.maxHp === 1850 && dtb.maxHp === 1750 && ds.state === 'pen' && dtb.state === 'pen',
+    `🐊🐍 사르코수쿠스(pen10 · HP ${ds?.maxHp}) · 티타노보아(pen11 · HP ${dtb?.maxHp}) 우리 안에서 시작 · 공룡 15마리`);
+  check(ds.x >= p10.x0 && ds.x <= p10.x1 && ds.z >= p10.z0 && ds.z <= p10.z1 && dtb.x >= p11.x0 && dtb.x <= p11.x1 && dtb.z >= p11.z0 && dtb.z <= p11.z1, '두 포식자 모두 배정된 우리 안 좌표에 위치');
+  // 우리 안 배회는 중앙 부근(긴 몸이 벽을 뚫지 않게) + 문 열면 탈출
+  check(ds.sp.longBody && dtb.sp.longBody && p10.x1 - p10.x0 === 35 && p10.z1 - p10.z0 === 28, '새 우리 내부 35m × 28m · 긴 몸(longBody) 중앙 배회 제한');
+  const r10 = sb.openGate(10);
+  check(r10.ok && r10.freed === 1 && sb.gates[10].open && ds.state === 'escape', '🐊 사르코수쿠스 우리 문 열기 → 탈출 시작');
+  let farOut = false;
+  for (let i = 0; i < 60 * 26; i++) { sb.step(1 / 60); if (ds.state === 'hunt' && ds.x > -215) { farOut = true; break; } }
+  check(farOut, `🐊 사르코수쿠스가 우리를 빠져나와 공원 입구까지 이동 (state ${ds.state} · x ${ds.x.toFixed(1)}, z ${ds.z.toFixed(1)})`);
+
+  // 고유 스킬 발동 (광역 초강력 넉백)
+  const skillCase = (species) => {
+    const s2 = new Sandbox({ seed: 511, autoRespawn: false });
+    s2.wanted.enabled = false;
+    const dn = s2.dinos.find((d) => d.speciesId === species);
+    for (const d of s2.dinos) if (d !== dn) d.state = 'pen';
+    for (const d of s2.dummies) { d.ai.x = 80; d.ai.z = 80; d.ai.state = 'idle'; d.ai.waitT = 99; writeHumanPose(d.rd, { x: 80, z: 80, yaw: 0 }); }
+    dn.state = 'hunt'; dn.x = -60; dn.z = -20; dn.skillCd = 0; dn.scanT = 0; dn.targetId = -1;
+    s2.player.x = 120; s2.player.z = 100;
+    const prey = [];
+    const offs = [[2.5, 0.2], [-2.4, 0.4], [0.2, -2.6]];
+    for (let i = 0; i < 3; i++) {
+      const p = s2.dummies[i];
+      p.ai.x = -60 + offs[i][0]; p.ai.z = -20 + offs[i][1]; p.ai.state = 'idle'; p.ai.waitT = 99; p.grace = 99; p.hp = 100; p.maxHp = 100;
+      writeHumanPose(p.rd, { x: p.ai.x, z: p.ai.z, yaw: 0 }); prey.push(p);
+    }
+    s2.drainEvents();
+    const evs = []; let maxSpeed = 0;
+    for (let i = 0; i < 60 * 3.0; i++) {
+      s2.step(1 / 60);
+      for (const e of s2.drainEvents()) if (e.type === 'dinoSkill') evs.push(e);
+      for (const p of prey) if (p.rd.state !== 'kin') for (const n of p.rd.nodes) { const v = Math.hypot(n.x - n.px, n.z - n.pz) * 120; if (v > maxSpeed) maxSpeed = v; }
+    }
+    return { s2, dn, prey, evs, maxSpeed };
+  };
+  {
+    const r = skillCase('sarcosuchus');
+    const hit = r.evs.find((e) => e.phase === 'hit' && e.skill === 'deathRoll');
+    check(!!hit && hit.hits >= 3 && hit.name === '데스 롤' && hit.sound === 'roll' && r.maxSpeed > 12 && r.prey.some((p) => Math.hypot(p.ai.x + 60, p.ai.z + 20) > 8 || !p.alive),
+      `🐊 사르코수쿠스 데스 롤 — 광역 ${hit ? hit.hits : 0}명 강타 · 최고 속도 ${r.maxSpeed.toFixed(1)}m/s · 초강력 넉백으로 멀리 날아감`);
+  }
+  {
+    const r = skillCase('titanoboa');
+    const hit = r.evs.find((e) => e.phase === 'hit' && e.skill === 'constrictFling');
+    check(!!hit && hit.hits >= 3 && hit.name === '휘감아 날리기' && hit.sound === 'whip' && r.maxSpeed > 12 && r.prey.some((p) => Math.hypot(p.ai.x + 60, p.ai.z + 20) > 8 || !p.alive),
+      `🐍 티타노보아 휘감아 날리기 — 광역 ${hit ? hit.hits : 0}명 강타 · 최고 속도 ${r.maxSpeed.toFixed(1)}m/s · 초강력 넉백으로 멀리 날아감`);
+  }
+  // 포식 (더미를 물어 흔들고 삼킴)
+  for (const [species, label] of [['sarcosuchus', '🐊 사르코수쿠스'], ['titanoboa', '🐍 티타노보아']]) {
+    const sE = new Sandbox({ seed: 97, autoRespawn: false });
+    sE.wanted.enabled = false;
+    const dn = sE.dinos.find((d) => d.speciesId === species);
+    for (const d of sE.dinos) if (d !== dn) d.state = 'pen';
+    dn.state = 'hunt';
+    const prey = sE.dummies[0];
+    prey.ai.x = -60; prey.ai.z = -10; prey.ai.state = 'idle'; prey.ai.waitT = 30; prey.hp = 10; prey.grace = 99;
+    dn.x = -57.6; dn.z = -10; dn.targetId = prey.id; dn.scanT = 99; dn.skillCd = 99;
+    let ate = false, didEat = false, didSwallow = false, minShrink = 1;
+    for (let i = 0; i < 60 * 12; i++) {
+      sE.step(1 / 60);
+      for (const e of sE.drainEvents()) { if (e.type === 'dinoEat' && e.id === dn.id) didEat = true; if (e.type === 'dinoSwallow' && e.id === dn.id) didSwallow = true; }
+      if (prey.beingEaten) { ate = true; minShrink = Math.min(minShrink, prey.eatShrink); }
+      if (didSwallow) break;
+    }
+    check(ate && didEat && didSwallow && minShrink < 0.3, `${label} 포식: 더미를 물어 흔들고(dinoEat) 입 안으로 빨아들여 삼킴(dinoSwallow · 최소 배율 ${minShrink.toFixed(2)})`);
+  }
+  // 공룡 공통 시스템 연결 — 피격·HP 감소·경찰 출동 규칙(탈출 시 지명수배)
+  {
+    const s3 = new Sandbox({ seed: 13 });
+    const d3 = s3.dinos.find((d) => d.speciesId === 'titanoboa');
+    const hp0 = d3.hp;
+    const dealt = s3.damageDino(d3, 120, { source: 'test' });
+    check(dealt === 120 && d3.hp === hp0 - 120 && d3.hitFlash > 0, `🐍 티타노보아 피격 반응 동일 (HP ${hp0} → ${d3.hp})`);
+    s3.wanted.enabled = true;
+  }
+}
+
+// ── 31. v12: 💊 히어로 알약 — 변신 · 이동/점프 상승 · 비행 · 스킬 6종 ─────────────
+section('31. 💊 v12 히어로 알약 — 변신 · 비행 · 스킬 6종(강력 펀치·공중 콤보·날기·눈 레이저·연속 펀치·진심 펀치)');
+{
+  check(WEAPON_BY_ID.hero_pill && WEAPON_BY_ID.hero_pill.kind === 'hero' && WEAPON_BY_ID.hero_pill.price === 0 && WEAPON_BY_ID.hero_pill.cat === 'special' && WEAPON_BY_ID.hero_pill.emoji === '💊' && FREE_WEAPONS.includes('hero_pill'),
+    `💊 히어로 알약(${WEAPON_BY_ID.hero_pill?.name}) — 무료 해금 가능 · 7칸 인벤토리 장착 가능 (${WEAPON_BY_ID.hero_pill?.kind})`);
+  check(!isDroppableWeapon('hero_pill') && !isMeleeWeapon('hero_pill') && !isGunWeapon('hero_pill') && !isRangedWeapon('hero_pill'), '히어로 알약은 버리기·총기·근접 무기 대상이 아님');
+  check(HERO_SKILL_IDS.length === 6 && HERO.skills.map((k) => k.id).join() === 'heroPunch,heroCombo,heroFly,heroLaser,heroBarrage,heroFinisher', `HERO 스킬 6종: ${HERO.skills.map((k) => k.name).join(' · ')}`);
+  const fin = HERO_SKILL_BY_ID.heroFinisher, fly = HERO_SKILL_BY_ID.heroFly, combo = HERO_SKILL_BY_ID.heroCombo, laser = HERO_SKILL_BY_ID.heroLaser, bar = HERO_SKILL_BY_ID.heroBarrage, pun = HERO_SKILL_BY_ID.heroPunch;
+  check(fin.cd >= 12 && fin.cd <= 15 && fin.range >= 20 && fin.halfArc > 0.4 && fin.impulse >= 80 && fin.breakDmg >= 150, `💥 진심 펀치: 쿨 ${fin.cd}s · 원뿔 반각 ${fin.halfArc}rad · 사거리 ${fin.range}m · 임펄스 ${fin.impulse} · 파괴력 ${fin.breakDmg}`);
+  check(fly.toggle === true && combo.height >= 18 && combo.height <= 28 && combo.slamRadius >= 6 && laser.range >= 50 && laser.dps >= 60 && bar.interval <= 0.1 && pun.impulse >= 60,
+    `스킬 수치: 비행 토글 · 공중 콤보 높이 ${combo.height}m/충격파 ${combo.slamRadius}m · 눈 레이저 ${laser.dps}dps/${laser.range}m · 연속 펀치 ${bar.interval}s 간격 · 강력 펀치 임펄스 ${pun.impulse}`);
+  check(HERO.speedMul > 1.4 && HERO.jumpVel > 10, `변신 능력치: 이동 ×${HERO.speedMul} · 점프 ${HERO.jumpVel} (기본 ${PLAYER.jumpVel})`);
+
+  // 변신 / 해제 상태
+  const sb = new Sandbox({ seed: 601, autoRespawn: false });
+  sb.wanted.enabled = false;
+  const pl = sb.player;
+  check(sb.hero.on === false && sb.hero.action === null, '기본은 일반 상태 (hero off)');
+  sb.setHero(true);
+  check(sb.hero.on === true, '💊 setHero(true) → 히어로 변신 ON');
+  // 이동속도 · 점프력 상승
+  const s1 = new Sandbox({ seed: 602, stage: 'city' }); s1.wanted.enabled = false;
+  const s2 = new Sandbox({ seed: 602, stage: 'city' }); s2.wanted.enabled = false; s2.setHero(true);
+  for (const s of [s1, s2]) { s.player.x = 0; s.player.z = 0; s.player.y = 0; s.player.vx = 0; s.player.vz = 0; s.setMoveInput(1, 0); }
+  for (let i = 0; i < 60 * 1.5; i++) { s1.step(1 / 60); s2.step(1 / 60); }
+  check(s2.player.x > s1.player.x * 1.4, `🏃 히어로 이동속도 상승 (일반 ${s1.player.x.toFixed(1)}m → 히어로 ${s2.player.x.toFixed(1)}m / 1.5초)`);
+  s1.requestJump(); s2.requestJump(); s1.step(1 / 60); s2.step(1 / 60);
+  check(s2.player.vy > s1.player.vy + 2.5 && s2.player.vy >= HERO.jumpVel - 0.5, `🦘 히어로 점프력 상승 (일반 vy ${s1.player.vy.toFixed(1)} → 히어로 ${s2.player.vy.toFixed(1)})`);
+
+  // ── 날기(비행): 중력 해제 · 상승·하강 · 해제 시 낙하 ──
+  s2.setHeroFlyInput(false, false);
+  const flyRes = s2.heroCast('heroFly', { x: 0, z: 1 });
+  check(flyRes.ok && flyRes.toggled === true && s2.hero.fly === true, '🕊️ 날기 스킬 → 비행 모드 ON');
+  s2.player.x = 0; s2.player.z = 0; s2.player.y = 6; s2.player.vy = 0; s2.setMoveInput(0, 0);
+  for (let i = 0; i < 60; i++) s2.step(1 / 60);
+  check(Math.abs(s2.player.y - 6) < 0.35, `🕊️ 비행 중 중력 해제 — 1초 지켜도 고도 유지 (y ${s2.player.y.toFixed(2)}m)`);
+  s2.setHeroFlyInput(true, false);
+  for (let i = 0; i < 45; i++) s2.step(1 / 60);
+  const yUp = s2.player.y;
+  check(yUp > 9, `⬆ 상승 입력 → 고도 상승 (6m → ${yUp.toFixed(1)}m)`);
+  s2.setHeroFlyInput(false, true);
+  for (let i = 0; i < 45; i++) s2.step(1 / 60);
+  check(s2.player.y < yUp - 2, `⬇ 하강 입력 → 고도 하강 (${yUp.toFixed(1)}m → ${s2.player.y.toFixed(1)}m)`);
+  s2.setHeroFlyInput(false, false);
+  s2.setMoveInput(1, 0);
+  for (let i = 0; i < 30; i++) s2.step(1 / 60);
+  check(s2.player.speed > 8, `🕊️ 비행 수평 이동 빠름 (${s2.player.speed.toFixed(1)}m/s > 일반 5.2)`);
+  s2.setMoveInput(0, 0); s2.hero.cds.heroFly = 0;
+  s2.heroCast('heroFly', { x: 0, z: 1 });
+  for (let i = 0; i < 90; i++) s2.step(1 / 60);
+  check(s2.hero.fly === false && s2.player.y === 0 && s2.player.onGround === true, `🕊️ 날기 다시 토글 → 비행 OFF · 중력 복귀 후 착지 (y ${s2.player.y})`);
+  s2.setHero(false);
+
+  // ── 헬퍼: 스테이지에 플레이어·더미 배치 ──
+  const stageCase = (stageId = 'park') => {
+    const s = new Sandbox({ seed: 603, autoRespawn: false, stage: stageId });
+    s.wanted.enabled = false;
+    for (const d of s.dummies) { d.ai.x = 120; d.ai.z = 120; d.ai.state = 'idle'; d.ai.waitT = 999; writeHumanPose(d.rd, { x: 120, z: 120, yaw: 0 }); }
+    s.setHero(true);
+    s.drainEvents();
+    return s;
+  };
+  const putDummy = (s, i, x, z, hp = 100) => {
+    const d = s.dummies[i]; d.alive = true; d.hp = d.maxHp = hp; d.grace = 99; d.ai.state = 'idle'; d.ai.waitT = 999;
+    d.rd.reset(x, z, 0, false); writeHumanPose(d.rd, { x, z, yaw: 0 }); d.ai.x = x; d.ai.z = z; return d;
+  };
+  const trackSpeed = (s, list, out) => { for (const d of list) if (d.rd.state !== 'kin') for (const n of d.rd.nodes) { const v = Math.hypot(n.x - n.px, n.y - n.py, n.z - n.pz) * 120; if (v > out.max) out.max = v; } };
+
+  // ── ① 강력 펀치 ──
+  {
+    const s = stageCase();
+    const BX = 8, BZ = 0; // 분수대(반지름 5.5m) 밖 광장 빈 공간
+    s.player.x = BX; s.player.z = BZ; s.player.y = 0; s.player.vx = 0; s.player.vz = 0;
+    const a = putDummy(s, 0, BX, BZ + 2.6), b = putDummy(s, 1, BX + 1.1, BZ + 2.4), c = putDummy(s, 2, BX, BZ - 3.0);
+    const cast = s.heroCast('heroPunch', { x: 0, z: 1 });
+    const evs = []; const mv = { max: 0 };
+    for (let i = 0; i < 60; i++) {
+      s.step(1 / 60);
+      for (const e of s.drainEvents()) if (e.type === 'heroSkill') evs.push(e);
+      trackSpeed(s, [a, b], mv);
+    }
+    const hit = evs.find((e) => e.phase === 'hit' && e.skill === 'heroPunch');
+    check(cast.ok && !!hit && hit.hits >= 2 && (a.hp < 100 || !a.alive) && (b.hp < 100 || !b.alive) && c.hp === 100,
+      `👊 강력 펀치 — 정면 부근 ${hit ? hit.hits : 0}명 강타 (a hp ${a.hp.toFixed(0)} · b hp ${b.hp.toFixed(0)}) · 뒤쪽 더미 c는 안 맞음 (hp ${c.hp})`);
+    check(mv.max > 14 && (Math.hypot(a.ai.x - BX, a.ai.z - BZ) > 6 || !a.alive), `👊 강력 펀치 초강력 넉백 — 최고 속도 ${mv.max.toFixed(1)}m/s · 멀리 날아감 (a ${Math.hypot(a.ai.x - BX, a.ai.z - BZ).toFixed(1)}m)`);
+    check(evs.some((e) => e.phase === 'charge') && s.hero.action === null, '👊 강력 펀치 차징(charge) → 강타(hit) → 종료 후 자세 복귀');
+    // 공룡 상대 피해 — 티라노를 바로 앞에 두고 강타
+    {
+      const s2 = stageCase();
+      s2.player.x = BX; s2.player.z = BZ; s2.player.y = 0; s2.player.vx = 0; s2.player.vz = 0;
+      const dn = s2.dinos.find((d) => d.speciesId === 'trex'); dn.state = 'hunt'; dn.x = BX; dn.z = BZ + 5.2; dn.skillCd = 99; dn.scanT = 99; dn.targetId = -1; dn.target = -1;
+      const hpDn = dn.hp;
+      s2.heroCast('heroPunch', { x: 0, z: 1 });
+      let evHit = null;
+      for (let i = 0; i < 40; i++) { s2.step(1 / 60); for (const e of s2.drainEvents()) if (e.type === 'heroSkill' && e.phase === 'hit') evHit = e; }
+      check(dn.hp < hpDn && !!evHit && evHit.hits >= 1, `👊 강력 펀치가 공룡에도 피해 (티라노 ${hpDn} → ${dn.hp.toFixed(0)} · 히트 ${evHit ? evHit.hits : 0})`);
+    }
+  }
+  // ── ② 공중 콤보 ──
+  {
+    const s = stageCase();
+    const BX = 8, BZ = 0;
+    s.player.x = BX; s.player.z = BZ; s.player.y = 0; s.player.vx = 0; s.player.vz = 0;
+    const tgt = putDummy(s, 0, BX, BZ + 2.6), near = putDummy(s, 1, BX + 1.5, BZ + 4.5);
+    const cast = s.heroCast('heroCombo', { x: 0, z: 1 });
+    check(cast.ok && cast.targetId === tgt.id, `🌪️ 공중 콤보 — 가장 가까운 더미를 움켜잡음 (targetId ${cast.targetId})`);
+    let maxY = 0, heldY = 0, maxHold = 0, maxSpd = 0, slammed = null, phased = [];
+    const mv = { max: 0 };
+    for (let i = 0; i < 60 * 2.4; i++) {
+      s.step(1 / 60);
+      maxY = Math.max(maxY, s.player.y);
+      if (tgt.heldByDino === -2) { heldY = Math.max(heldY, tgt.rd.center().y); maxHold = Math.max(maxHold, Math.hypot(tgt.rd.center().x - s.player.x, tgt.rd.center().z - s.player.z)); }
+      trackSpeed(s, [tgt], mv);
+      for (const e of s.drainEvents()) { if (e.type === 'heroSkill' && e.skill === 'heroCombo') { if (e.phase === 'slam') slammed = e; if (!phased.includes(e.phase)) phased.push(e.phase); } }
+    }
+    maxSpd = mv.max;
+    check(maxY >= combo.height - 0.5 && maxY <= combo.height + 1, `🌪️ 하늘 높이 솟구침 — 최고 고도 ${maxY.toFixed(1)}m (스킬 높이 ${combo.height}m)`);
+    check(heldY > 15 && maxHold < 2.0, `🌪️ 대상은 공중에서 머리 위로 들려 함께 올라감 (대상 최고 y ${heldY.toFixed(1)}m · 플레이어와 거리 ${maxHold.toFixed(2)}m)`);
+    check(!!slammed && slammed.hits >= 2 && maxSpd > 14, `🌪️ 아래로 내던져 착지 충격파 — ${slammed ? slammed.hits : 0}명 강타 · 최고 속도 ${maxSpd.toFixed(1)}m/s`);
+    check((!tgt.alive || tgt.hp < 100) && (near.hp < 100 || !near.alive || Math.hypot(near.ai.x - BX - 1.5, near.ai.z - BZ - 4.5) > 2.5), `🌪️ 내던져진 대상·주변 더미 피해/넉백 (tgt hp ${tgt.hp.toFixed(0)} · near hp ${near.hp.toFixed(0)})`);
+    check(phased.join() === 'grab,rise,apex,smash,land,throw,slam' || (phased.includes('grab') && phased.includes('rise') && phased.includes('apex') && phased.includes('smash') && phased.includes('slam')), `🌪️ 공중 콤보 시퀀스: ${phased.join(' → ')}`);
+    check(s.hero.action === null && s.player.y === 0 && s.player.onGround, '🌪️ 시퀀스 종료 후 착지·복귀');
+    // 쿨타임
+    const again = s.heroCast('heroCombo', { x: 0, z: 1 });
+    check(!again.ok && again.reason === 'cd' && again.cd > 3, `🌪️ 공중 콤보 쿨타임 (남은 ${again.cd?.toFixed(1)}s)`);
+  }
+  // ── ③ 눈 레이저 ──
+  {
+    const s = stageCase();
+    const BX = 8, BZ = 0;
+    s.player.x = BX; s.player.z = BZ; s.player.y = 0;
+    const d = putDummy(s, 0, BX, BZ + 7.0); d.hp = 100; d.maxHp = 100;
+    const dn = s.dinos.find((x) => x.speciesId === 'spino'); dn.state = 'hunt'; dn.x = BX; dn.z = BZ + 14; dn.skillCd = 99; dn.scanT = 99; dn.targetId = -1; dn.hp = 1000; dn.maxHp = 1000;
+    const br = s.breakables.find((b) => b.alive && Math.hypot(b.x, b.z) < 60);
+    s.setHeroLaser(true);
+    check(s.hero.laserOn === true, '👁️ 눈 레이저 ON (홀드)');
+    const origin = { x: BX, y: 1.62, z: BZ };
+    const dirTo = (tx, tz) => { const dx = tx - origin.x, dz = tz - origin.z, l = Math.hypot(dx, dz) || 1; return { x: dx / l, y: 0, z: dz / l }; };
+    let hits = 0, lastRes = null;
+    for (let k = 0; k < 6; k++) { lastRes = s.heroLaserTick(origin, dirTo(BX, BZ + 7.0), 0.1); hits = Math.max(hits, lastRes.hits || 0); }
+    check(lastRes.hits >= 1 && d.hp < 100 && d.burning > 0, `👁️ 눈 레이저 빔이 더미를 태우고 밀어냄 (hp 100 → ${d.hp.toFixed(1)} · burning ${d.burning.toFixed(2)}s · 명중 ${lastRes.hits}개)`);
+    for (let k = 0; k < 6; k++) s.heroLaserTick(origin, dirTo(BX, BZ + 14), 0.1);
+    check(dn.hp < 1000, `👁️ 눈 레이저가 공룡도 태움 (스피노 1000 → ${dn.hp.toFixed(0)})`);
+    // 파괴 가능 장애물
+    const b0 = s.breakables.find((b) => b.alive); b0.x = BX; b0.z = BZ + 9; b0.hp = 20; b0.maxHp = 20;
+    for (let k = 0; k < 8; k++) s.heroLaserTick(origin, dirTo(BX, BZ + 9), 0.1);
+    check(b0.alive === false || b0.hp < 20, `👁️ 눈 레이저가 파괴 가능 장애물도 태움 (${b0.type} hp ${b0.hp.toFixed(0)}/${b0.maxHp} · alive ${b0.alive})`);
+    s.setHeroLaser(false);
+    const off = s.heroLaserTick(origin, dirTo(BX, BZ + 7.0), 0.1);
+    check(off.hits === 0 && off.end === null, '👁️ 눈 레이저 OFF → 빔 꺼짐');
+  }
+  // ── ④ 연속 펀치 ──
+  {
+    const s = stageCase();
+    const BX = 8, BZ = 0;
+    s.player.x = BX; s.player.z = BZ; s.player.y = 0;
+    const d = putDummy(s, 0, BX, BZ + 2.2, 300); d.hp = 300; d.maxHp = 300;
+    const cast = s.heroCast('heroBarrage', { x: 0, z: 1 });
+    const hitsEv = []; const mv = { max: 0 };
+    for (let i = 0; i < 60 * 1.2; i++) {
+      s.step(1 / 60);
+      for (const e of s.drainEvents()) if (e.type === 'heroSkill' && e.skill === 'heroBarrage' && e.phase === 'hit') hitsEv.push(e);
+      trackSpeed(s, [d], mv);
+    }
+    const totalHits = hitsEv.reduce((a, e) => a + (e.hits || 0), 0);
+    const last = hitsEv[hitsEv.length - 1];
+    check(cast.ok && hitsEv.length >= 8 && hitsEv.length <= 13 && totalHits >= 8, `🥊 연속 펀치 — ${hitsEv.length}연타 (총 ${totalHits}히트) 초고속 난타`);
+    check(d.hp < 300 - 40 && d.rd.state !== 'kin' && mv.max > 6, `🥊 연속 펀치 다단히트로 피해·마지막 강타에 넘어짐 (hp 300 → ${d.hp.toFixed(0)} · 최고 속도 ${mv.max.toFixed(1)}m/s)`);
+    check(last && last.last === true && s.hero.action === null, '🥊 마지막 강타(last) 후 종료');
+  }
+  // ── ⑥ 필살기: 진심 펀치 (도시 — 건물·장애물 파괴 + 원뿔 넉백 + 리셋 복구) ──
+  {
+    const s = stageCase('city');
+    const L = s.layout;
+    // (24, 24) 건물 — 남쪽에서 +z 방향으로 마주 봄
+    const bi = L.cityBuildings.findIndex((b) => b.x === 24 && b.z === 24);
+    const bld = L.cityBuildings[bi];
+    const pz0 = bld.z - bld.hd - 5.0;
+    s.player.x = 24; s.player.z = pz0; s.player.y = 0; s.player.vx = 0; s.player.vz = 0; s.player.onGround = true;
+    for (const a of s.agents) { a.ai.x = -120; a.ai.z = -120; }
+    const nearD = putDummy(s, 0, 24, pz0 + 3.0), midD = putDummy(s, 1, 25.5, pz0 + 12.0), farD = putDummy(s, 2, 24, pz0 + 21.0), backD = putDummy(s, 3, 24, pz0 - 4.0);
+    // 원뿔 밖(옆 45°) 더미
+    const sideD = putDummy(s, 4, 24 + 9.0, pz0 + 1.0);
+    // 파괴 가능 장애물 — 정면 8m 앞에 하나 배치
+    const bk = s.breakables.find((b) => b.alive); bk.x = 24; bk.z = pz0 + 8.0; bk.hp = 50; bk.maxHp = 50; bk.alive = true;
+    s.hero.cds.heroFinisher = 0;
+    const cast = s.heroCast('heroFinisher', { x: 0, z: 1 });
+    const evs = []; const mv = { max: 0 };
+    for (let i = 0; i < 60 * 1.0; i++) {
+      s.step(1 / 60);
+      for (const e of s.drainEvents()) if (e.type === 'heroSkill' || e.type === 'buildingDestroyed') evs.push(e);
+      trackSpeed(s, [nearD, midD, farD], mv);
+    }
+    const hit = evs.find((e) => e.type === 'heroSkill' && e.skill === 'heroFinisher' && e.phase === 'hit');
+    const bEv = evs.find((e) => e.type === 'buildingDestroyed');
+    check(cast.ok && evs.some((e) => e.skill === 'heroFinisher' && e.phase === 'charge') && !!hit, `💥 진심 펀치 차징 → 발사 (쿨 ${fin.cd}s · 원뿔 ${fin.range}m/${fin.halfArc}rad)`);
+    check(!!hit && hit.hits >= 3 && (nearD.hp < 100 || !nearD.alive) && (midD.hp < 100 || !midD.alive) && (farD.hp < 100 || !farD.alive) && backD.hp === 100 && sideD.hp === 100,
+      `💥 진심 펀치 원뿔 범위 ${hit ? hit.hits : 0}명 강타 (근 ${nearD.hp.toFixed(0)} · 중 ${midD.hp.toFixed(0)} · 원 ${farD.hp.toFixed(0)}) · 뒤·옆 더미는 제외 (${backD.hp}/${sideD.hp})`);
+    check(mv.max > 20 && (Math.hypot(farD.ai.x - 24, farD.ai.z - pz0 - 21) > 12 || !farD.alive), `💥 진심 펀치 극대 넉백 — 최고 속도 ${mv.max.toFixed(1)}m/s · 먼 더미 ${Math.hypot(farD.ai.x - 24, farD.ai.z - pz0 - 21).toFixed(1)}m 날아감`);
+    check(bk.alive === false, `💥 범위 안 파괴 가능 장애물 부서짐 (${bk.type} alive ${bk.alive})`);
+    check(!!bEv && bEv.index === bi && bld.obs.enabled === false && s.destroyedBuildings.has(bi) && hit.buildings >= 1,
+      `🏚️ 도시 건물 파괴 — (${bld.x}, ${bld.z}) ${bld.hw * 2}×${bld.hd * 2}×${bld.h}m 건물 붕괴 · 충돌 장애물 비활성화`);
+    // 플레이어가 무너진 건물 자리로 걸어갈 수 있다 (장애물 해제)
+    const rc = resolveCircle(bld.x, bld.z, 0.38, s.obstacles, s.stage.halfX, s.stage.halfZ);
+    check(Math.hypot(rc.x - bld.x, rc.z - bld.z) < 0.01, '🏚️ 무너진 건물 자리는 통행 가능 (장애물 충돌 해제)');
+    // 리셋 → 건물 원상 복구
+    s.resetAll({ drop: true });
+    const restoredEv = s.drainEvents().find((e) => e.type === 'buildingsRestored');
+    check(s.destroyedBuildings.size === 0 && bld.obs.enabled === true && !!restoredEv && restoredEv.indices.includes(bi), '🔄 리셋 → 무너뜨린 도시 건물 원상 복구 (buildingsRestored · 장애물 재활성화)');
+  }
+  // ── 해제 — 일반 복귀 ──
+  {
+    const s = stageCase();
+    s.heroCast('heroPunch', { x: 0, z: 1 });
+    s.setHero(false);
+    check(s.hero.on === false && s.hero.action === null && s.hero.lock === false && s.hero.fly === false && s.hero.laserOn === false, '🧪 setHero(false) → 일반 복귀 (스킬·비행·레이저 모두 정리)');
+    const noCast = s.heroCast('heroPunch', { x: 0, z: 1 });
+    check(!noCast.ok && noCast.reason === 'off', '일반 상태에서는 히어로 스킬 발동 불가');
+  }
+  // ── v12: humanoid pose 확장 — bodyYaw(몸통 비틀기) · legL/legR · crouch ──
+  {
+    const rd1 = new Ragdoll({ x: 0, z: 0, scale: 1, height: 10, halfX: 20, halfZ: 20 });
+    writeHumanPose(rd1, { x: 0, z: 0, yaw: 0, phase: 0, time: 0 });
+    const h0 = { x: rd1.node('handR').x, z: rd1.node('handR').z, py: rd1.node('pelvis').y };
+    writeHumanPose(rd1, { x: 0, z: 0, yaw: 0, phase: 0, time: 0, bodyYaw: 0.6 });
+    const h1 = { x: rd1.node('handR').x, z: rd1.node('handR').z };
+    check(Math.hypot(h1.x - h0.x, h1.z - h0.z) > 0.2 && rd1.node('pelvis').z === 0, `🦸 bodyYaw 몸통 비틀기 → 상체·오른팔이 ${Math.hypot(h1.x - h0.x, h1.z - h0.z).toFixed(2)}m 회전 (골반 고정)`);
+    writeHumanPose(rd1, { x: 0, z: 0, yaw: 0, phase: 0, time: 0, crouch: 0.5 });
+    const py1 = rd1.node('pelvis').y;
+    check(h0.py - py1 > 0.1, `🦸 crouch 웅크리기 → 골반 높이 ${h0.py.toFixed(2)} → ${py1.toFixed(2)}m`);
+    writeHumanPose(rd1, { x: 0, z: 0, yaw: 0, phase: 0, time: 0, legL: { thigh: -0.5, knee: 0.05 }, legR: { thigh: -0.5, knee: 0.05 } });
+    const fz = rd1.node('footL').z, fy = rd1.node('footL').y;
+    writeHumanPose(rd1, { x: 0, z: 0, yaw: 0, phase: 0, time: 0 });
+    check(fz < -0.3, `🦸 legL/legR 다리 직접 포즈(슈퍼맨 비행) → 발 z ${fz.toFixed(2)}m(뒤로 뻗음) · y ${fy.toFixed(2)}m`);
+  }
 }
 
 console.log(`\n결과: ${pass} 통과 / ${fail} 실패`);

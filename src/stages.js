@@ -1,11 +1,11 @@
 // stages.js — 스테이지 절차 생성 (🌳 공원 기본 + 테스트 실험실 · 철골 아레나 · 우주기지)
 import * as THREE from '../vendor/three.module.js';
-import { STAGES, DINO_SPECIES } from './config.js?v=11';
-import { getLayout, PARK_SCALE } from './layout.js?v=11';
+import { STAGES, DINO_SPECIES } from './config.js?v=12';
+import { getLayout, PARK_SCALE } from './layout.js?v=12';
 // 우리 이름판용 간단 표기(긴 이름은 짧은 제목으로)
 const DINO_SPECIES_UI = Object.fromEntries(DINO_SPECIES.map((s) => [s.id, {
   name: s.name, locked: !!s.locked,
-  short: ({ trex: '티라노사우루스', spino: '스피노사우루스', raptor: '랩터 군단', baryonyx: '바리오닉스', carno: '카르노타우루스', giga: '기가노토사우루스', allo: '알로사우루스', dilo: '딜로포사우루스', indominus: '인도미누스 렉스', drex: 'D-렉스' })[s.id] || s.name,
+  short: ({ trex: '티라노사우루스', spino: '스피노사우루스', raptor: '랩터 군단', baryonyx: '바리오닉스', carno: '카르노타우루스', giga: '기가노토사우루스', allo: '알로사우루스', dilo: '딜로포사우루스', indominus: '인도미누스 렉스', drex: 'D-렉스', sarcosuchus: '사르코수쿠스', titanoboa: '티타노보아' })[s.id] || s.name,
 }]));
 
 function tex(size, draw, repeat) {
@@ -770,7 +770,7 @@ function buildPark(group, st, layout) {
     rectM(-150, -98, -102, 98, '#44703a');           // 짙은 정글 잔디
     rectM(-150, -3, -100, 3, '#8b6b47');             // 입구 길 (공원 서쪽 산책로와 연결)
     rectM(-128, -93, -124, -3, '#8b6b47');           // 우리 사이 중앙 복도
-    rectM(-132, 10, -108, 16, '#8b6b47');            // 초소 앞 광장길
+    rectM(-134, 26, -108, 32, '#8b6b47');           // 초소 앞 광장길 (v12: 새 우리 남쪽으로 이동)
     rectM(-145, 28, -135, 42, '#8b6b47');            // 보안요원 초소 마당
     for (const pen of (layout.pens || [])) {
       const px0 = toOldX(pen.x0), px1 = toOldX(pen.x1), pz0 = toOldZ(pen.z0), pz1 = toOldZ(pen.z1);
@@ -1220,7 +1220,7 @@ function buildPark(group, st, layout) {
   }
 
   // ══════════════════════════════════════════════════════════
-  // 🦖 쥬라기 공원 — 아치 간판 · 우리 10개(전기 울타리 + 여닫이 게이트) · 보안요원 초소
+  // 🦖 쥬라기 공원 — 아치 간판 · 우리 12개(전기 울타리 + 여닫이 게이트) · 보안요원 초소
   // ══════════════════════════════════════════════════════════
   {
     const steelMat = new THREE.MeshStandardMaterial({ color: 0x5b636c, roughness: 0.3, metalness: 0.9, envMapIntensity: 1.35 });
@@ -2086,6 +2086,7 @@ function buildCity(group, st, layout) {
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(300, 300), new THREE.MeshStandardMaterial({ map: gt, bumpMap: bumpT, bumpScale: 0.4, roughness: 0.92, metalness: 0.0, envMapIntensity: 0.22 }));
   ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; ground.userData.ref = 'ground'; group.add(ground);
   // 건물 (InstancedMesh — 80채, 창문 텍스처 3등급)
+  const bInst = []; // v12: 건물별 인스턴스 레코드 — 히어로 '진심 펀치'로 무너뜨렸다 되돌리기 위해
   {
     const tierMat = [0, 1, 2].map((k) => {
       const rows = 6 + k * 2, colsN = 5;
@@ -2113,7 +2114,10 @@ function buildCity(group, st, layout) {
       // 옥상 난간
       const roof = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.4, 1), new THREE.MeshStandardMaterial({ color: 0x74787e, roughness: 0.65, metalness: 0.2 }), list.length);
       roof.frustumCulled = false; roof.castShadow = true; group.add(roof);
-      list.forEach((b, i) => { o.position.set(b.x, b.h + 0.2, b.z); o.scale.set(b.hw * 2 + 0.4, 1, b.hd * 2 + 0.4); o.updateMatrix(); roof.setMatrixAt(i, o.matrix); });
+      list.forEach((b, i) => {
+        o.position.set(b.x, b.h + 0.2, b.z); o.scale.set(b.hw * 2 + 0.4, 1, b.hd * 2 + 0.4); o.updateMatrix(); roof.setMatrixAt(i, o.matrix);
+        bInst[b.seed] = { im, ii: i, roof, ri: i, b, rubble: null }; // v12: 건물 파괴/복구용 레코드
+      });
       roof.instanceMatrix.needsUpdate = true;
     });
   }
@@ -2177,12 +2181,51 @@ function buildCity(group, st, layout) {
     }
   }
   const breakables = buildPoolBreakables(group, layout);
+  // v12: 도시 건물 파괴/복구 — 인스턴스를 숨기고 잔해 더미를 세운다 (맵 리셋·전환 시 원상 복구)
+  const _bTmp = new THREE.Object3D();
+  const _bCol = new THREE.Color();
+  const buildRubble = (rec) => {
+    const b = rec.b; const g = new THREE.Group(); g.position.set(b.x, 0, b.z); g.visible = false; group.add(g);
+    const rnd = mulberry32Local(9001 + b.seed * 977);
+    const matBody = new THREE.MeshStandardMaterial({ color: new THREE.Color(b.color), roughness: 0.92, metalness: 0.02, envMapIntensity: 0.4 });
+    const matDust = new THREE.MeshStandardMaterial({ color: 0x8d8a84, roughness: 0.96, metalness: 0.0, envMapIntensity: 0.3 });
+    const nBase = 16;
+    for (let k = 0; k < nBase; k++) {
+      const sx = 1.2 + rnd() * Math.min(b.hw * 0.85, 4.2), sy = 0.5 + rnd() * 2.0, sz = 1.2 + rnd() * Math.min(b.hd * 0.85, 4.2);
+      const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), k % 3 === 0 ? matDust : matBody);
+      const px = (rnd() * 2 - 1) * (b.hw * 0.8), pz = (rnd() * 2 - 1) * (b.hd * 0.8);
+      const centerK = Math.max(0, 1 - Math.hypot(px / b.hw, pz / b.hd));
+      m.position.set(px, 0.25 + sy * 0.5 + centerK * 1.7 + rnd() * 0.4, pz);
+      m.rotation.set((rnd() - 0.5) * 0.5, rnd() * Math.PI, (rnd() - 0.5) * 0.5);
+      m.castShadow = true; m.receiveShadow = true; g.add(m);
+    }
+    // 꼭대기 잔해 슬래브
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(b.hw * 1.15, 0.55, b.hd * 1.05), matDust); slab.position.set((rnd() - 0.5) * 1.6, 0.65, (rnd() - 0.5) * 1.6); slab.rotation.set(0.12, rnd() * 3, -0.1); slab.castShadow = true; slab.receiveShadow = true; g.add(slab);
+    rec.rubble = g;
+    return g;
+  };
+  const setBuildingDestroyed = (idx, destroyed) => {
+    const rec = bInst[idx]; if (!rec) return false;
+    const b = rec.b; const hide = !!destroyed;
+    _bTmp.rotation.set(0, 0, 0);
+    if (!hide) {
+      _bTmp.position.set(b.x, b.h / 2, b.z); _bTmp.scale.set(b.hw * 2, b.h, b.hd * 2); _bTmp.updateMatrix(); rec.im.setMatrixAt(rec.ii, _bTmp.matrix); rec.im.instanceMatrix.needsUpdate = true;
+      _bTmp.position.set(b.x, b.h + 0.2, b.z); _bTmp.scale.set(b.hw * 2 + 0.4, 1, b.hd * 2 + 0.4); _bTmp.updateMatrix(); rec.roof.setMatrixAt(rec.ri, _bTmp.matrix); rec.roof.instanceMatrix.needsUpdate = true;
+      if (rec.rubble) rec.rubble.visible = false;
+    } else {
+      _bTmp.position.set(b.x, -600, b.z); _bTmp.scale.set(0.0001, 0.0001, 0.0001); _bTmp.updateMatrix(); rec.im.setMatrixAt(rec.ii, _bTmp.matrix); rec.im.instanceMatrix.needsUpdate = true;
+      rec.roof.setMatrixAt(rec.ri, _bTmp.matrix); rec.roof.instanceMatrix.needsUpdate = true;
+      const rb = rec.rubble || buildRubble(rec); rb.visible = true;
+    }
+    return true;
+  };
   return {
     ambient: 0.62, hemiSky: 0xcfe4ff, hemiGround: 0x8c857a, sunColor: 0xfff0d2, sunIntensity: 2.5, sunPos: [60, 90, 45],
     fill: [0xffe2b0, 18, [0, 24, 0]],
     bg: 0x9fc6ea, fog: [0xc9dcf0, 130, 290], shadowSize: 18, envIntensity: 0.75, rimColor: 0xbfd6f0, rimIntensity: 0.3,
     breakables,
     setBreakable(id, broken) { const v = breakables.get(id); if (!v) return; v.broken = !!broken; v.solid.visible = !broken; v.rubble.visible = !!broken; },
+    setBuildingDestroyed, buildingInst: bInst,
     update(dt, t) { void dt; void t; },
   };
 }

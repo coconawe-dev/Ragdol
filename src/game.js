@@ -5,15 +5,16 @@ import {
   buyWeapon, buySkin, selectSkin, selectStage, comboMult, PART_LABEL, PLAYER, DISASTERS,
   equipWeapon, unequipWeapon, isRangedWeapon, SLOT_COUNT, CAMERA_PITCH, DINO_SPECIES,
   isGunWeapon, isScaryWeapon, isDroppableWeapon, GIANT, PET_DEFS, sanitizePlayerSkin, defaultPlayerSkin,
-} from './config.js?v=11';
-import { Sandbox } from './combat.js?v=11';
-import { Ragdoll, clamp, lerp } from './physics.js?v=11';
-import { AudioEngine } from './audio.js?v=11';
-import { Vfx, makeLightningPoints } from './effects.js?v=11';
-import { DummyView, ViewModel, HandTool, LionView, DinoView, HeliView, PetView, applyHeroLook, buildSingleToolModel, setDinoHp } from './models.js?v=11';
-import { buildStage, buildStageEnvironment } from './stages.js?v=11';
-import { writeHumanPose, lerpAngle } from './humanoid.js?v=11';
-import { Party, normalizeRoomCode, isValidRoomCode } from './party.js?v=11';
+  HERO, HERO_SKILL_BY_ID, HERO_SKILL_IDS,
+} from './config.js?v=12';
+import { Sandbox } from './combat.js?v=12';
+import { Ragdoll, clamp, lerp } from './physics.js?v=12';
+import { AudioEngine } from './audio.js?v=12';
+import { Vfx, makeLightningPoints } from './effects.js?v=12';
+import { DummyView, ViewModel, HandTool, LionView, DinoView, HeliView, PetView, HeroFx, applyHeroLook, buildSingleToolModel, setDinoHp } from './models.js?v=12';
+import { buildStage, buildStageEnvironment } from './stages.js?v=12';
+import { writeHumanPose, lerpAngle } from './humanoid.js?v=12';
+import { Party, normalizeRoomCode, isValidRoomCode } from './party.js?v=12';
 
 const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3();
 const _camEuler = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -105,6 +106,9 @@ export class Game {
     this.slashDir = 1;
     this._airSmooth = 0;
     this.viewMode = 'third';
+    // v12: 히어로 변신 연출(망토·오라·눈 발광) + 자세/입력 상태
+    this.heroFx = new HeroFx(this.scene);
+    this.heroVis = { pose: 'normal', transformT: 0, laserOn: false, flyUpBtn: false, flyDownBtn: false, laserBeams: false, laserEnd: null };
 
     this.stage = null; this.stageInfo = null;
     this.weaponDefs = WEAPON_BY_ID; // 무기 정의 참조 (QA·디버그에서 현재 도구의 실제 수치 확인용)
@@ -442,6 +446,10 @@ export class Game {
     if (this.railBeam) { this.railBeam = null; this.vfx.setBeam(2, null); }
     this.pendingStrikes.length = 0;
     for (const id of WEAPON_IDS) this.cooldowns[id] = 0;
+    // v12: 히어로 비행·눈 레이저 입력 초기화
+    this.heroVis.laserOn = false; this.heroVis.flyUpBtn = false; this.heroVis.flyDownBtn = false;
+    if (this.sandbox.hero) { this.sandbox.setHeroLaser(false); this.sandbox.setHeroFlyInput(false, false); }
+    this.vfx.setBeam(0, null); this.vfx.setBeam(1, null);
     if (this.audio.stopAllLoops) this.audio.stopAllLoops();
   }
 
@@ -796,7 +804,18 @@ export class Game {
       this.keys.add(e.code);
       this.audio.ensure();
       if (e.code === 'Space') {
-        if (this.grab) this.strongThrow(); else this.sandbox.requestJump();
+        if (this.grab) this.strongThrow(); else if (this.sandbox.hero && this.sandbox.hero.on && this.sandbox.hero.fly) { /* 비행 중 Space = 상승 (update 에서 처리) */ } else this.sandbox.requestJump();
+      } else if (e.code === 'KeyZ' || e.code === 'KeyX' || e.code === 'KeyC' || e.code === 'KeyF' || e.code === 'KeyR' || e.code === 'KeyT' || e.code === 'KeyB') {
+        // v12: 히어로 스킬 단축키 (히어로 변신 중에만 동작) — Z강력 · X공중콤보 · C날기 · F눈레이저 · R연속 · T진심 · B복귀
+        if (this.sandbox.hero && this.sandbox.hero.on) {
+          if (e.code === 'KeyZ') this.heroSkillDown('heroPunch');
+          else if (e.code === 'KeyX') this.heroSkillDown('heroCombo');
+          else if (e.code === 'KeyC') this.heroSkillDown('heroFly');
+          else if (e.code === 'KeyF') this.heroSkillDown('heroLaser');
+          else if (e.code === 'KeyR') this.heroSkillDown('heroBarrage');
+          else if (e.code === 'KeyT') this.heroSkillDown('heroFinisher');
+          else if (e.code === 'KeyB') this.setHeroMode(false);
+        }
       } else if (e.code === 'KeyV') {
         if (this.ui) this.ui.toggleScan();
       } else if (e.code === 'KeyE') {
@@ -816,6 +835,8 @@ export class Game {
     window.addEventListener('keyup', (e) => {
       this.keys.delete(e.code);
       if (e.code === 'KeyE') this.onAttackUp();
+      if (e.code === 'KeyF') this.heroSkillUp('heroLaser');
+      if (e.code === 'Space' && this.sandbox.hero && this.sandbox.hero.on && this.sandbox.hero.fly) this.sandbox.setHeroFlyInput(this.heroVis.flyUpBtn, this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.heroVis.flyDownBtn);
       if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') this.setAds(false);
     });
     window.addEventListener('blur', () => { this.keys.clear(); this.onAttackUp(); this.setAds(false); this._adsMousePid = null; });
@@ -1010,6 +1031,8 @@ export class Game {
   // ── 7칸 인벤토리 · 도구 선택 ───────────────────────────────
   _applySlot(i, silent = false) {
     const id = this.save.equipped[i] || null;
+    // v12: 히어로 변신 중에 다른 도구를 들면 일반 모습으로 복귀
+    if (this.sandbox && this.sandbox.hero && this.sandbox.hero.on && id !== 'hero_pill') this.setHeroMode(false);
     if (this.beam) this.stopBeam();
     if (this.grab) this.endGrab(false);
     this.slot = i;
@@ -1024,7 +1047,7 @@ export class Game {
     if (!isRangedWeapon(id)) this.setAds(false); // 근접/도구로 전환하면 조준 자동 해제
     this.dirty = true;
     if (!silent) this.audio.equip();
-    if (this.ui) { this.ui.refreshToolbar(); this.ui.refreshAimButton?.(); this.ui.refreshDropButton?.(); }
+    if (this.ui) { this.ui.refreshToolbar(); this.ui.refreshAimButton?.(); this.ui.refreshDropButton?.(); this.ui.refreshHeroBar?.(); }
     return id;
   }
 
@@ -1144,6 +1167,8 @@ export class Game {
   selectSlot(i, silent = false) {
     if (i < 0 || i >= SLOT_COUNT) return false;
     if (!this.save.equipped[i]) return false;
+    // v12: 변신 중 같은 히어로 알약 칸을 다시 누르면 일반 복귀
+    if (this.sandbox.hero && this.sandbox.hero.on && this.save.equipped[i] === 'hero_pill' && this.slot === i) { this.setHeroMode(false); return true; }
     this._applySlot(i, silent);
     return true;
   }
@@ -1249,6 +1274,13 @@ export class Game {
   onAttackDown() {
     const w = WEAPON_BY_ID[this.tool]; if (!w) return;
     this.audio.ensure();
+    // v12: 히어로 변신 중에는 공격 버튼/좌클릭 = 강력 펀치 (쓰러진 자세로 차징→강타)
+    if (this.sandbox.hero && this.sandbox.hero.on) {
+      this.attackHeld = true; this.playerFacing = this.camFaceYaw();
+      if (this.ui && this.ui.el.attackBtn) this.ui.el.attackBtn.classList.add('holding');
+      this.useHeroSkill('heroPunch');
+      return;
+    }
     if (this.beam || this.grab) return;
     this.attackHeld = true;
     this.playerFacing = this.camFaceYaw();
@@ -1281,6 +1313,7 @@ export class Game {
   onAttackTap(x, y) {
     const w = WEAPON_BY_ID[this.tool]; if (!w) return;
     this.playerFacing = this.camFaceYaw();
+    if (this.sandbox.hero && this.sandbox.hero.on) { this.useHeroSkill('heroPunch'); return; }
     if (w.id === 'c4' && this.c4s && this.c4s.length) { this.cooldowns.c4 = Math.max(this.cooldowns.c4 || 0, 0.5); this.detonateC4(); return; }
     if (w.kind === 'grab') {
       if (!this.tryStartGrab(this.aimInfo)) this.doShove();
@@ -1834,6 +1867,12 @@ export class Game {
       case 'meteor': {
         anim('cast', 0.36); vm.trigger('cast'); vmf.trigger('cast'); au.meteorWhistle();
         this.pendingStrikes.push({ t: 0.12, fn: () => this.callMeteor(w, aim) });
+        break;
+      }
+      case 'hero_pill': {
+        // v12: 히어로 알약 — 사용하면 히어로로 변신 (다시 쓰거나 해제 버튼/같은 칸 재선택 → 일반 복귀)
+        anim('heal', 0.3); vm.trigger('heal'); vmf.trigger('heal');
+        this.setHeroMode(!this.sandbox.hero.on);
         break;
       }
       case 'medkit': {
@@ -2791,6 +2830,138 @@ export class Game {
           }
           break;
         }
+        // ═══════════ v12: 히어로 변신 · 스킬 6종 VFX/사운드 (모두 묵직한 저음 — 고음 띵 금지!) ═══════════
+        case 'heroToggle': { break; }
+        case 'heroFly': {
+          if (ev.on) {
+            vfx.ring({ x: ev.x, y: Math.max(0.06, ev.y + 0.06), z: ev.z }, { floor: true, color: 0xffc24a, from: 0.4, to: 2.8, dur: 0.35, ease: 2.2 });
+            vfx.burst({ x: ev.x, y: ev.y + 0.9, z: ev.z }, { count: 12, speed: 4.2, c0: [1, 0.86, 0.5], c1: [1, 0.4, 0.12], life: 0.4, size: 0.1, sizeEnd: 0.01, gravity: -1.2, drag: 1.8, pool: 'sparks', jitter: 0.4 });
+          }
+          if (au._gate && au._gate('heroFlySnd', 200)) { au._noise({ type: 'lowpass', freq: 200, freqTo: 720, dur: 0.3, gain: 0.26 }); au._tone({ type: 'sine', freq: 70, freqTo: 48, dur: 0.3, gain: 0.3 }); }
+          break;
+        }
+        case 'heroSkill': {
+          const sk = ev.skill, ph = ev.phase;
+          if (sk === 'heroPunch') {
+            if (ph === 'charge') { if (au._gate && au._gate('heroPunchWind', 150)) au._noise({ type: 'bandpass', freq: 420, freqTo: 220, q: 0.9, dur: 0.2, gain: 0.26, attack: 0.08 }); break; }
+            const yaw = ev.yaw || 0, fx = Math.sin(yaw), fz = Math.cos(yaw);
+            const p = { x: ev.x + fx * 2.2, y: ev.y + 0.1, z: ev.z + fz * 2.2 };
+            vfx.swingArc({ x: ev.x + fx * 0.7, y: ev.y + 0.05, z: ev.z + fz * 0.7 }, yaw, { color: 0xffd27a, r0: 1.0, r1: 4.4, dur: 0.22, tilt: 0.3, peak: 0.95 });
+            vfx.ring({ x: p.x, y: 0.08, z: p.z }, { floor: true, color: 0xffc46a, from: 0.5, to: ev.range || 4.4, dur: 0.42, ease: 2.2 });
+            vfx.burst(p, { count: 14, speed: 9, c0: [1, 0.88, 0.5], c1: [1, 0.42, 0.12], life: 0.34, size: 0.11, sizeEnd: 0.01, gravity: 5, drag: 2, pool: 'sparks', jitter: 0.5 });
+            vfx.burst(p, { count: 10, speed: 5, c0: [0.88, 0.84, 0.78], c1: [0.6, 0.58, 0.54], life: 0.5, size: 0.3, sizeEnd: 1.1, gravity: -0.4, drag: 2.2, alpha: 0.3, pool: 'smoke', jitter: 0.5 });
+            vfx.flash(p, { star: true, color: 0xffe0a0, from: 0.5, to: 3.0, dur: 0.18 });
+            vfx.lightFlash(p, { color: 0xffb050, intensity: 40, dur: 0.2, distance: 12 });
+            this.addShake(0.8); this.hitstop = Math.max(this.hitstop, 0.055); this.fovKick = Math.max(this.fovKick, 3.2);
+            if (au._gate && au._gate('heroPunch', 110)) { au._tone({ type: 'sine', freq: 96, freqTo: 28, dur: 0.42, gain: 0.75 }); au._noise({ type: 'lowpass', freq: 520, freqTo: 90, dur: 0.32, gain: 0.55 }); au._tone({ type: 'square', freq: 58, freqTo: 30, dur: 0.2, gain: 0.24, lp: 280 }); }
+            break;
+          }
+          if (sk === 'heroCombo') {
+            if (ph === 'grab') {
+              vfx.ring({ x: ev.x, y: ev.y + 1.0, z: ev.z }, { billboard: true, color: 0xffd27a, from: 0.3, to: 2.2, dur: 0.25 });
+              if (au._gate && au._gate('heroGrab', 200)) { au._noise({ type: 'bandpass', freq: 360, freqTo: 180, q: 1.0, dur: 0.16, gain: 0.34 }); au._tone({ type: 'sine', freq: 88, freqTo: 44, dur: 0.2, gain: 0.4 }); }
+            } else if (ph === 'rise') {
+              vfx.ring({ x: ev.x, y: 0.08, z: ev.z }, { floor: true, color: 0xffb050, from: 3.4, to: 0.35, dur: 0.55, ease: 1.6 });
+              vfx.burst({ x: ev.x, y: ev.y + 0.4, z: ev.z }, { count: 16, speed: 7, c0: [1, 0.86, 0.5], c1: [1, 0.42, 0.14], life: 0.5, size: 0.1, sizeEnd: 0.01, gravity: -2.2, drag: 1.6, pool: 'sparks', jitter: 0.5 });
+              vfx.burst({ x: ev.x, y: 0.3, z: ev.z }, { count: 10, speed: 5, c0: [0.88, 0.84, 0.78], c1: [0.6, 0.58, 0.54], life: 0.6, size: 0.35, sizeEnd: 1.3, gravity: -0.8, drag: 2.0, alpha: 0.3, pool: 'smoke', jitter: 0.4 });
+              this.addShake(0.3);
+              if (au._gate && au._gate('heroRise', 220)) { au._noise({ type: 'lowpass', freq: 180, freqTo: 900, dur: 0.6, gain: 0.36, attack: 0.1 }); au._tone({ type: 'sawtooth', freq: 52, freqTo: 98, dur: 0.6, gain: 0.3, lp: 360, attack: 0.08 }); }
+            } else if (ph === 'apex') {
+              vfx.flash({ x: ev.x, y: ev.y + 1.4, z: ev.z }, { star: true, color: 0xffe6b0, from: 0.5, to: 2.4, dur: 0.2 });
+              vfx.lightFlash({ x: ev.x, y: ev.y + 1.2, z: ev.z }, { color: 0xffc070, intensity: 26, dur: 0.2, distance: 14 });
+            } else if (ph === 'throw') {
+              vfx.burst({ x: ev.x, y: ev.y + 1.2, z: ev.z }, { count: 14, speed: 8, c0: [1, 0.86, 0.5], c1: [1, 0.38, 0.1], life: 0.3, size: 0.1, sizeEnd: 0.01, gravity: 4, drag: 2, pool: 'sparks', jitter: 0.4 });
+              if (au._gate && au._gate('heroThrow', 200)) { au._noise({ type: 'bandpass', freq: 520, freqTo: 180, q: 0.8, dur: 0.24, gain: 0.4 }); au._tone({ type: 'sine', freq: 82, freqTo: 34, dur: 0.3, gain: 0.45 }); }
+            } else if (ph === 'slam') {
+              const R = ev.radius || 7.5;
+              vfx.ring({ x: ev.x, y: 0.08, z: ev.z }, { floor: true, color: 0xffc27a, from: 0.6, to: R, dur: 0.55, ease: 2.2 });
+              vfx.ring({ x: ev.x, y: 0.1, z: ev.z }, { floor: true, color: 0xffe6b0, from: 0.3, to: R * 0.6, dur: 0.4, ease: 2.0 });
+              vfx.flash({ x: ev.x, y: 0.6, z: ev.z }, { star: true, color: 0xffe2b0, from: 0.6, to: 4.6, dur: 0.26 });
+              vfx.lightFlash({ x: ev.x, y: 0.8, z: ev.z }, { color: 0xffb050, intensity: 44, dur: 0.24, distance: 16 });
+              vfx.burst({ x: ev.x, y: 0.3, z: ev.z }, { count: 20, speed: 8, c0: [0.88, 0.84, 0.78], c1: [0.6, 0.58, 0.54], life: 0.7, size: 0.45, sizeEnd: 1.7, gravity: -0.5, drag: 2.2, alpha: 0.36, pool: 'smoke', jitter: 0.6 });
+              vfx.burst({ x: ev.x, y: 0.2, z: ev.z }, { count: 22, speed: 11, c0: [1, 0.86, 0.5], c1: [1, 0.4, 0.1], life: 0.42, size: 0.12, sizeEnd: 0.01, gravity: 8, drag: 2, pool: 'sparks', jitter: 0.6 });
+              this.addShake(0.95); this.hitstop = Math.max(this.hitstop, 0.065); this.fovKick = Math.max(this.fovKick, 3.6);
+              if ((ev.hits || 0) > 0) this.slowmo = Math.max(this.slowmo, 0.14);
+              if (au._gate && au._gate('heroSlam', 150)) { au._tone({ type: 'sine', freq: 78, freqTo: 24, dur: 0.6, gain: 0.8 }); au._noise({ type: 'lowpass', freq: 460, freqTo: 70, dur: 0.46, gain: 0.6 }); au._tone({ type: 'sawtooth', freq: 54, freqTo: 30, dur: 0.26, gain: 0.26, lp: 240 }); }
+            }
+            break;
+          }
+          if (sk === 'heroBarrage') {
+            const yaw = ev.yaw || 0, fx = Math.sin(yaw), fz = Math.cos(yaw), side = (ev.count % 2 ? 1 : -1);
+            const p = { x: ev.x + fx * 1.7, y: ev.y + 0.08, z: ev.z + fz * 1.7 };
+            vfx.swingArc(p, yaw + side * 0.35, { color: 0xffd9a0, r0: 0.5, r1: ev.last ? 3.2 : 1.5, dur: 0.12, tilt: 0.35, spin: side, peak: 0.8 });
+            // 주먹 잔상(afterimage) — 이전 주먹 위치에 빛나는 잔상
+            const hx = p.x + fx * 0.9 + fz * side * 0.28, hz = p.z + fz * 0.9 - fx * side * 0.28;
+            vfx.soft.spawn({ x: hx, y: p.y + 1.02, z: hz, vx: fx * 1.5, vy: 0.2, vz: fz * 1.5, life: 0.18, s0: 0.62, s1: 0.2, c0: [1, 0.9, 0.55], c1: [1, 0.42, 0.1], gravity: 0, drag: 1.5, alpha: 0.85, pool: 'soft' });
+            vfx.soft.spawn({ x: p.x + fx * 0.5, y: p.y + 1.0, z: p.z + fz * 0.5, vx: fx * 1.2, vy: 0, vz: fz * 1.2, life: 0.14, s0: 0.34, s1: 0.12, c0: [1, 0.8, 0.4], c1: [1, 0.3, 0.08], gravity: 0, drag: 1.5, alpha: 0.7, pool: 'soft' });
+            vfx.burst(p, { count: 4, speed: 5.5, c0: [1, 0.88, 0.5], c1: [1, 0.42, 0.12], life: 0.22, size: 0.07, sizeEnd: 0.01, gravity: 4, drag: 2, pool: 'sparks', jitter: 0.35 });
+            if ((ev.hits || 0) > 0) { this.hitstop = Math.max(this.hitstop, ev.last ? 0.05 : 0.016); this.addShake(ev.last ? 0.6 : 0.16); }
+            this.fovKick = Math.max(this.fovKick, ev.last ? 2.4 : 0.8);
+            if (au._gate && au._gate('heroBarrage', 50)) { au._tone({ type: 'sine', freq: 108, freqTo: 44, dur: 0.12, gain: ev.last ? 0.6 : 0.4 }); au._noise({ type: 'lowpass', freq: 460, freqTo: 130, dur: 0.09, gain: ev.last ? 0.5 : 0.32 }); }
+            break;
+          }
+          if (sk === 'heroFinisher') {
+            const yaw = ev.yaw || 0, fx = Math.sin(yaw), fz = Math.cos(yaw);
+            if (ph === 'charge') {
+              // 힘 모으기 — 바깥에서 주먹으로 빨려드는 빛 + 낮게 고동치는 굉음
+              vfx.ring({ x: ev.x + fx * 1.0, y: ev.y + 1.05, z: ev.z + fz * 1.0 }, { billboard: true, color: 0xffc24a, from: 3.0, to: 0.25, dur: ev.chargeDur || 0.5, ease: 1.5 });
+              vfx.ring({ x: ev.x, y: 0.08, z: ev.z }, { floor: true, color: 0xff6a3c, from: 2.4, to: 0.5, dur: ev.chargeDur || 0.5, ease: 1.6 });
+              if (au._gate && au._gate('heroCharge', 260)) { au._tone({ type: 'sawtooth', freq: 44, freqTo: 92, dur: 0.5, gain: 0.34, lp: 320, attack: 0.12 }); au._noise({ type: 'lowpass', freq: 150, freqTo: 420, dur: 0.5, gain: 0.3, attack: 0.12 }); }
+            } else {
+              // 진심 펀치 발사 — 초대형 원뿔형 충격파
+              const range = ev.range || 26, half = ev.halfArc || 0.55;
+              const o = { x: ev.x, y: 0.08, z: ev.z };
+              vfx.ring({ x: o.x, y: o.y, z: o.z }, { floor: true, color: 0xffd27a, from: 1.0, to: range, dur: 0.7, ease: 2.2 });
+              vfx.ring({ x: o.x, y: o.y + 0.03, z: o.z }, { floor: true, color: 0xff7a3c, from: 0.5, to: range * 0.72, dur: 0.5, ease: 2.0 });
+              vfx.ring({ x: o.x, y: o.y + 0.06, z: o.z }, { floor: true, color: 0xffe9c0, from: 0.3, to: range * 0.45, dur: 0.38, ease: 1.8 });
+              // 원뿔형 충격파 — 부채꼴 스윙 아크를 거대하게
+              for (let q = 0; q < 3; q++) vfx.swingArc({ x: o.x, y: 1.1 + q * 0.5, z: o.z }, yaw, { color: q === 0 ? 0xffe2a0 : q === 1 ? 0xffb050 : 0xff7a3c, r0: 1.4, r1: range * (1 - q * 0.12), dur: 0.46, tilt: 0.9 - q * 0.25, peak: 0.5 - q * 0.12 });
+              for (let k = 1; k <= 5; k++) {
+                const d = range * (k / 5) * 0.85; const spread = Math.tan(half) * d * 0.55;
+                const px = o.x + fx * d + (k % 2 ? 1 : -1) * fz * spread * 0.5, pz = o.z + fz * d - (k % 2 ? 1 : -1) * fx * spread * 0.5;
+                vfx.burst({ x: px, y: 0.4, z: pz }, { count: 10, speed: 6 + k, c0: [0.88, 0.84, 0.78], c1: [0.58, 0.56, 0.52], life: 0.75, size: 0.45, sizeEnd: 1.9, gravity: -0.5, drag: 2.2, alpha: 0.34, pool: 'smoke', jitter: 0.7 });
+                vfx.burst({ x: px, y: 0.4, z: pz }, { count: 8, speed: 10, c0: [1, 0.86, 0.5], c1: [1, 0.4, 0.1], life: 0.4, size: 0.12, sizeEnd: 0.01, gravity: 8, drag: 2, pool: 'sparks', jitter: 0.6 });
+              }
+              vfx.flash({ x: o.x + fx * 3.4, y: 1.3, z: o.z + fz * 3.4 }, { star: true, color: 0xffe9b0, from: 0.6, to: 4.4, dur: 0.3 });
+              vfx.lightFlash({ x: o.x + fx * 2, y: 1.4, z: o.z + fz * 2 }, { color: 0xffc070, intensity: 90, dur: 0.4, distance: 26 });
+              this.addShake(1.0); this.hitstop = Math.max(this.hitstop, 0.09); this.slowmo = Math.max(this.slowmo, 0.22); this.fovKick = Math.max(this.fovKick, 6.5);
+              ui.flashOverlay('255,220,160', 0.2);
+              if (au._gate && au._gate('heroFinisher', 200)) {
+                au._tone({ type: 'sine', freq: 84, freqTo: 20, dur: 0.9, gain: 0.9 });
+                au._noise({ type: 'lowpass', freq: 620, freqTo: 60, dur: 0.7, gain: 0.7 });
+                au._tone({ type: 'sawtooth', freq: 60, freqTo: 26, dur: 0.42, gain: 0.4, lp: 240 });
+              }
+              if ((ev.buildings || 0) > 0) ui.toast(`🏚️ 진심 펀치!! 건물 ${ev.buildings}채 붕괴 · ${ev.hits || 0}명 강타`);
+            }
+            break;
+          }
+          if (sk === 'heroLaser' && ph === 'tick') {
+            vfx.burst({ x: ev.x, y: ev.y, z: ev.z }, { count: 4, speed: 4.5, c0: [1, 0.86, 0.5], c1: [1, 0.36, 0.1], life: 0.26, size: 0.09, sizeEnd: 0.01, gravity: 5, drag: 2, pool: 'sparks', jitter: 0.45 });
+            vfx.soft.spawn({ x: ev.x, y: ev.y, z: ev.z, vx: 0, vy: 0.4, vz: 0, life: 0.12, s0: 0.9, s1: 0.3, c0: [1, 0.8, 0.45], c1: [1, 0.35, 0.1], gravity: 0, drag: 0, alpha: 0.85, pool: 'soft' });
+            vfx.lightFlash({ x: ev.x, y: ev.y, z: ev.z }, { color: 0xff7a30, intensity: 26, dur: 0.1, distance: 10 });
+            if (au._gate && au._gate('heroLaser', 90)) { au._noise({ type: 'bandpass', freq: 260, freqTo: 180, q: 0.8, dur: 0.11, gain: 0.32 }); au._tone({ type: 'sawtooth', freq: 62, freqTo: 54, dur: 0.11, gain: 0.26, lp: 300 }); }
+            if ((ev.hits || 0) > 0) this.addShake(0.12);
+            break;
+          }
+          break;
+        }
+        case 'buildingDestroyed': {
+          this.stageInfo?.setBuildingDestroyed?.(ev.index, true);
+          const p = { x: ev.x, y: ev.h * 0.4, z: ev.z };
+          vfx.ring({ x: ev.x, y: 0.1, z: ev.z }, { floor: true, color: 0xffc27a, from: 2.0, to: Math.max(ev.hw, ev.hd) * 2.6, dur: 0.7, ease: 2.2 });
+          vfx.burst(p, { count: 34, speed: 8, c0: [0.86, 0.82, 0.76], c1: [0.56, 0.54, 0.5], life: 1.5, size: 0.9, sizeEnd: 3.4, gravity: -0.3, drag: 1.6, alpha: 0.42, pool: 'smoke', jitter: 1.2 });
+          vfx.debrisBurst(p, { count: 26, speed: 9, colors: [ev.color ? new THREE.Color(ev.color).getHex() : 0xb0a898, 0x8d8a84, 0x6f6c66], size: 0.5, life: 1.8, up: 6, spread: 0.9, gravity: 18, bounce: 0.35 });
+          vfx.flash(p, { star: true, color: 0xffe2b0, from: 1.4, to: 7.5, dur: 0.32 });
+          vfx.lightFlash(p, { color: 0xffb050, intensity: 70, dur: 0.35, distance: 24 });
+          ui.infoPopup(ev.x, ev.h * 0.8, ev.z, '🏚️ 건물 붕괴!!', 'big');
+          this.addShake(0.95); this.hitstop = Math.max(this.hitstop, 0.06);
+          if (au._gate && au._gate('bldgDown', 300)) { au._tone({ type: 'sine', freq: 64, freqTo: 22, dur: 0.8, gain: 0.8 }); au._noise({ type: 'lowpass', freq: 480, freqTo: 70, dur: 0.7, gain: 0.62 }); }
+          break;
+        }
+        case 'buildingsRestored': {
+          for (const i of (ev.indices || [])) this.stageInfo?.setBuildingDestroyed?.(i, false);
+          break;
+        }
         case 'doctorCalled': ui.infoPopup(ev.x, 1.7, ev.z, '👨‍⚕️ 의사 출동!', 'info'); break;
         // ═══════════ v9: 총 버리기 · 더미 총격 · 공룡 HP/피격/사망 · 랩터 할퀴기 · 거인 · 난투 ═══════════
         case 'weaponDrop': {
@@ -3085,6 +3256,183 @@ export class Game {
     }
   }
 
+  // ══════════════════ v12: 히어로 알약 변신 · 전용 스킬 6종 ══════════════════
+  _heroFwdDir() { const yaw = this.camFaceYaw(); return { x: Math.sin(yaw), z: Math.cos(yaw) }; }
+  setHeroMode(on) {
+    const sb = this.sandbox; on = !!on;
+    if (sb.hero.on === on) return sb.hero.on;
+    sb.setHero(on);
+    this.audio.ensure();
+    const pl = sb.player;
+    if (on) {
+      this.heroVis.transformT = HERO.transformDur;
+      this.heroVis.pose = 'transform';
+      this.heroFx.setOn(true);
+      // 변신 포즈와 함께 오라 버스트 + 묵직한 저음
+      this.vfx.ring({ x: pl.x, y: 0.08, z: pl.z }, { floor: true, color: 0xffc24a, from: 0.4, to: 6.5, dur: 0.6, ease: 2.2 });
+      this.vfx.ring({ x: pl.x, y: pl.y + 1.1, z: pl.z }, { billboard: true, color: 0xff6a3c, from: 0.4, to: 4.2, dur: 0.5, ease: 2.2 });
+      this.vfx.flash({ x: pl.x, y: pl.y + 1.3, z: pl.z }, { star: true, color: 0xffe2a0, from: 0.6, to: 4.5, dur: 0.42 });
+      this.vfx.burst({ x: pl.x, y: pl.y + 1.1, z: pl.z }, { count: 26, speed: 6.5, c0: [1, 0.85, 0.45], c1: [1, 0.35, 0.12], life: 0.6, size: 0.12, sizeEnd: 0.02, gravity: -1.4, drag: 1.6, pool: 'sparks', jitter: 0.5 });
+      this.vfx.lightFlash({ x: pl.x, y: pl.y + 1.4, z: pl.z }, { color: 0xffb050, intensity: 60, dur: 0.5, distance: 16 });
+      this.addShake(0.5);
+      if (this.audio._gate && this.audio._gate('heroTransform', 400)) {
+        this.audio._tone({ type: 'sawtooth', freq: 58, freqTo: 120, dur: 0.55, gain: 0.4, lp: 420, attack: 0.08 });
+        this.audio._tone({ type: 'sine', freq: 46, freqTo: 30, dur: 0.6, gain: 0.55 });
+        this.audio._noise({ type: 'lowpass', freq: 260, freqTo: 900, dur: 0.5, gain: 0.3, attack: 0.1 });
+      }
+      if (this.ui) this.ui.toast('💊 히어로 변신!! 전용 스킬 6종이 열렸어요 (Z·X·C·F·R·T / 히어로 스킬 바)');
+    } else {
+      this.heroVis.transformT = 0; this.heroVis.pose = 'normal';
+      this.heroVis.laserOn = false; this.heroVis.flyUpBtn = false; this.heroVis.flyDownBtn = false;
+      this.heroFx.setOn(false);
+      this._stopHeroLaserFx();
+      this.vfx.burst({ x: pl.x, y: pl.y + 1.0, z: pl.z }, { count: 14, speed: 3.2, c0: [1, 0.8, 0.45], c1: [0.6, 0.5, 0.4], life: 0.5, size: 0.1, sizeEnd: 0.01, gravity: -1, drag: 2, pool: 'smoke', alpha: 0.3 });
+      if (this.audio._gate && this.audio._gate('heroOff', 300)) { this.audio._tone({ type: 'sine', freq: 90, freqTo: 40, dur: 0.4, gain: 0.4 }); this.audio._noise({ type: 'lowpass', freq: 420, freqTo: 120, dur: 0.32, gain: 0.24 }); }
+      if (this.ui) this.ui.toast('🧪 일반 모습으로 돌아왔어요');
+    }
+    if (this.ui) { this.ui.refreshHeroBar?.(); this.ui.refreshToolbar?.(); }
+    this.dirty = true;
+    return sb.hero.on;
+  }
+  useHeroSkill(id) {
+    const sb = this.sandbox; if (!sb.hero.on) return { ok: false, reason: 'off' };
+    if (id === 'heroLaser') return this.heroSkillDown(id);
+    if (id === 'heroFlyUp' || id === 'heroFlyDown') return this.heroSkillDown(id);
+    const dir = this._heroFwdDir();
+    this.playerFacing = Math.atan2(dir.x, dir.z);
+    const res = sb.heroCast(id, dir);
+    if (!res.ok) {
+      if (res.reason === 'cd' && this.ui && id !== 'heroPunch') this.ui.toast(`⏳ ${HERO_SKILL_BY_ID[id].name} 쿨타임 ${res.cd.toFixed(1)}초`);
+      return res;
+    }
+    if (id === 'heroFly' && this.ui) this.ui.refreshHeroBar?.();
+    return res;
+  }
+  heroSkillDown(id) {
+    const sb = this.sandbox; if (!sb.hero.on) return;
+    this.audio.ensure();
+    if (id === 'heroLaser') {
+      this.playerFacing = this.camFaceYaw();
+      if (sb.setHeroLaser(true)) this.heroVis.laserOn = true;
+      return;
+    }
+    if (id === 'heroFlyUp') { this.heroVis.flyUpBtn = true; sb.setHeroFlyInput(true, this.heroVis.flyDownBtn); return; }
+    if (id === 'heroFlyDown') { this.heroVis.flyDownBtn = true; sb.setHeroFlyInput(this.heroVis.flyUpBtn, true); return; }
+    this.useHeroSkill(id);
+  }
+  heroSkillUp(id) {
+    const sb = this.sandbox;
+    if (id === 'heroLaser') { sb.setHeroLaser(false); this.heroVis.laserOn = false; this._stopHeroLaserFx(); return; }
+    if (id === 'heroFlyUp') { this.heroVis.flyUpBtn = false; sb.setHeroFlyInput(false, this.heroVis.flyDownBtn); return; }
+    if (id === 'heroFlyDown') { this.heroVis.flyDownBtn = false; sb.setHeroFlyInput(this.heroVis.flyUpBtn, false); return; }
+  }
+  _stopHeroLaserFx() {
+    this.vfx.setBeam(0, null); this.vfx.setBeam(1, null);
+    this.heroVis.laserBeams = false; this.heroVis.laserEnd = null;
+  }
+  _updateHeroLaser(realDt) {
+    const sb = this.sandbox, h = sb.hero;
+    if (!h.laserOn) { if (this.heroVis.laserBeams) this._stopHeroLaserFx(); return; }
+    const pl = sb.player;
+    const aim = this.aimInfo || this.computeAim();
+    // 눈 위치(좌·우) → 조준 지점 방향으로 두 줄기 레이저
+    const eL = this.heroFx.eyeL, eR = this.heroFx.eyeR;
+    const mid = { x: (eL.x + eR.x) * 0.5, y: (eL.y + eR.y) * 0.5, z: (eL.z + eR.z) * 0.5 };
+    const tp = (aim && aim.point) ? aim.point : { x: mid.x + this.camFwd.x * 30, y: mid.y + this.camFwd.y * 30, z: mid.z + this.camFwd.z * 30 };
+    let dx = tp.x - mid.x, dy = tp.y - mid.y, dz = tp.z - mid.z; const dl = Math.hypot(dx, dy, dz) || 1; dx /= dl; dy /= dl; dz /= dl;
+    const res = sb.heroLaserTick(mid, { x: dx, y: dy, z: dz }, realDt);
+    if (!res || !res.end) return;
+    const end = res.end;
+    const pulse = 0.5 + 0.5 * Math.sin(this.time * 42);
+    this.vfx.setBeam(0, eL, end, 0.085 + pulse * 0.03, 0xff5a1e, 0.95);
+    this.vfx.setBeam(1, eR, end, 0.085 + pulse * 0.03, 0xff5a1e, 0.95);
+    this.vfx.tracer(eL, end, 0xffd27a, 0.05, 2.0);
+    this.vfx.tracer(eR, end, 0xffd27a, 0.05, 2.0);
+    this.heroVis.laserBeams = true; this.heroVis.laserEnd = { x: end.x, y: end.y, z: end.z };
+    this.vfx.lightFlash(mid, { color: 0xff6a2a, intensity: 14, dur: 0.1, distance: 8 });
+  }
+  // 히어로 전용 전신 포즈 — 실제 적용된 자세 이름은 heroVis.pose / QA에서 확인
+  _heroPose(realDt) {
+    const sb = this.sandbox, hero = sb.hero, hv = this.heroVis;
+    const ease = (x) => { x = clamp(x, 0, 1); return x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2; };
+    const L = (a, b, t) => a + (b - a) * clamp(t, 0, 1);
+    // ① 변신: 가슴 펴고 양팔 벌려 살짝 떠오르는 히어로 착지/변신 포즈
+    if (hv.transformT > 0) {
+      hv.transformT = Math.max(0, hv.transformT - realDt);
+      const k = 1 - hv.transformT / HERO.transformDur;
+      const lift = Math.sin(Math.min(1, k / 0.78) * Math.PI) * 0.62;
+      const out = ease(Math.min(1, k / 0.35));
+      return { pose: 'transform', yOff: lift, leanAdd: -0.16 * out, headUp: 0.05 * out, armL: { swing: L(0.1, 0.42, out), spread: L(0.35, 1.32, out), bend: L(0.5, 0.28, out) }, armR: { swing: L(0.1, 0.42, out), spread: L(0.35, 1.32, out), bend: L(0.5, 0.28, out) }, legL: { thigh: 0.02, knee: 0.08 }, legR: { thigh: -0.02, knee: 0.08 }, walk: 0, run: 0 };
+    }
+    const act = hero.action;
+    if (act === 'heroPunch') {
+      const sk = HERO_SKILL_BY_ID.heroPunch; const k = clamp(hero.t / sk.dur, 0, 1);
+      // 차징: 허리 비틀어 오른팔을 뒤로 크게 젖힘 → 강타: 전신 체중 실어 팔로우 스루
+      const wind = k < 0.42 ? ease(k / 0.42) : Math.max(0, 1 - (k - 0.42) / 0.14);
+      const strike = k >= 0.42 ? ease(Math.min(1, (k - 0.42) / 0.22)) : 0;
+      const follow = k > 0.72 ? ease((k - 0.72) / 0.28) : 0;
+      const sS = strike * (1 - follow * 0.85);
+      return {
+        pose: k < 0.42 ? 'punchWind' : 'punchStrike',
+        bodyYaw: -0.62 * wind + 0.58 * sS, leanAdd: -0.1 * wind + 0.34 * sS, crouch: 0.1 * wind + 0.14 * strike * (1 - follow), headUp: 0.02,
+        armR: { swing: L(0.2, -0.62, wind) + 2.35 * sS, spread: L(0.4, 0.92, wind) - 0.86 * strike, bend: L(1.2, 1.72, wind) - 1.7 * sS },
+        armL: { swing: L(0.2, 0.95, wind) - 0.55 * strike, spread: 0.42, bend: L(0.5, 1.2, wind) - 0.4 * strike },
+        legL: { thigh: 0.42 * (wind * 0.4 + strike), knee: 0.25 + 0.4 * strike }, legR: { thigh: -0.38 * (wind * 0.4 + strike), knee: 0.2 + 0.35 * strike },
+        walk: 0, run: 0,
+      };
+    }
+    if (act === 'heroCombo') {
+      const sk = HERO_SKILL_BY_ID.heroCombo; const t = hero.t;
+      if (t < sk.grabAt) { const w = ease(t / sk.grabAt); return { pose: 'comboGrab', leanAdd: 0.22 * w, armR: { swing: L(0.2, 1.55, w), spread: 0.12, bend: L(0.9, 0.08, w) }, armL: { swing: L(0.2, 1.35, w), spread: 0.3, bend: L(0.9, 0.2, w) }, legL: { thigh: 0.3 * w, knee: 0.3 * w }, legR: { thigh: -0.22 * w, knee: 0.2 * w }, walk: 0, run: 0 }; }
+      if (t < sk.riseEnd) return { pose: 'comboRise', leanAdd: 0.04, headUp: 0.06, armR: { swing: 2.95, spread: 0.16, bend: 0.12 }, armL: { swing: 0.7, spread: 0.6, bend: 0.7 }, legL: { thigh: 0.18, knee: 0.55 }, legR: { thigh: -0.22, knee: 0.35 }, walk: 0, run: 0 };
+      if (t < sk.smashAt) { const w = ease((t - sk.riseEnd) / 0.16); return { pose: 'comboApex', leanAdd: -0.18 * w, headUp: 0.12 * w, armR: { swing: 2.95, spread: 0.2, bend: 0.1 }, armL: { swing: L(0.7, 2.85, w), spread: L(0.6, 0.24, w), bend: L(0.7, 0.14, w) }, legL: { thigh: 0.3 * w + 0.1, knee: 0.7 * w + 0.2 }, legR: { thigh: 0.1, knee: 0.5 }, walk: 0, run: 0 }; }
+      if (t < sk.landAt) { const w = ease((t - sk.smashAt) / 0.16); return { pose: 'comboSmash', leanAdd: 0.55 * w, crouch: 0.18 * w, headUp: -0.04, armR: { swing: L(2.95, 0.85, w), spread: 0.16, bend: L(0.1, 0.05, w) }, armL: { swing: L(2.85, 0.82, w), spread: 0.2, bend: L(0.14, 0.06, w) }, legL: { thigh: -0.25 * w, knee: 0.35 }, legR: { thigh: -0.18 * w, knee: 0.45 }, walk: 0, run: 0 }; }
+      const w = ease((t - sk.landAt) / Math.max(0.05, sk.dur - sk.landAt));
+      return { pose: 'comboLand', leanAdd: 0.42 * (1 - w), crouch: 0.42 * (1 - w), armR: { swing: L(0.85, 0.2, w), spread: 0.3, bend: L(0.05, 0.5, w) }, armL: { swing: L(0.82, 0.2, w), spread: 0.35, bend: L(0.06, 0.5, w) }, legL: { thigh: 0.42 * (1 - w), knee: 0.85 * (1 - w) + 0.08 }, legR: { thigh: 0.35 * (1 - w), knee: 0.8 * (1 - w) + 0.08 }, walk: 0, run: 0 };
+    }
+    if (act === 'heroBarrage') {
+      // 좌·우 팔이 고속으로 번갈아 뻗어 나가는 난타 모션
+      const ph = Math.sin((hero.t * Math.PI * 2) / 0.15); const sw = Math.max(0, ph), sw2 = Math.max(0, -ph);
+      return { pose: 'barrage', leanAdd: 0.2 + 0.03 * ph, crouch: 0.08, bodyYaw: ph * 0.22, armR: { swing: 0.95 + sw * 0.66, spread: 0.14, bend: 0.85 - sw * 0.82 }, armL: { swing: 0.95 + sw2 * 0.66, spread: 0.22, bend: 0.85 - sw2 * 0.82 }, legL: { thigh: 0.28, knee: 0.22 }, legR: { thigh: -0.22, knee: 0.18 }, walk: 0, run: 0 };
+    }
+    if (act === 'heroFinisher') {
+      const sk = HERO_SKILL_BY_ID.heroFinisher; const t = hero.t;
+      if (t < sk.hitAt) {
+        // 깊게 몸을 숙이고 오른주먹을 뒤로 끌어당기는 힘 모으기(charge)
+        const w = ease(t / sk.hitAt); const sh = Math.sin(this.time * 46) * 0.02 * w;
+        return { pose: 'finisherCharge', crouch: 0.42 * w, leanAdd: 0.46 * w, bodyYaw: -0.78 * w, headUp: 0.06 * w, armR: { swing: L(0.2, -1.05, w) + sh, spread: L(0.4, 1.05, w), bend: L(0.9, 1.95, w) }, armL: { swing: L(0.2, 1.18, w), spread: 0.3, bend: L(0.6, 0.85, w) }, legL: { thigh: 0.55 * w, knee: 0.85 * w }, legR: { thigh: -0.48 * w, knee: 0.9 * w }, walk: 0, run: 0 };
+      }
+      if (t < sk.hitAt + 0.18) {
+        // 순간 정지(hit-stop 느낌) → 전신 뻗어 정면 강타
+        const w = ease((t - sk.hitAt) / 0.07);
+        return { pose: 'finisherStrike', crouch: L(0.42, 0.16, w), leanAdd: L(0.46, 0.5, w), bodyYaw: L(-0.78, 0.62, w), headUp: 0.02, armR: { swing: L(-1.05, 1.57, w), spread: L(1.05, 0.04, w), bend: L(1.95, 0.02, w) }, armL: { swing: L(1.18, -0.45, w), spread: 0.5, bend: L(0.85, 0.95, w) }, legL: { thigh: 0.55, knee: 0.8 }, legR: { thigh: -0.5, knee: 0.55 }, walk: 0, run: 0 };
+      }
+      const w = ease((t - sk.hitAt - 0.18) / Math.max(0.05, sk.dur - sk.hitAt - 0.18));
+      return { pose: 'finisherHold', crouch: 0.16 * (1 - w), leanAdd: 0.5 * (1 - w), bodyYaw: 0.62 * (1 - w), headUp: 0.02, armR: { swing: L(1.57, 0.25, w), spread: L(0.04, 0.35, w), bend: L(0.02, 0.6, w) }, armL: { swing: L(-0.45, 0.2, w), spread: 0.42, bend: L(0.95, 0.5, w) }, legL: { thigh: 0.55 * (1 - w), knee: 0.8 * (1 - w) + 0.06 }, legR: { thigh: -0.5 * (1 - w), knee: 0.55 * (1 - w) + 0.06 }, walk: 0, run: 0 };
+    }
+    if (!act && hero.fly) {
+      const sp = sb.player.speed;
+      if (sp > 0.8) {
+        // 슈퍼맨 비행 포즈: 몸을 앞으로 기울이고 한 팔·양팔 앞으로, 다리 뒤로 뻗음 (망토 펄럭임)
+        const roll = Math.sin(this.time * 6) * 0.03;
+        return { pose: 'flyMove', leanAdd: 1.12, headUp: 0.16, bodyYaw: roll, armR: { swing: 1.66, spread: 0.1, bend: 0.05 }, armL: { swing: 1.58, spread: 0.22, bend: 0.14 }, legL: { thigh: -0.34, knee: 0.06 }, legR: { thigh: -0.26, knee: 0.14 }, walk: 0, run: 0, yOff: 0 };
+      }
+      // 정지 시 팔짱/호버링 자세
+      const bob = Math.sin(this.time * 3.2) * 0.07;
+      return { pose: 'flyHover', leanAdd: -0.06, headUp: 0.02 + Math.sin(this.time * 2.2) * 0.02, armR: { swing: 0.95, spread: -0.38, bend: 2.2 }, armL: { swing: 0.92, spread: -0.36, bend: 2.12 }, legL: { thigh: 0.12, knee: 0.35 }, legR: { thigh: 0.05, knee: 0.45 }, walk: 0, run: 0, yOff: bob };
+    }
+    if (!act && hero.laserOn) {
+      // 눈 레이저: 상체를 뒤로 젖히고 고개를 들어 조준 방향을 응시, 양팔을 옆으로 펼쳐 띄우는 자세
+      return { pose: 'laser', leanAdd: -0.2, headUp: 0.2, armR: { swing: -0.18, spread: 0.98, bend: 0.82 }, armL: { swing: -0.18, spread: 0.98, bend: 0.82 }, legL: { thigh: 0.16, knee: 0.42 }, legR: { thigh: -0.14, knee: 0.36 }, walk: 0, run: 0 };
+    }
+    if (!act) {
+      // 히어로 기본 자세 — 당당하게 가슴 펴고 양팔 살짝 벌림
+      const sp = sb.player.speed; const mv = sp > 0.25;
+      return { pose: 'idle', leanAdd: -0.04, armR: { swing: 0.05 + Math.sin(this.walkPhase) * 0.1 * (mv ? 1 : 0), spread: 0.42, bend: 0.42 }, armL: { swing: 0.05 - Math.sin(this.walkPhase) * 0.1 * (mv ? 1 : 0), spread: 0.42, bend: 0.42 }, walk: mv ? clamp(sp / 2.6, 0, 1) : 0, run: mv ? clamp((sp - 2.6) / 2.6, 0, 1) : 0 };
+    }
+    return null;
+  }
+
   updatePlayerVisual(realDt) {
     const pl = this.sandbox.player;
     // 모델이 표시하는 경우 포즈 리그가 곧 물리 위치 → 플레이어 위치를 리그에 반영
@@ -3117,10 +3465,30 @@ export class Game {
       armL = { swing: restL + (1.42 - restL) * t, spread: 0.4 + (0.22 - 0.4) * t, bend: 0.24 + (0.5 - 0.24) * t };
       armR = { swing: restR + (1.38 - restR) * t, spread: 0.4 + (0.14 - 0.4) * t, bend: 0.24 + (0.34 - 0.24) * t };
     }
+    // v12: 히어로 변신 중에는 전용 전신 포즈(변신·차징·강타·공중 콤보·비행·눈 레이저·난타)를 덮어쓴다
+    const hero = this.sandbox.hero;
+    const hpse = hero && hero.on ? this._heroPose(realDt) : null;
+    if (hpse) {
+      if (hpse.armL) armL = hpse.armL;
+      if (hpse.armR) armR = hpse.armR;
+      leanAdd = hpse.leanAdd || 0;
+    }
     writeHumanPose(this.playerRd, {
-      x: pl.x, y: pl.y, z: pl.z, yaw: this.playerFacing, phase: this.walkPhase, time: this.time,
-      walk, run, air: this._airSmooth, look: 0, armL, armR, leanAdd,
+      x: pl.x, y: pl.y + (hpse ? hpse.yOff || 0 : 0), z: pl.z, yaw: this.playerFacing, phase: this.walkPhase, time: this.time,
+      walk: hpse ? hpse.walk : walk, run: hpse ? hpse.run : run, air: this._airSmooth, look: 0, armL, armR, leanAdd,
+      bodyYaw: hpse ? hpse.bodyYaw || 0 : 0, crouch: hpse ? hpse.crouch || 0 : 0, headUp: hpse ? hpse.headUp || 0 : 0, legL: hpse ? hpse.legL : undefined, legR: hpse ? hpse.legR : undefined,
     });
+    this.heroVis.pose = hpse ? hpse.pose : 'normal';
+    // 히어로 망토 · 오라 · 눈 발광
+    if (this.heroFx) {
+      const flying = !!(hero && hero.on && hero.fly && !hero.lock);
+      const comboMove = !!(hero && hero.on && hero.action === 'heroCombo' && hero.t > 0.25 && hero.phase !== 'land');
+      this.heroFx.update(realDt, this.playerRd, {
+        facing: this.playerFacing, moving: moving || comboMove, speed: sp, flying,
+        eye: hero && hero.on ? (hero.laserOn ? 1 : (this.heroVis.transformT > 0 ? 0.7 : 0)) : 0,
+        flutter: comboMove ? 1.6 : (flying ? 1.25 : 1),
+      });
+    }
   }
 
   updateHandTool(realDt) {
@@ -3341,8 +3709,17 @@ export class Game {
     if (this.grab) this.applyGrab(realDt);
     if (this.attackHeld) {
       const w = WEAPON_BY_ID[this.tool];
-      if (w && w.kind !== 'beam' && w.kind !== 'grab' && this.cooldowns[w.id] <= 0) this.fireTool();
+      if (this.sandbox.hero.on) { if (!this.sandbox.hero.action && this.sandbox.hero.cds.heroPunch <= 0) this.useHeroSkill('heroPunch'); }
+      else if (w && w.kind !== 'beam' && w.kind !== 'grab' && this.cooldowns[w.id] <= 0) this.fireTool();
     }
+    // v12: 히어로 비행 상승·하강 입력 (Space/Shift 또는 모바일 ⬆⬇ 버튼) + 눈 레이저 지속 발사
+    if (this.sandbox.hero && this.sandbox.hero.on) {
+      const fly = this.sandbox.hero.fly;
+      const up = this.keys.has('Space') || this.heroVis.flyUpBtn;
+      const dn = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.heroVis.flyDownBtn;
+      this.sandbox.setHeroFlyInput(fly && up, fly && dn);
+      this._updateHeroLaser(realDt);
+    } else if (this.heroVis.laserBeams) { this._stopHeroLaserFx(); }
 
     // 투사체/설치물/운석
     this.updateProjectiles(dt);

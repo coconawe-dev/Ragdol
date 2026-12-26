@@ -535,3 +535,41 @@ button { font-family: inherit; color: inherit; border: none; background: none; c
 @media (pointer: coarse) { .interact-btn { bottom: calc(204px + var(--safe-b)); } }
 @media (max-width: 760px) { .wanted-stars { font-size: 11px; letter-spacing: .5px; } .wanted-wrap { height: 27px; padding: 0 8px; gap: 4px; } }
 .wanted-wrap.hidden, .key-pill.hidden, .interact-btn.hidden { display: none; }
+
+/* ══════════════ v12: 히어로 스킬 바 ══════════════ */
+#hero-bar { position: absolute; left: 0; right: 0; bottom: 84px; z-index: 13; display: flex; flex-direction: column; align-items: center; gap: 5px; pointer-events: none; }
+#hero-bar.hidden { display: none; }
+#hero-bar .hero-head { pointer-events: auto; display: inline-flex; align-items: center; gap: 8px; padding: 3px 10px 3px 12px; border-radius: 999px; background: linear-gradient(160deg, rgba(150,30,20,.9), rgba(90,20,12,.9)); border: 1.5px solid #ffd24a; color: #ffe9b0; font-size: 12px; font-weight: 900; box-shadow: 0 4px 14px rgba(80,10,0,.4); }
+#hero-bar .hero-head b { font-size: 13px; letter-spacing: .01em; }
+#hero-bar #hero-state { color: #ffd9a0; font-weight: 800; opacity: .92; }
+#hero-bar #hero-back { pointer-events: auto; height: 26px; padding: 0 10px; border-radius: 999px; background: rgba(255,255,255,.14); border: 1px solid rgba(255,220,150,.6); color: #fff2cc; font-size: 11px; font-weight: 900; touch-action: manipulation; }
+#hero-bar #hero-back:active { transform: scale(.95); }
+#hero-bar .hero-skills { pointer-events: auto; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 5px; width: min(560px, calc(100% - 14px)); padding: 5px 6px; border-radius: 16px; background: rgba(30, 10, 8, .72); border: 1.5px solid rgba(255, 200, 90, .55); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); box-shadow: 0 8px 22px rgba(60, 10, 0, .45); touch-action: manipulation; }
+.hero-skill { position: relative; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; height: 54px; border-radius: 12px; background: linear-gradient(170deg, rgba(230,90,50,.92), rgba(150,40,20,.92)); border: 1.5px solid rgba(255,215,130,.7); color: #fff6e0; font-weight: 900; padding: 2px 2px 3px; cursor: pointer; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+.hero-skill b { font-size: 20px; line-height: 1; pointer-events: none; }
+.hero-skill span { font-size: 9.5px; line-height: 1.05; white-space: nowrap; pointer-events: none; text-shadow: 0 1px 2px rgba(0,0,0,.5); }
+.hero-skill i { position: absolute; top: 2px; right: 4px; font-style: normal; font-size: 9px; font-weight: 900; color: #ffe9b0; opacity: .85; pointer-events: none; }
+.hero-skill .hcd { position: absolute; left: 0; bottom: 0; width: 100%; height: var(--cd, 0%); background: rgba(10, 6, 4, .62); pointer-events: none; }
+.hero-skill.cooling { filter: saturate(.55) brightness(.82); }
+.hero-skill.on { background: linear-gradient(170deg, rgba(255,200,70,.96), rgba(200,110,20,.95)); border-color: #fff3c4; color: #2a1500; }
+.hero-skill.on i { color: #3a1f00; }
+.hero-skill:active { transform: scale(.94); }
+#hero-fly-pad { pointer-events: auto; display: inline-flex; gap: 8px; }
+#hero-fly-pad.hidden { display: none; }
+#hero-fly-pad button { height: 40px; padding: 0 18px; border-radius: 999px; background: linear-gradient(160deg, rgba(255,190,70,.95), rgba(190,100,20,.92)); border: 1.5px solid #fff0c0; color: #2a1500; font-size: 13px; font-weight: 900; box-shadow: 0 5px 14px rgba(80,40,0,.4); touch-action: manipulation; }
+#hero-fly-pad button:active { transform: scale(.94); }
+@media (pointer: coarse) { #hero-bar { bottom: calc(80px + var(--safe-b)); } }
+@media (pointer: coarse) and (max-width: 640px) {
+  #hero-bar { bottom: calc(198px + var(--safe-b)); }
+  #hero-bar .hero-skills { width: calc(100% - 12px); gap: 4px; padding: 4px; }
+  .hero-skill { height: 50px; border-radius: 10px; }
+  .hero-skill b { font-size: 18px; }
+  .hero-skill span { font-size: 8px; }
+  #hero-bar .hero-head { font-size: 11px; }
+}
+@media (pointer: coarse) and (max-height: 520px) {
+  #hero-bar { bottom: calc(62px + var(--safe-b)); }
+  .hero-skill { height: 44px; }
+  .hero-skill b { font-size: 16px; }
+  .hero-skill span { font-size: 8px; }
+}

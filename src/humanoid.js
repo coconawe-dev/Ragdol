@@ -75,6 +75,7 @@ export function writeHumanPose(rd, o = {}) {
   const breathe = Math.sin(time * 1.7) * 0.008 * (1 - walk);
   let pelvisY = 0.965 + bob + breathe - run * 0.045 - air * 0.03 - jDip;
   pelvisY -= limpAmt * Math.abs(Math.sin(phase)) * 0.05 * walk;
+  pelvisY -= clamp01(o.crouch || 0) * 0.34; // v12: 웅크리기(히어로 차징·착지 등)
   const pelvisX = limpAmt * limpSide * 0.035 + Math.sin(phase) * 0.012 * walk + jLat * 0.25;
   const pelvis = [pelvisX, pelvisY, 0];
   const chest = [
@@ -85,8 +86,8 @@ export function writeHumanPose(rd, o = {}) {
   const neck = [chest[0] + jLat * 0.45, chest[1] + 0.175 * Math.cos(lean * 0.6), chest[2] + 0.175 * Math.sin(lean * 0.6)];
   const head = [
     neck[0] + Math.sin(look) * 0.05 + jLat * 0.5,
-    neck[1] + 0.185 * Math.cos(lean * 0.4) - (o.headDown || 0),
-    neck[2] + 0.185 * Math.sin(lean * 0.4) + 0.02 + Math.abs(look) * 0.015,
+    neck[1] + 0.185 * Math.cos(lean * 0.4) - (o.headDown || 0) + (o.headUp || 0),
+    neck[2] + 0.185 * Math.sin(lean * 0.4) + 0.02 + Math.abs(look) * 0.015 + (o.headFwd || 0),
   ];
 
   // ── 다리 ──
@@ -106,6 +107,9 @@ export function writeHumanPose(rd, o = {}) {
     }
     thigh = thigh * (1 - air) + (0.42 + -side * 0.08) * air;
     knee = knee * (1 - air) + 0.85 * air;
+    // v12: 다리 포즈 직접 지정(히어로 비행·차징·스매시 등) — o.legL / o.legR = { thigh, knee }
+    const ov = side < 0 ? o.legL : o.legR;
+    if (ov && typeof ov === 'object') { thigh = ov.thigh; knee = ov.knee; }
     const geo = -side; // 기하학적 X 방향 (오른쪽 = -X)
     const hip = [pelvis[0] + geo * 0.145, pelvis[1] - 0.035, pelvis[2]];
     const kd = limbDir(thigh, geo * 0.05, geo);
@@ -156,6 +160,13 @@ export function writeHumanPose(rd, o = {}) {
     hipL: lL.hip, kneeL: lL.knee, footL: lL.foot,
     hipR: lR.hip, kneeR: lR.knee, footR: lR.foot,
   };
+  // v12: 몸통 비틀기(bodyYaw) — 골반 기준으로 상체(가슴·목·머리·양팔)를 좌우로 회전 (히어로 펀치 차징·강타)
+  const bodyYaw = o.bodyYaw || 0;
+  if (Math.abs(bodyYaw) > 1e-4) {
+    const cy = Math.cos(bodyYaw), sy = Math.sin(bodyYaw); const px0 = pelvis[0], pz0 = pelvis[2];
+    const tw = (p) => { const dx = p[0] - px0, dz = p[2] - pz0; p[0] = px0 + dx * cy + dz * sy; p[2] = pz0 - dx * sy + dz * cy; };
+    for (const k of ['chest', 'neck', 'head', 'shoulderL', 'elbowL', 'handL', 'shoulderR', 'elbowR', 'handR']) tw(L[k]);
+  }
   applyNodes(rd, L, x, y, z, yaw);
 }
 

@@ -1,6 +1,6 @@
-// RAGDOL 라이브 배포 확인 — 실제 GitHub Pages URL(?v=11) 부팅 · 상태 · D-렉스/이름표 · v9/v10 기능(스킬·확대 공원·독립 도시) · 콘솔 오류 0 · 간단한 타격 동작
+// RAGDOL 라이브 배포 확인 — 실제 GitHub Pages URL(?v=12) 부팅 · 상태 · D-렉스/이름표 · v9/v10 기능(스킬·확대 공원·독립 도시) · 콘솔 오류 0 · 간단한 타격 동작
 import { chromium } from '/workspace/.headless/node_modules/playwright/index.mjs';
-const URL = process.env.URL || 'https://coconawe-dev.github.io/Ragdol/?v=11';
+const URL = process.env.URL || 'https://coconawe-dev.github.io/Ragdol/?v=12';
 const b = await chromium.launch({ args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-dev-shm-usage'] });
 const ctx = await b.newContext({ viewport: { width: 1180, height: 820 } });
 const p = await ctx.newPage();
@@ -25,6 +25,12 @@ const st = await p.evaluate(() => ({
   giantBtn: !!document.getElementById('btn-giant'), giantLocked: document.getElementById('btn-giant') ? document.getElementById('btn-giant').classList.contains('locked') : null, giantSummonNull: __ragdol.summonGiant() === null, dropBtn: !!document.getElementById('btn-drop'), skinBtn: !!document.getElementById('btn-skin-open'), brawlSwitch: !!document.getElementById('set-brawl'), parkSwitch: !!document.getElementById('set-park-wanted'), parkOn: __ragdol.save.parkWantedEnabled !== false, gh: __ragdol.stageDefs && __ragdol.stageDefs.giant_house ? { hx: __ragdol.stageDefs.giant_house.halfX, hz: __ragdol.stageDefs.giant_house.halfZ, h: __ragdol.stageDefs.giant_house.height } : null, skinBack: !!document.getElementById('skin-back'),
   stages: Object.keys(__ragdol.stageDefs || {}), slots: __ragdol.save.equipped.length,
   skills: [...new Set(__ragdol.sandbox.dinos.map((d) => d.sp && d.sp.skill && d.sp.skill.id).filter(Boolean))], dinoHpSum: __ragdol.sandbox.dinos.reduce((s, d) => s + d.maxHp, 0),
+  sarcosuchusHp: (__ragdol.sandbox.dinos.find((d) => d.speciesId === 'sarcosuchus') || {}).maxHp, titanoboaHp: (__ragdol.sandbox.dinos.find((d) => d.speciesId === 'titanoboa') || {}).maxHp,
+  heroPill: __ragdol.weaponDefs.hero_pill ? { name: __ragdol.weaponDefs.hero_pill.name, kind: __ragdol.weaponDefs.hero_pill.kind, price: __ragdol.weaponDefs.hero_pill.price } : null,
+  heroSkills: (__ragdol.sandbox.hero && __ragdol.sandbox.hero.cds) ? Object.keys(__ragdol.sandbox.hero.cds).length : 0, heroBar: !!document.getElementById('hero-bar'), heroBarBtns: document.querySelectorAll('#hero-bar .hero-skill').length,
+  croc: __ragdol.dinoViews.filter((v) => v.meta && v.meta.isCroc === true && v.meta.legs === 4 && v.meta.tailJoints >= 6 && v.meta.bulb).length,
+  boa: __ragdol.dinoViews.filter((v) => v.meta && v.meta.isBoa === true && v.meta.segments >= 12 && v.meta.hasTongue && v.meta.triangularHead).length,
+  pens: (__ragdol.stage.layout ? __ragdol.stage.layout.pens.length : __ragdol.sandbox.layout.pens.length), gates: (__ragdol.stage.layout ? __ragdol.stage.layout.gates.length : __ragdol.sandbox.layout.gates.length),
   trexHp: (__ragdol.sandbox.dinos.find((d) => d.speciesId === 'trex') || {}).maxHp, drexHp: (__ragdol.sandbox.dinos.find((d) => d.speciesId === 'drex') || {}).maxHp,
   parkHalf: [__ragdol.sandbox.stage.halfX, __ragdol.sandbox.stage.halfZ], fountainR: (__ragdol.sandbox.obstacles.find((o) => o.kind === 'fountain') || {}).r,
   drex: __ragdol.dinoViews.filter((v) => v.isDrex && v.meta && v.meta.limbCount === 6 && v.meta.dome).length,
@@ -35,18 +41,20 @@ check(st.stage === 'park', '라이브 기본 맵 = 공원');
 check(st.stages.length === 6 && st.stages.includes('giant_house') && st.stages.includes('city'), `맵 6곳 (${st.stages.join(', ')})`);
 check(st.n === 82 && st.alive === 82 && st.views >= 82, `확대 공원 더미 82마리 · 뷰 ${st.views}개 (${st.alive}/${st.n})`);
 check(st.hudAlive === '82/82', `상단 더미 카운터 표시 (${st.hudAlive})`);
-check(st.skills.length === 10 && st.trexHp === 2100 && st.drexHp === 5500, `🦖 v10: 공룡 고유 스킬 ${st.skills.length}종 (${st.skills.join(', ')}) · 티라노 HP ${st.trexHp} · D-렉스 HP ${st.drexHp}`);
+check(st.skills.length === 12 && st.skills.includes('deathRoll') && st.skills.includes('constrictFling') && st.trexHp === 2100 && st.drexHp === 5500, `🦖 v12: 공룡·선사시대 포식자 고유 스킬 ${st.skills.length}종 (${st.skills.join(', ')}) · 티라노 HP ${st.trexHp} · D-렉스 HP ${st.drexHp}`);
+check(st.sarcosuchusHp === 1850 && st.titanoboaHp === 1750, `🐊🐍 v12 신종 HP — 사르코수쿠스 ${st.sarcosuchusHp} · 티타노보아 ${st.titanoboaHp}`);
+check(st.heroPill && st.heroPill.kind === 'hero' && st.heroPill.price === 0 && st.heroSkills === 6 && st.heroBar && st.heroBarBtns === 6, `💊 v12 히어로 알약(${st.heroPill?.name}) · 히어로 스킬 6종 · 히어로 스킬 바(버튼 ${st.heroBarBtns}개)`);
 check(st.parkHalf[0] === 259 && st.parkHalf[1] === 175 && Math.abs(st.fountainR - 5.5125) < 0.01, `🌳 확대 공원 ${st.parkHalf[0] * 2}×${st.parkHalf[1] * 2}m · 분수 반경 ${st.fountainR}m (×1.75)`);
-check(st.tools === 7 && st.slots === 7 && st.equipped === 'grab,punch,hammer,bat,medkit,,' && st.view === 'third' && st.tool === 'grab', `7칸 핫바 [${st.equipped}] · 3인칭 · 기본 도구 잡기`);
+check(st.tools === 7 && st.slots === 7 && st.equipped === 'grab,punch,hammer,bat,medkit,hero_pill,' && st.view === 'third' && st.tool === 'grab', `7칸 핫바 [${st.equipped}] · 3인칭 · 기본 도구 잡기 (v12: 히어로 알약 6번 칸)`);
 check(st.giantBtn && st.dropBtn && st.skinBtn && st.brawlSwitch && st.skinBack, 'v9 UI: 거인 소환 · 총 버리기 버튼 · 더미끼리 싸우기 토글 · 스킨 꾸미기 모달');
 check(st.giantLocked === true && st.giantSummonNull === true, '🔒 v10: 공원에서는 거인 소환 잠금 (거인의 집에서만 소환 · 버튼 locked + summonGiant() null)');
 check(st.parkSwitch && st.parkOn === true && st.gh && st.gh.hx === 88 && st.gh.hz === 74 && st.gh.h === 80, `🌳 v11: 설정 「공원 경찰·군인 출동」 토글(기본 ON) · 거인의 집 ${st.gh ? st.gh.hx * 2 : '?'}×${st.gh ? st.gh.hz * 2 : '?'}×${st.gh ? st.gh.h : '?'}m (거인 ×20)`);
-check(st.hpBars === 13 && st.dinoHp, `🦖 공룡 13마리 체력바·HP (${st.hpBars}/13)`);
+check(st.hpBars === 15 && st.dinoHp, `🦖 공룡·포식자 15마리 체력바·HP (${st.hpBars}/15)`);
 check(st.hasSettings && st.hasAim && !st.koBanner, '⚙️ 설정·🎯 조준 버튼 존재 · KO 배너 제거됨');
 check(/done/.test(st.loading) && st.hasUi, '로딩 완료 · UI 준비됨');
 check(st.shadows === true, '일반 실행: 그림자 렌더링 활성');
-check(st.dinos === 13 && st.labels === 13 && st.labelTexts.length === 10 && st.labelTexts.includes('D-렉스') && st.labelTexts.includes('벨로시랩터'), `🦖 공룡 13마리 전원 머리 위 이름표 스프라이트 (${st.labels}/${st.dinos} · 10종: ${st.labelTexts.join(', ')})`);
-check(st.drex === 1, '🦖 D-렉스 전용 6지·돔 머리 모델(DrexView) 로드');
+check(st.dinos === 15 && st.labels === 15 && st.labelTexts.length === 12 && st.labelTexts.includes('D-렉스') && st.labelTexts.includes('벨로시랩터') && st.labelTexts.includes('사르코수쿠스') && st.labelTexts.includes('티타노보아'), `🦖 공룡·포식자 15마리 전원 머리 위 이름표 스프라이트 (${st.labels}/${st.dinos} · 12종: ${st.labelTexts.join(', ')})`);
+check(st.drex === 1 && st.croc === 1 && st.boa === 1 && st.pens === 12 && st.gates === 12, `🦖 D-렉스(DrexView) · 🐊 사르코수쿠스(CrocView) · 🐍 티타노보아(BoaView) 전용 모델 로드 · 우리 ${st.pens}개/게이트 ${st.gates}개`);
 // 간단한 타격 동작 (펀치)
 await p.evaluate(() => {
   const g = __ragdol, sb = g.sandbox; g.save.unlocked.includes('punch') || g.save.unlocked.push('punch'); g.selectTool('punch');

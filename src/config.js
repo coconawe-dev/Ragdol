@@ -238,6 +238,11 @@ export const WEAPONS = [
     damage: 110, radius: 4.2, impulse: 44, up: 14, shake: 1.1, hitstop: 0.09, fov: 3.6, expSize: 1.35, max: 8,
     desc: '투척한 C4 폭탄을 한꺼번에 원격 기폭! 다시 누르면 설치한 C4가 일괄 대폭발',
   },
+  // ── v12: 히어로 알약 — 사용하면 히어로로 변신 (전용 스킬 6종 해금) ──
+  {
+    id: 'hero_pill', emoji: '💊', name: '히어로 알약', short: '히어로', price: 0, kind: 'hero', cooldown: 0.8, cat: 'special',
+    desc: '먹으면 히어로 변신! 붉은/황금 망토·오라와 함께 이동·점프가 빨라지고 전용 스킬 6종(강력 펀치·공중 콤보·날기·눈 레이저·연속 펀치·진심 펀치)이 열립니다 · 해제 버튼이나 같은 칸을 다시 누르면 일반 복귀',
+  },
 ];
 export const WEAPON_CATS = [
   { id: 'melee', label: '🥊 근접 · 도구' },
@@ -254,8 +259,8 @@ export const RANGED_WEAPONS = WEAPONS.filter((w) => w.ads).map((w) => w.id);
 export function isRangedWeapon(id) { return !!(WEAPON_BY_ID[id] && WEAPON_BY_ID[id].ads); }
 // 총기류(버리고 더미가 주워 들 수 있는 무기) — 총기 카테고리 전체(샷건·AR·레일건·저격총·SMG·미니건·플라즈마)
 export function isGunWeapon(id) { return !!(WEAPON_BY_ID[id] && WEAPON_BY_ID[id].cat === 'gun'); }
-// v9.1: 버릴 수 있는 무기 — 맨손/잡기/구급상자만 빼고 모든 무기(총·근접·폭발물)를 바닥에 버릴 수 있다
-export function isDroppableWeapon(id) { return !!(WEAPON_BY_ID[id] && id !== 'punch' && id !== 'grab' && id !== 'medkit'); }
+// v9.1: 버릴 수 있는 무기 — 맨손/잡기/구급상자/히어로 알약만 빼고 모든 무기(총·근접·폭발물)를 바닥에 버릴 수 있다
+export function isDroppableWeapon(id) { return !!(WEAPON_BY_ID[id] && id !== 'punch' && id !== 'grab' && id !== 'medkit' && id !== 'hero_pill'); }
 // v9.1: 더미가 주워 들었을 때 근접 무기로 휘둘러 칠 수 있는지 (총기·폭발물이 아닌 무기)
 export function isMeleeWeapon(id) { const w = WEAPON_BY_ID[id]; return !!(w && w.cat === 'melee' && id !== 'punch' && id !== 'grab'); }
 // v9: 더미가 겁에 질려 도망가는 무기 — 총기·칼·도끼·전기톱·광선검 등 위협적인 무기
@@ -268,7 +273,7 @@ export const STAGES = {
   park: {
     id: 'park', name: '공원', emoji: '🌳', gravity: 18, halfX: 259, halfZ: 175, height: 24,
     bounce: 0.3, friction: 0.46, sky: 0x9fd4f5, fog: 0xcfe8fa, dummyCount: 82, cityPeople: 0, open: true,
-    desc: '공원 350m×350m + 서쪽 🦖 쥬라기 공원(육식공룡 10우리) — 동쪽은 울타리로 막힌 독립 맵 · 공원 더미 82마리 (도시·거인의 집은 맵 선택으로 순간이동)',
+    desc: '공원 350m×350m + 서쪽 🦖 쥬라기 공원(선사시대 포식자 12우리 — 공룡 10종 + 사르코수쿠스·티타노보아) — 동쪽은 울타리로 막힌 독립 맵 · 공원 더미 82마리 (도시·거인의 집은 맵 선택으로 순간이동)',
   },
   city: {
     id: 'city', name: '도시', emoji: '🏙️', gravity: 18, halfX: 150, halfZ: 150, height: 30,
@@ -298,6 +303,25 @@ export const STAGES = {
 };
 // v11: 거인 소환 — 엄청 큰 더미 (최대 동시 3마리) — ×20 (약 36m, 약 7.2m의 5배)
 export const GIANT = { max: 3, scale: 20.0, hp: 900, speedMul: 0.5, damageTaken: 0.32, knockbackResist: 0.14 };
+// ── v12: 히어로 모드 (히어로 알약 변신) — 이동·점프 상승 · 비행 · 전용 스킬 6종 ──
+export const HERO = {
+  speedMul: 1.65,        // 이동속도 대폭 상승 (5.2 → 8.6m/s)
+  jumpVel: 11.6,         // 점프력 대폭 상승 (기본 7.6)
+  transformDur: 0.85,    // 변신 포즈 길이
+  flySpeed: 13.5,        // 비행 수평 속도
+  flySpeedY: 8.5,        // 비행 상승·하강 속도
+  flyClearY: 4.0,        // 이 높이 위로 날면 장애물과 부딪히지 않고 날아간다
+  skills: [
+    { id: 'heroPunch', key: 'Z', name: '강력 펀치', emoji: '👊', cd: 0.85, dur: 0.52, hitAt: 0.24, range: 4.4, halfArc: 0.8, damage: 62, impulse: 72, up: 24, dinoDamage: 150, dinoPush: 5.0, breakDmg: 90, desc: '팔을 크게 휘둘러 정면·부근 대상에게 강한 피해 + 초강력 넉백' },
+    { id: 'heroCombo', key: 'X', name: '공중 콤보', emoji: '🌪️', cd: 6.0, dur: 1.75, grabAt: 0.22, grabRange: 6.5, riseEnd: 0.95, smashAt: 1.18, landAt: 1.5, height: 22, damage: 55, dinoDamage: 160, slamRadius: 7.5, slamDamage: 36, slamImpulse: 46, slamUp: 16, slamDino: 90, slamBreak: 130, desc: '가장 가까운 더미·경찰·NPC를 움켜잡고 하늘로 솟구쳤다가 아래로 강하게 내던지기 + 착지 충격파' },
+    { id: 'heroFly', key: 'C', name: '날기', emoji: '🕊️', cd: 0.4, toggle: true, desc: '비행 모드 ON/OFF — 중력 해제, 상승·하강 버튼(Space/Shift 또는 모바일 ⬆⬇)으로 하늘을 자유롭게 비행' },
+    { id: 'heroLaser', key: 'F', name: '눈 레이저', emoji: '👁️', cd: 0.0, range: 70, tick: 0.08, dps: 85, dinoDps: 110, petDps: 90, breakDps: 60, push: 5, burn: 1.3, width: 0.5, desc: '눈에서 두 줄기 붉은/주황 레이저 빔을 카메라 조준 방향으로 발사 — 맞은 더미·공룡·장애물을 태우고 밀어냄 (홀드 연속 발사)' },
+    { id: 'heroBarrage', key: 'R', name: '연속 펀치', emoji: '🥊', cd: 4.5, dur: 0.96, startAt: 0.1, interval: 0.075, range: 3.4, halfArc: 0.8, damage: 13, impulse: 7, up: 2.4, lastImpulse: 46, lastUp: 16, dinoDamage: 26, breakDmg: 22, desc: '짧은 시간 초고속 펀치 난타 — 다단히트 + 주먹 잔상 이펙트' },
+    { id: 'heroFinisher', key: 'T', name: '진심 펀치', emoji: '💥', cd: 13.0, dur: 1.25, hitAt: 0.5, range: 26, halfArc: 0.55, damage: 170, impulse: 96, up: 30, dinoDamage: 300, dinoPush: 9.0, petDamage: 200, breakDmg: 260, desc: '차징 후 초대형 원뿔 충격파! 넓은 범위의 더미·경찰·공룡 극대 넉백 + 범위 안 파괴 가능 장애물·도시 건물 파괴' },
+  ],
+};
+export const HERO_SKILL_BY_ID = Object.fromEntries(HERO.skills.map((s) => [s.id, s]));
+export const HERO_SKILL_IDS = HERO.skills.map((s) => s.id);
 // v11: 거대 고양이 · 거대 개 — 거인의 집 전용 (고양이 집 · 강아지 집 안 소환 패드에서 소환)
 //   height(약 14m)는 1.8m 더미의 7~8배 · 거인(×20, 약 36m)보다는 작고 거인의 집 가구와 어울리는 규모
 export const PET_DEFS = {
@@ -370,7 +394,7 @@ export const UNIT_ORDER = ['police', 'swat', 'soldier', 'special', 'usforce'];
 // 헬리콥터: 별 5 이상 1대, 별 10 이상 추가 1대 (총 2대)
 export const HELI_TIERS = [{ minStar: 5, count: 1 }, { minStar: 10, count: 2 }];
 
-// ── 🦖 쥬라기 공원 — 육식공룡 10종(우리) ─────────────────────
+// ── 🦖 쥬라기 공원 — 육식공룡 10종 + 선사시대 포식자 2종(v12) = 12종(우리) ─────────────────────
 // feature: models.js DinoView 가 등·머리 장식을 만드는 데 사용
 // v9: 공룡 체력(hp) — 크기·등급별 밸런스. 랩터 220 · 딜로포 300 · 바리오닉스/카르노/알로 480 · 스피노/기가노/티라노 850 · 인도미누스 1300 · D-렉스 1800
 export const DINO_SPECIES = [
@@ -384,9 +408,13 @@ export const DINO_SPECIES = [
   { id: 'dilo', name: '딜로포사우루스', emoji: '🦖', feature: 'frill', color: '#4f7a4a', belly: '#cfd98a', accent: '#d9483b', scale: 0.52, speed: 6.9, eat: 2.0, hp: 520, locked: false, count: 1, skill: { id: 'frillRush', name: '프릴 위협 돌진', kind: 'cone', cd: 4.5, dur: 0.7, hit: 0.34, range: 1.8, rangePerScale: 2.8, halfArc: 1.0, damage: 24, impulse: 48, up: 14, dash: 3.2, sound: 'ram' } },
   { id: 'indominus', name: '인도미누스 렉스', emoji: '🦖', feature: 'indominus', color: '#d8d8d2', belly: '#f1efe6', accent: '#6b6f78', scale: 1.14, speed: 6.6, eat: 2.8, hp: 3600, locked: true, count: 1, skill: { id: 'punch', name: '펀치', kind: 'cone', cd: 5.0, dur: 0.8, hit: 0.36, range: 2.0, rangePerScale: 2.8, halfArc: 0.9, damage: 66, impulse: 68, up: 24, sound: 'punch' } },
   { id: 'drex', name: 'D-렉스', emoji: '🦖', feature: 'drex', color: '#76664e', belly: '#c9ba98', accent: '#3c2e1e', scale: 1.32, speed: 6.0, eat: 3.0, hp: 5500, locked: true, count: 1, skill: { id: 'grabThrow', name: '잡고 던지기', kind: 'grab', cd: 7.0, dur: 1.55, hit: 0.78, range: 2.2, rangePerScale: 2.4, halfArc: 1.2, damage: 70, impulse: 78, up: 26, throwSpeed: 24, sound: 'punch' } },
+  // ── v12: 선사시대 거대 포식자 2종 — 사르코수쿠스(거대 악어 · 약 11.5m) · 티타노보아(초대형 뱀 · 약 13m) ──
+  //   longBody: 몸이 아주 길어 우리 안에서도 가운데 부근만 배회(벽 뚫음 방지)
+  { id: 'sarcosuchus', name: '사르코수쿠스', emoji: '🐊', feature: 'croco', color: '#55622f', belly: '#c2b37a', accent: '#2b3218', scale: 1.06, speed: 5.4, eat: 2.8, hp: 1850, locked: false, count: 1, longBody: true, skill: { id: 'deathRoll', name: '데스 롤', kind: 'aoe', cd: 5.4, dur: 1.15, hit: 0.55, range: 2.0, rangePerScale: 5.0, halfArc: 3.15, damage: 54, impulse: 74, up: 24, sound: 'roll' } },
+  { id: 'titanoboa', name: '티타노보아', emoji: '🐍', feature: 'boa', color: '#6f5b2c', belly: '#d6c48c', accent: '#30261a', scale: 1.0, speed: 5.8, eat: 3.0, hp: 1750, locked: false, count: 1, longBody: true, skill: { id: 'constrictFling', name: '휘감아 날리기', kind: 'aoe', cd: 5.0, dur: 1.05, hit: 0.56, range: 2.0, rangePerScale: 4.8, halfArc: 3.15, damage: 50, impulse: 72, up: 23, sound: 'whip' } },
 ];
 // 🚨 v9: 공룡 난동으로 인한 경찰·군인 출동 — 탈출한 공룡이 돌아다니는 동안 천천히 오르는 지명수배 점수(초당)·탈출 순간 점수
-// v10: 공룡 10종 고유 스킬(전부 초강력 넉백) — 종별 쿨타임·사거리·피해·임펄스·상향
+// v10: 공룡 고유 스킬(전부 초강력 넉백) — 종별 쿨타임·사거리·피해·임펄스·상향 (v12: 사르코수쿠스·티타노보아 추가로 12종)
 const _dinoSkills = DINO_SPECIES.map((x) => x.skill).filter(Boolean);
 export const DINO_SKILLS = Object.fromEntries(DINO_SPECIES.map((x) => [x.id, x.skill]));
 export const DINO_SKILL_IDS = _dinoSkills.map((k) => k.id);
@@ -567,6 +595,13 @@ export function sanitizeSave(raw) {
     for (let i = 0; i < SLOT_COUNT; i++) {
       if (!eq[i] && pool.length) { const id = pool.shift(); eq[i] = id; }
     }
+  }
+  // v12: 새 무료 도구 '히어로 알약' — 구버전 세이브(raw.unlocked 에 hero_pill 없음)에서 빈 칸이 있으면 자동 장착한다.
+  //   이미 hero_pill 을 가진(v12 이후) 세이브의 빈 칸(null)은 사용자가 버워 둔 그대로 둔다.
+  const rawUnlocked = Array.isArray(src.unlocked) ? src.unlocked : [];
+  if (!rawUnlocked.includes('hero_pill') && !eq.includes('hero_pill')) {
+    const empty = eq.indexOf(null);
+    if (empty >= 0) eq[empty] = 'hero_pill';
   }
   out.equipped = eq;
   let slot = Number.isFinite(+src.slot) ? Math.floor(+src.slot) : 0;

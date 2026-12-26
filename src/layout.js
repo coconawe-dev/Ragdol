@@ -1,6 +1,6 @@
 // layout.js — 스테이지별 순수 데이터(장애물·웨이포인트·스폰·파괴 가능 오브젝트). three.js 의존 없음
-import { STAGES } from './config.js?v=11';
-import { mulberry32, clamp } from './physics.js?v=11';
+import { STAGES } from './config.js?v=12';
+import { mulberry32, clamp } from './physics.js?v=12';
 
 // 장애물의 대략 반경 — 원기둥은 o.r, 상자(o.box)는 외접 반지름
 function obsRadius(o) { return o.box ? Math.hypot(o.hw, o.hd) : o.r; }
@@ -78,11 +78,12 @@ export function isJurassicZone(x, z) {
   return x <= -175 && x >= -259 && z >= -176 && z <= 176;
 }
 
-// ── 쥬라기 공원 우리 배치(10개) ───────────────────────────────
-// 서쪽 구역(x -148..-104) 북쪽 절반(z -96..-8)에 2열 × 5줄 우리, 가운데 복도(x -128..-124)로 연결.
-const PEN_ROWS = [[-96, -80], [-78, -62], [-60, -44], [-42, -26], [-24, -8]];
-// 종 순서: 입구에 가까운 남쪽 줄부터 (티라노·스피노·랩터·바리오닉스·카르노·기가·알로·딜로, 가장 북쪽 두 우리가 잠긴 인도미누스/D-렉스)
-export const PEN_SPECIES_ORDER = ['trex', 'spino', 'raptor', 'baryonyx', 'carno', 'giga', 'allo', 'dilo', 'indominus', 'drex'];
+// ── 쥬라기 공원 우리 배치(12개) ───────────────────────────────
+// 서쪽 구역(x -148..-104)에 2열 × 6줄 우리, 가운데 복도(x -128..-124)로 연결.
+//   기존 5줄(z -96..-8) 북쪽 절반 + v12 남쪽에 입구 길(z -3..3) 건너 새 1줄(z 8..24 — 사르코수쿠스·티타노보아).
+const PEN_ROWS = [[8, 24], [-96, -80], [-78, -62], [-60, -44], [-42, -26], [-24, -8]];
+// 종 순서: 입구에 가까운 남쪽 줄부터 (티라노·스피노·랩터·바리오닉스·카르노·기가·알로·딜로, 북쪽 두 우리가 잠긴 인도미누스/D-렉스, 가장 남쪽 새 줄이 사르코수쿠스/티타노보아)
+export const PEN_SPECIES_ORDER = ['trex', 'spino', 'raptor', 'baryonyx', 'carno', 'giga', 'allo', 'dilo', 'indominus', 'drex', 'sarcosuchus', 'titanoboa'];
 
 // ── 🌳 공원 (기본 맵, 200m × 200m) ───────────────────────────
 // 중앙 분수 광장(반지름 9.6m) · 십자 산책로 · 둘레 산책로(42m) 밖으로 200m 확장.
@@ -392,7 +393,7 @@ function buildPark() {
   }
 
   // ══════════════════════════════════════════════════════════
-  // 🦖 쥬라기 공원 구역 (서쪽 x -149..-102) — 우리 10개 · 전기 울타리 · 게이트
+  // 🦖 쥬라기 공원 구역 (서쪽 x -149..-102) — 우리 12개 · 전기 울타리 · 게이트
   // ══════════════════════════════════════════════════════════
   const pens = [], gates = [], guardSpawns = [], guardWaypoints = [], dinoHomes = [];
   {
@@ -437,10 +438,10 @@ function buildPark() {
         dinoHomes.push({ penIdx, cx, cz });
       }
     }
-    // 보안요원 초소(남쪽) + 순찰 지점
+    // 보안요원 초소(남쪽) + 순찰 지점 — v12: 새 우리(사르코수쿠스·티타노보아, z 8..24) 남쪽 길로 옮김
     obstacles.push({ x: -140, z: 34, hw: 4.2, hd: 3.2, h: 4.2, kind: 'station', box: true, r: 0 });
-    guardSpawns.push({ x: -112, z: 14 }, { x: -133, z: 22 }, { x: -126, z: -6 }, { x: -126, z: -46 });
-    for (const p of [[-112, 14], [-120, 26], [-132, 14], [-138, 46], [-141, 66], [-128, 58], [-112, 52], [-108, 80], [-132, 86], [-126, 20], [-126, -8], [-126, -34], [-126, -62], [-126, -92]]) guardWaypoints.push({ x: p[0], z: p[1] });
+    guardSpawns.push({ x: -112, z: 28 }, { x: -133, z: 28 }, { x: -126, z: -6 }, { x: -126, z: -46 });
+    for (const p of [[-112, 28], [-120, 29], [-133, 28], [-138, 46], [-141, 66], [-128, 58], [-112, 52], [-108, 80], [-132, 86], [-126, 20], [-126, -8], [-126, -34], [-126, -62], [-126, -92]]) guardWaypoints.push({ x: p[0], z: p[1] });
   }
 
   // v9: 1.75배(면적 약 3.06배)로 확대한 공원 레이아웃 — 위치·반지름·문 폭까지 동일 배율
@@ -643,7 +644,7 @@ function buildCity() {
   const obstacles = [], waypoints = [], spawns = [], breakables = [], trees = [], lamps = [];
   const cityBuildings = [], cityLamps = [], signals = [], citySpawns = [], cityWaypoints = [];
   const rng = mulberry32(20261227);
-  const addB = (x, z, hw, hd, h, kind) => { obstacles.push({ x, z, hw, hd, h, kind, box: true, r: 0 }); };
+  const addB = (x, z, hw, hd, h, kind) => { const o = { x, z, hw, hd, h, kind, box: true, r: 0 }; obstacles.push(o); return o; };
   const addC = (x, z, r, h, kind) => { obstacles.push({ x, z, r, h, kind }); };
   const ROAD_HALF = 6.5, SIDE = 2.4;
   // 도로: 동서 대로(z -6.5..6.5) + 남북 대로(x -6.5..6.5)
@@ -662,8 +663,8 @@ function buildCity() {
       if (sx > 0 && sz < 0 && ci === 0 && ri === 0) color = '#3b5ba9';   // 경찰서
       if (sx < 0 && sz > 0 && ci === 1 && ri === 1) color = '#c95050';   // 소방서
       const b = { x, z, hw, hd, h, color, tier: h <= 16 ? 0 : h <= 22 ? 1 : 2, seed: bi++ };
+      b.obs = addB(x, z, hw, hd, h, 'building'); // v12: 히어로 '진심 펀치'로 건물이 무너지면 이 장애물을 비활성화한다
       cityBuildings.push(b);
-      addB(x, z, hw, hd, h, 'building');
     }
   }
   // 가로등: 대로 양쪽 인도 + 블록 가장자리
