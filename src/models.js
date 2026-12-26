@@ -1,6 +1,6 @@
 // models.js — 3D 휴먼 모델(스킨·히어로·표정·재질 틴트) + 손에 든 무기 모델(3인칭) + 1인칭 뷰모델
 import * as THREE from '../vendor/three.module.js';
-import { SKINS, SKIN_LOOKS, sanitizePlayerSkin } from './config.js?v=9';
+import { SKINS, SKIN_LOOKS, sanitizePlayerSkin } from './config.js?v=10';
 
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
 const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3();
@@ -384,9 +384,21 @@ export class DummyView {
     this.robotFace = tpl.look.id === 'robot';
     this.face = null;
     this._tintKey = '';
+    // v10: 거인(scale ×4) — root 를 통째로 키우면 노드 '위치'까지 ×4 되어 몸이 공중에 흩어져 보였다.
+    //   위치는 노드 그대로 두고, 메시(두께·길이)만 배율만큼 키운다.
+    this._meshScales = [];
+    this.root.traverse((o) => { if (o.isMesh || o.isSprite) this._meshScales.push({ o, s: o.scale.clone() }); });
+    this._bodyScale = 1;
     this.setFace('normal');
     this.root.visible = true;
     scene.add(this.root);
+  }
+
+  setBodyScale(sc) {
+    const v = sc || 1;
+    if (this._bodyScale === v) return;
+    this._bodyScale = v;
+    for (const m of this._meshScales) m.o.scale.set(m.s.x * v, m.s.y * v, m.s.z * v);
   }
 
   setFace(state) {
@@ -1051,12 +1063,14 @@ export class ViewModel {
     this.arc.scale.setScalar(vertical ? 1.05 : 1.0);
   }
 
-  muzzleFlash(scale = 1) {
+  // v10: scale(크기) · dur(지속시간) · alpha(밝기) 를 무기별로 조절할 수 있게 확장 — 미니건 연사의 눈부심·렉 완화
+  muzzleFlash(scale = 1, dur = 0.07, alpha = 1) {
     this.muzzleSprite.visible = true;
-    this.muzzleSprite.material.opacity = 1;
+    this.muzzleSprite.material.opacity = alpha;
+    this._flashScale = scale; this._flashDur = Math.max(0.01, dur); this._flashA = alpha;
     this.muzzleSprite.scale.setScalar(0.45 * scale);
     this.muzzleSprite.material.rotation = Math.random() * 6;
-    this._flashT = 0.07;
+    this._flashT = this._flashDur;
   }
 
   muzzleWorld(out = new THREE.Vector3()) {
@@ -1149,9 +1163,10 @@ export class ViewModel {
 
     if (this._flashT > 0) {
       this._flashT -= dt;
-      const t = Math.max(0, this._flashT / 0.07);
-      this.muzzleSprite.material.opacity = t;
-      this.muzzleSprite.scale.setScalar(0.45 + (1 - t) * 0.6);
+      const dur = this._flashDur || 0.07, fs = this._flashScale ?? 1, fa = this._flashA ?? 1;
+      const t = Math.max(0, this._flashT / dur);
+      this.muzzleSprite.material.opacity = t * fa;
+      this.muzzleSprite.scale.setScalar((0.45 + (1 - t) * 0.6) * fs * 0.8);
       if (this._flashT <= 0) this.muzzleSprite.visible = false;
     }
     if (this.arcAnim) {
@@ -1822,6 +1837,21 @@ export class DrexView {
         for (const L of this.foreLimbs) { L.sh.rotation.x = -0.2 * gulp; L.elbow.rotation.x = 0.12; L.wrist.rotation.x = 0; }
       }
     }
+    // v10: D-렉스 잡고 던지기 — 두 주앞다리로 움켜잡아 높이 들어 올렸다가 앞으로 내던진다
+    if (anim === 'skill' || dn.state === 'skill') {
+      const k = Math.max(0, Math.min(1, dn.skillPhase ?? 0));
+      const lift = Math.sin(Math.min(1, k / 0.8) * Math.PI * 0.5);           // 끌어올림
+      const swing = k > 0.72 ? Math.sin(((k - 0.72) / 0.28) * Math.PI) : 0;  // 내던지는 동작
+      for (const L of this.foreLimbs) {
+        L.sh.rotation.x = -1.75 * lift + 2.5 * swing;
+        L.sh.rotation.z = L.sx * (0.1 + 0.25 * lift);
+        L.elbow.rotation.x = 0.45 * lift - 0.3 * swing;
+        L.wrist.rotation.x = -0.3 * lift + 0.4 * swing;
+      }
+      this.body.rotation.x += -0.22 * lift + 0.42 * swing;
+      this.body.position.y += 0.22 * lift - 0.1 * swing;
+      jawOpen = 0.08 + 0.55 * lift; headPitch = 0.1 - 0.3 * lift + 0.35 * swing; neckPitch = 0.06 - 0.25 * lift + 0.3 * swing;
+    }
     this.jaw.rotation.x = jawOpen;
     this.jaw.rotation.z = 0.025 + Math.sin(t * 0.5) * 0.008;  // 비뚤어진 턱(왼쪽 노치) — 영구적인 냉소
     this.head.rotation.x = headPitch;
@@ -2101,6 +2131,42 @@ export class DinoView {
         frill = 0.8;
       }
     }
+    // v10: 종별 고유 스킬 애니메이션 — 꼬리 치기 · 발톱 할퀴기 · 박치기 · 펀치 · 도약 발차기 등
+    if (anim === 'skill' || dn.state === 'skill') {
+      const k = Math.max(0, Math.min(1, dn.skillPhase ?? 0));
+      const sid = dn.skillId || (this.sp && this.sp.skill && this.sp.skill.id) || '';
+      const sw = Math.sin(k * Math.PI);
+      const wind = k < 0.45 ? k / 0.45 : Math.max(0, 1 - (k - 0.45) / 0.25);
+      const strike = k >= 0.42 ? Math.min(1, (k - 0.42) / 0.3) : 0;
+      jawOpen = 0.08 + 0.5 * sw; frill = 1;
+      if (sid === 'tailSweep') {
+        this.root.rotation.y = dn.yaw + (k - 0.5) * Math.PI * 2.1; // 몸을 크게 한 바퀴 돌려 꼬리로 쓸어 버린다
+        this.body.rotation.z = Math.sin(k * Math.PI) * 0.22;
+        this.tail.rotation.y = 1.2 * Math.sin(k * Math.PI);
+        for (let i = 0; i < this.arms.length; i++) this.arms[i].rotation.x = -0.3 * sw;
+      } else if (sid === 'clawSwipe' || sid === 'clawSweep') {
+        const swing = Math.sin(k * Math.PI * 2);
+        for (let i = 0; i < this.arms.length; i++) {
+          this.arms[i].rotation.x = -1.5 * wind + 1.1 * strike;
+          this.arms[i].rotation.z = (i === 0 ? -1 : 1) * (0.5 + swing * 0.8);
+        }
+        this.body.rotation.x += -0.2 * wind + 0.35 * strike;
+        neckPitch = -0.2 * wind + 0.3 * strike;
+      } else if (sid === 'clawSlam') {
+        for (let i = 0; i < this.arms.length; i++) { this.arms[i].rotation.x = -1.85 * wind + 1.3 * strike; this.arms[i].rotation.z = (i === 0 ? -1 : 1) * 0.25; }
+        this.body.rotation.x += -0.25 * wind + 0.42 * strike;
+        this.body.position.y += 0.25 * wind - 0.12 * strike;
+      } else if (sid === 'punch') {
+        for (let i = 0; i < this.arms.length; i++) { this.arms[i].rotation.x = -1.35 * strike; this.arms[i].rotation.z = (i === 0 ? 1 : -1) * 0.35; }
+        this.body.rotation.x += -0.18 * wind + 0.22 * strike;
+        this.body.rotation.y = 0.22 * wind - 0.3 * strike;
+      } else if (sid === 'headbutt' || sid === 'hornCharge' || sid === 'frillRush' || sid === 'leapKick') {
+        const p = Math.sin(Math.min(1, k / 0.5) * Math.PI);
+        headPitch = 0.55 * p + 0.2 * strike; neckPitch = 0.4 * p;
+        this.body.rotation.x += 0.32 * p + 0.15 * strike;
+        this.body.position.y += (sid === 'leapKick' ? 0.55 : 0.12) * p;
+      }
+    }
     this.jaw.rotation.x = jawOpen;
     this.head.rotation.x = headPitch;
     this.head.rotation.y = headYaw;
@@ -2111,7 +2177,7 @@ export class DinoView {
     this.tail.rotation.x = Math.sin(t * 1.3) * 0.04 + run * 0.08;
     this.tailTip.rotation.y = Math.sin(ph * 0.5 + t * 0.8 + 0.6) * (0.15 + run * 0.2);
     // 앞발 흔들 (할퀴기 동작은 위에서 따로 덮어쓴다)
-    if (!(anim === 'slash' || dn.state === 'slash')) {
+    if (!(anim === 'slash' || dn.state === 'slash' || anim === 'skill' || dn.state === 'skill')) {
       for (let i = 0; i < this.arms.length; i++) this.arms[i].rotation.x = Math.sin(t * 2 + i * 3) * 0.08 - (anim === 'eat' ? 0.3 : 0);
     }
   }

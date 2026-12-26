@@ -1,7 +1,7 @@
 // stages.js — 스테이지 절차 생성 (🌳 공원 기본 + 테스트 실험실 · 철골 아레나 · 우주기지)
 import * as THREE from '../vendor/three.module.js';
-import { STAGES, DINO_SPECIES } from './config.js?v=9';
-import { getLayout } from './layout.js?v=9';
+import { STAGES, DINO_SPECIES } from './config.js?v=10';
+import { getLayout, PARK_SCALE } from './layout.js?v=10';
 // 우리 이름판용 간단 표기(긴 이름은 짧은 제목으로)
 const DINO_SPECIES_UI = Object.fromEntries(DINO_SPECIES.map((s) => [s.id, {
   name: s.name, locked: !!s.locked,
@@ -704,10 +704,15 @@ function buildPark(group, st, layout) {
   //   (기존에는 300×200m 지도를 2048² 한 장에 그리면서 x 6.83 px/m·z 10.24 px/m 로 찌그러지고,
   //    도시·쥬라기 구역이 z 로 66m 밀려 그려져 건물·도로와 어긋났다.)
   const PPM = 2048 / 200;            // 균일 축척(px/m): 공원 200m→2048², 도시·쥬라기 50×200m→512×2048
-  const drawZone = (g, x0, z0, W, H) => {
+  const drawZone = (g, x0, z0, W, H, zone = null) => {
     const cx = -x0 * PPM, cz = -z0 * PPM;   // 월드 (0,0) 의 캔버스 좌표
     const wx = (x) => (x - x0) * PPM, wz = (z) => (z - z0) * PPM;
     const m2c = (m) => m * PPM;
+    // v10: 레이아웃 좌표는 1.75배 확대된 '실제 월드 좌표' — 캔버스는 스케일 전 좌표계로 그리므로 구역 비율로 되돌린다
+    //   (이 변환이 없으면 광장·산책로 둘레 길·꽃밭·우리 흙바닥이 3D 오브젝트보다 1.75배 크게/멀리 그려져 어긋났다)
+    const toOldX = (zone && zone.toOldX) || ((v) => v);
+    const toOldZ = (zone && zone.toOldZ) || ((v) => v);
+    const plazaRo = toOldX(layout.plazaR), pathHalfO = toOldX(layout.pathHalf), ringRo = toOldX(layout.ringR), ringHalfO = toOldX(layout.ringHalf);
     const s = Math.max(W, H);
     g.fillStyle = '#7dbf4c'; g.fillRect(0, 0, W, H);
     const greens = ['#8ccf5a', '#74b542', '#86c852', '#6fae3e', '#93d45f', '#7ac247'];
@@ -721,39 +726,40 @@ function buildPark(group, st, layout) {
     const pathCol = '#dbcda8', curbCol = '#b4a47e', joint = 'rgba(140,112,72,0.30)';
     const setStroke = (col, lw) => { g.strokeStyle = col; g.lineWidth = m2c(lw); g.lineCap = 'butt'; };
     // 광장
-    g.fillStyle = curbCol; g.beginPath(); g.arc(cx, cz, m2c(layout.plazaR + 0.22), 0, Math.PI * 2); g.fill();
-    g.fillStyle = pathCol; g.beginPath(); g.arc(cx, cz, m2c(layout.plazaR), 0, Math.PI * 2); g.fill();
+    g.fillStyle = curbCol; g.beginPath(); g.arc(cx, cz, m2c(plazaRo + 0.22), 0, Math.PI * 2); g.fill();
+    g.fillStyle = pathCol; g.beginPath(); g.arc(cx, cz, m2c(plazaRo), 0, Math.PI * 2); g.fill();
     // 십자 산책로 + 둘레 산책로 (테두리 → 바닥) — 공원 핵심(±100m) 안에서만
-    setStroke(curbCol, layout.pathHalf * 2 + 0.44);
+    setStroke(curbCol, pathHalfO * 2 + 0.44);
     g.beginPath(); g.moveTo(cx, wz(-100)); g.lineTo(cx, wz(100)); g.moveTo(wx(-100), cz); g.lineTo(wx(100), cz); g.stroke();
-    setStroke(curbCol, layout.ringHalf * 2 + 0.44);
-    g.beginPath(); g.arc(cx, cz, m2c(layout.ringR), 0, Math.PI * 2); g.stroke();
-    setStroke(pathCol, layout.pathHalf * 2);
+    setStroke(curbCol, ringHalfO * 2 + 0.44);
+    g.beginPath(); g.arc(cx, cz, m2c(ringRo), 0, Math.PI * 2); g.stroke();
+    setStroke(pathCol, pathHalfO * 2);
     g.beginPath(); g.moveTo(cx, wz(-100)); g.lineTo(cx, wz(100)); g.moveTo(wx(-100), cz); g.lineTo(wx(100), cz); g.stroke();
     setStroke(pathCol, layout.ringHalf * 2);
-    g.beginPath(); g.arc(cx, cz, m2c(layout.ringR), 0, Math.PI * 2); g.stroke();
+    g.beginPath(); g.arc(cx, cz, m2c(ringRo), 0, Math.PI * 2); g.stroke();
     // 벽돌 줄눈
     g.strokeStyle = joint; g.lineWidth = 2;
     for (let d = -100; d <= 100; d += 0.58) {
-      const c = wz(d), ax = cx - m2c(layout.pathHalf), bx = cx + m2c(layout.pathHalf);
+      const c = wz(d), ax = cx - m2c(pathHalfO), bx = cx + m2c(pathHalfO);
       g.beginPath(); g.moveTo(ax, c); g.lineTo(bx, c); g.stroke();
-      const c2 = wx(d), ay = cz - m2c(layout.pathHalf), by = cz + m2c(layout.pathHalf);
+      const c2 = wx(d), ay = cz - m2c(pathHalfO), by = cz + m2c(pathHalfO);
       g.beginPath(); g.moveTo(c2, ay); g.lineTo(c2, by); g.stroke();
     }
     for (let k = 0; k < 96; k++) {
       const a = (k / 96) * Math.PI * 2;
-      g.beginPath(); g.moveTo(cx + Math.cos(a) * m2c(layout.ringR - layout.ringHalf), cz + Math.sin(a) * m2c(layout.ringR - layout.ringHalf));
-      g.lineTo(cx + Math.cos(a) * m2c(layout.ringR + layout.ringHalf), cz + Math.sin(a) * m2c(layout.ringR + layout.ringHalf)); g.stroke();
+      g.beginPath(); g.moveTo(cx + Math.cos(a) * m2c(ringRo - ringHalfO), cz + Math.sin(a) * m2c(ringRo - ringHalfO));
+      g.lineTo(cx + Math.cos(a) * m2c(ringRo + ringHalfO), cz + Math.sin(a) * m2c(ringRo + ringHalfO)); g.stroke();
     }
     // 광장 무늬
     g.strokeStyle = 'rgba(140,112,72,0.38)'; g.lineWidth = 3;
     for (const rr0 of [3.4, 4.9, 6.4, 7.9]) { g.beginPath(); g.arc(cx, cz, m2c(rr0), 0, Math.PI * 2); g.stroke(); }
-    for (let k = 0; k < 24; k++) { const a = (k / 24) * Math.PI * 2; g.beginPath(); g.moveTo(cx + Math.cos(a) * m2c(3.4), cz + Math.sin(a) * m2c(3.4)); g.lineTo(cx + Math.cos(a) * m2c(layout.plazaR), cz + Math.sin(a) * m2c(layout.plazaR)); g.stroke(); }
+    for (let k = 0; k < 24; k++) { const a = (k / 24) * Math.PI * 2; g.beginPath(); g.moveTo(cx + Math.cos(a) * m2c(3.4), cz + Math.sin(a) * m2c(3.4)); g.lineTo(cx + Math.cos(a) * m2c(plazaRo), cz + Math.sin(a) * m2c(plazaRo)); g.stroke(); }
     g.fillStyle = '#c9b992'; g.beginPath(); g.arc(cx, cz, m2c(3.35), 0, Math.PI * 2); g.fill();
     // 꽃밭 흙
     for (const fb of layout.flowerBeds) {
-      g.fillStyle = '#8a6a45'; g.beginPath(); g.arc(wx(fb.x), wz(fb.z), m2c(fb.r + 0.12), 0, Math.PI * 2); g.fill();
-      g.fillStyle = '#6b4a2f'; g.beginPath(); g.arc(wx(fb.x), wz(fb.z), m2c(fb.r), 0, Math.PI * 2); g.fill();
+      const fx = toOldX(fb.x), fz = toOldZ(fb.z), fr = toOldX(fb.r);
+      g.fillStyle = '#8a6a45'; g.beginPath(); g.arc(wx(fx), wz(fz), m2c(fr + 0.12), 0, Math.PI * 2); g.fill();
+      g.fillStyle = '#6b4a2f'; g.beginPath(); g.arc(wx(fx), wz(fz), m2c(fr), 0, Math.PI * 2); g.fill();
     }
     const rectM = (x0, z0, x1, z1, col) => { g.fillStyle = col; g.fillRect(wx(x0), wz(z0), (x1 - x0) * PPM, (z1 - z0) * PPM); };
 
@@ -767,9 +773,10 @@ function buildPark(group, st, layout) {
     rectM(-132, 10, -108, 16, '#8b6b47');            // 초소 앞 광장길
     rectM(-145, 28, -135, 42, '#8b6b47');            // 보안요원 초소 마당
     for (const pen of (layout.pens || [])) {
-      rectM(pen.x0 + 0.5, pen.z0 + 0.5, pen.x1 - 0.5, pen.z1 - 0.5, '#6e563c'); // 우리 흙바닥
+      const px0 = toOldX(pen.x0), px1 = toOldX(pen.x1), pz0 = toOldZ(pen.z0), pz1 = toOldZ(pen.z1);
+      rectM(px0 + 0.5, pz0 + 0.5, px1 - 0.5, pz1 - 0.5, '#6e563c'); // 우리 흙바닥
       g.fillStyle = 'rgba(60,44,28,0.35)';
-      for (let k = 0; k < 10; k++) { const px = pen.x0 + 2 + rng() * (pen.x1 - pen.x0 - 4), pz = pen.z0 + 2 + rng() * (pen.z1 - pen.z0 - 4); g.beginPath(); g.ellipse(wx(px), wz(pz), 0.6 * PPM + rng() * 0.8 * PPM, 0.4 * PPM + rng() * 0.5 * PPM, rng() * 3, 0, Math.PI * 2); g.fill(); }
+      for (let k = 0; k < 10; k++) { const px = px0 + 2 + rng() * (px1 - px0 - 4), pz = pz0 + 2 + rng() * (pz1 - pz0 - 4); g.beginPath(); g.ellipse(wx(px), wz(pz), 0.6 * PPM + rng() * 0.8 * PPM, 0.4 * PPM + rng() * 0.5 * PPM, rng() * 3, 0, Math.PI * 2); g.fill(); }
     }
     // 미세한 마감 노이즈 — 단색 대비 원경 뭉개짐 방지
     for (let i = 0; i < nBlobs * 1.6; i++) {
@@ -810,12 +817,14 @@ function buildPark(group, st, layout) {
     return new THREE.MeshStandardMaterial({ map: colorTex, bumpMap: bump, bumpScale: 0.55, roughnessMap: rough, roughness: 1.0, metalness: 0.0, envMapIntensity: 0.1 });
   };
   const zones = [
-    { x0: -100, z0: -100, w: 200, h: 200, cx: 0, cz: 0, W: 2048, H: 2048, pw: 350, ph: 350 },
-    { x0: -150, z0: -100, w: 50, h: 200, cx: -217, cz: 0, W: 512, H: 2048, pw: 84, ph: 350 },
+    { x0: -100, z0: -100, w: 200, h: 200, cx: 0, cz: 0, W: 2048, H: 2048, pw: 350, ph: 350,
+      toOldX: (v) => v / (350 / 200), toOldZ: (v) => v / (350 / 200) },
+    { x0: -150, z0: -100, w: 50, h: 200, cx: -217, cz: 0, W: 512, H: 2048, pw: 84, ph: 350,
+      toOldX: (v) => -150 + (v - (-217 - 42)) * (50 / 84), toOldZ: (v) => -100 + (v + 175) * (200 / 350) },
   ];
   let groundTex = null, ground = null;
   for (const zn of zones) {
-    const t = texRect(zn.W, zn.H, (g) => drawZone(g, zn.x0, zn.z0, zn.W, zn.H));
+    const t = texRect(zn.W, zn.H, (g) => drawZone(g, zn.x0, zn.z0, zn.W, zn.H, zn));
     t.anisotropy = 16;
     const m = new THREE.Mesh(new THREE.PlaneGeometry(zn.pw, zn.ph), zoneMatFor(t, zn.pw, zn.ph));
     m.rotation.x = -Math.PI / 2; m.position.set(zn.cx, 0, zn.cz); m.receiveShadow = true; m.userData.ref = 'ground';
@@ -880,7 +889,7 @@ function buildPark(group, st, layout) {
   const stoneMat = new THREE.MeshStandardMaterial({ color: 0xd9d1c1, roughness: 0.78, metalness: 0.02, envMapIntensity: 0.6 });
   const stoneDark = new THREE.MeshStandardMaterial({ color: 0xb8af9e, roughness: 0.82, envMapIntensity: 0.55 });
   const waterMat = new THREE.MeshStandardMaterial({ color: 0x3fa9e6, roughness: 0.05, metalness: 0.35, transparent: true, opacity: 0.86, emissive: 0x0a3348, emissiveIntensity: 0.3, envMapIntensity: 1.7 });
-  const fountain = new THREE.Group(); group.add(fountain);
+  const fountain = new THREE.Group(); fountain.scale.setScalar(PARK_SCALE); group.add(fountain); // v10: 확대된 공원(×1.75)에 맞춰 분수대도 같은 배율
   const fBase = new THREE.Mesh(new THREE.CylinderGeometry(3.02, 3.12, 0.46, 40), stoneMat); fBase.position.y = 0.23; fBase.castShadow = true; fBase.receiveShadow = true; fountain.add(fBase);
   const fRim = new THREE.Mesh(new THREE.TorusGeometry(2.94, 0.19, 10, 44), stoneDark); fRim.rotation.x = Math.PI / 2; fRim.position.y = 0.54; fRim.castShadow = true; fountain.add(fRim);
   const fWater = new THREE.Mesh(new THREE.CircleGeometry(2.8, 40), waterMat); fWater.rotation.x = -Math.PI / 2; fWater.position.y = 0.5; fountain.add(fWater);
@@ -999,7 +1008,7 @@ function buildPark(group, st, layout) {
 
   // ── 정자(가제보) ──
   if (layout.gazebo) {
-    const gz = new THREE.Group(); gz.position.set(layout.gazebo.x, 0, layout.gazebo.z); group.add(gz);
+    const gz = new THREE.Group(); gz.position.set(layout.gazebo.x, 0, layout.gazebo.z); gz.scale.setScalar(PARK_SCALE); group.add(gz); // v10: 확대 공원 배율에 맞춤
     const woodM = new THREE.MeshStandardMaterial({ color: 0x8a5a34, roughness: 0.8 });
     const floor = new THREE.Mesh(new THREE.CylinderGeometry(2.75, 2.85, 0.14, 24), stoneMat); floor.position.y = 0.07; floor.receiveShadow = true; gz.add(floor);
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
@@ -1013,7 +1022,7 @@ function buildPark(group, st, layout) {
   const darkSteelBand = new THREE.MeshStandardMaterial({ color: 0x33383f, roughness: 0.38, metalness: 0.85, envMapIntensity: 1.2 });
   const bandSteel = new THREE.MeshStandardMaterial({ color: 0x2b3036, roughness: 0.4, metalness: 0.85, envMapIntensity: 1.2 });
   if (layout.arch) {
-    const ar = new THREE.Group(); ar.position.set(layout.arch.x, 0, layout.arch.z); group.add(ar);
+    const ar = new THREE.Group(); ar.position.set(layout.arch.x, 0, layout.arch.z); ar.scale.setScalar(PARK_SCALE); group.add(ar); // v10: 확대 공원 배율에 맞춤
     const woodM = new THREE.MeshStandardMaterial({ color: 0x8a5a34, roughness: 0.8 });
     for (const sx of [-1, 1]) { const post = new THREE.Mesh(new THREE.BoxGeometry(0.34, 4.2, 0.34), woodM); post.position.set(sx * 2.7, 2.1, 0); post.castShadow = true; ar.add(post); }
     const beam = new THREE.Mesh(new THREE.BoxGeometry(6.3, 0.52, 0.42), woodM); beam.position.y = 4.42; beam.castShadow = true; ar.add(beam);
@@ -1037,10 +1046,12 @@ function buildPark(group, st, layout) {
     const edgeZ = HZ - 0.42, edgeX = HX - 0.42;
     for (let t = -HX + 0.85; t <= HX - 0.85 + 0.01; t += step) { hedgePts.push([t, -edgeZ, 0]); hedgePts.push([t, edgeZ, 0]); }
     for (let t = -HZ + 0.85; t <= HZ - 0.85 + 0.01; t += step) { hedgePts.push([-edgeX, t, Math.PI / 2]); hedgePts.push([edgeX, t, Math.PI / 2]); }
-    const parkEdge = 100 - 0.42;
+    // v10: 공원 경계는 ±175(layout.halfZ) — 예전 100m 시절 좌표(±99.58)에 생울타리가 남아 공원 한가운데를 가르던 문제 수정.
+    //   동쪽(175m)은 대형 울타리로 마감하고, 서쪽(-174.58)은 쥬라기 공원 입구 산책로 폭만 비운 생울타리로 막는다.
+    const parkEdge = layout.halfZ - 0.42;
+    const edgeGap = layout.pathHalf + 0.45;
     for (let t = -HZ + 0.85; t <= HZ - 0.85 + 0.01; t += step) {
-      if (Math.abs(t) > 7) hedgePts.push([parkEdge, t, Math.PI / 2]);
-      if (Math.abs(t) > 3.6) hedgePts.push([-parkEdge, t, Math.PI / 2]);
+      if (Math.abs(t) > edgeGap) hedgePts.push([-parkEdge, t, Math.PI / 2]);
     }
     const hedgeG = new THREE.BoxGeometry(step + 0.06, 1.2, 0.85); hedgeG.translate(0, 0.6, 0);
     const hedgeI = new THREE.InstancedMesh(hedgeG, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95 }), hedgePts.length);
@@ -1189,36 +1200,22 @@ function buildPark(group, st, layout) {
       const galv = new THREE.MeshStandardMaterial({ color: 0x9aa3ad, roughness: 0.32, metalness: 0.9, envMapIntensity: 1.35 });
       const galvDark = new THREE.MeshStandardMaterial({ color: 0x6b747e, roughness: 0.4, metalness: 0.85, envMapIntensity: 1.2 });
       const concB = new THREE.MeshStandardMaterial({ color: 0x9a978f, roughness: 0.85, envMapIntensity: 0.5 });
-      // 1) 공원 → 도시 입구 방향 안내 표지판 (초록 바탕 — 고속도로식 방향판)
+      // 1) 공원 → 도시·거인의 집 방향 안내 표지판 (초록 바탕 — 고속도로식 방향판 · v10: 확대 광장(반지름 16.8m) 바깥으로 이동)
       {
-        const sg = new THREE.Group(); sg.position.set(12.6, 0, 8.6); sg.rotation.y = -Math.PI / 2; group.add(sg);
+        const sg = new THREE.Group(); sg.position.set(22.05, 0, 15.05); sg.rotation.y = -Math.PI / 2; group.add(sg);
         for (const sx of [-0.95, 0.95]) { const p = makePost({ h: 2.95, r: 0.045, mat: galv, baseMat: concB, square: true }); p.position.x = sx; sg.add(p); }
         const t = boardTexFor(2.7, 0.92, { bg: '#15532f', bg2: '#1d6a3c', border: '#f2f4ef', fg: '#ffffff', subFg: '#e9f5ea', title: '🏙️ 도시 · 거인의 집', sub: '맵 선택으로 순간이동', style: 'metal' }, 250);
         const b = makeBoardDouble(t, 2.7, 0.92, { frameColor: 0x8d959e, frameRough: 0.34, frameMetal: 0.85, edge: 0.05 }); b.position.set(0, 2.55, 0.07); sg.add(b);
         for (const sx of [-0.95, 0.95]) for (const sy of [-0.3, 0.3]) { const bo = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.1, 6), galv); bo.rotation.x = Math.PI / 2; bo.position.set(sx, 2.55 + sy, 0.1); sg.add(bo); }
       }
-      // 2) 도시 ← 쥬라기 공원 방향 안내 표지판 (대로 남쪽 인도)
+      // 2) 서쪽 쥬라기 공원 방향 안내 표지판 (v10: 확대 광장 바깥으로 이동 · 거리 표기도 확대 공원에 맞춤)
       {
-        const sg = new THREE.Group(); sg.position.set(-12.6, 0, -8.6); sg.rotation.y = 0; group.add(sg);
+        const sg = new THREE.Group(); sg.position.set(-22.05, 0, -15.05); sg.rotation.y = 0; group.add(sg);
         for (const sx of [-0.9, 0.9]) { const p = makePost({ h: 2.85, r: 0.045, mat: galv, baseMat: concB, square: true }); p.position.x = sx; sg.add(p); }
-        const t = boardTexFor(2.5, 0.88, { bg: '#1c3f7a', bg2: '#25509a', border: '#eef2f8', fg: '#ffffff', subFg: '#e6eefb', title: '🦖 쥬라기 공원 ←', sub: '공원 산책로 200m', style: 'metal' }, 250);
+        const t = boardTexFor(2.5, 0.88, { bg: '#1c3f7a', bg2: '#25509a', border: '#eef2f8', fg: '#ffffff', subFg: '#e6eefb', title: '🦖 쥬라기 공원 ←', sub: '서쪽 끝 · 육식공룡 10우리', style: 'metal' }, 250);
         const b = makeBoardDouble(t, 2.5, 0.88, { frameColor: 0x8d959e, frameRough: 0.34, frameMetal: 0.85, edge: 0.05 }); b.position.set(0, 2.5, -0.07); b.rotation.y = Math.PI; sg.add(b);
       }
-      // 3) 가로 이름 표지판 (남북 거리 모서리 전신주에 매단 블루 명판)
-      {
-        const sg = new THREE.Group(); sg.position.set(13.6, 0, 9.4); group.add(sg);
-        sg.add(makePost({ h: 3.1, r: 0.055, mat: galvDark, baseMat: concB }));
-        const arm = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 1.3), galvDark); arm.position.set(0, 2.92, 0.55); sg.add(arm);
-        const t = boardTexFor(1.25, 0.34, { bg: '#1f4d8c', bg2: '#2a5ea6', border: '#e8eef8', fg: '#ffffff', title: 'RAGDOL 대로', titleSize: 92, style: 'metal' }, 300);
-        const b = makeBoardDouble(t, 1.25, 0.34, { frameColor: 0x7c848d, frameRough: 0.36, frameMetal: 0.85, edge: 0.03 }); b.position.set(0, 2.72, 0.55); b.rotation.y = Math.PI / 2; sg.add(b);
-      }
-      // 4) 횡단보도 표지판 (대로 북쪽 인도, 공원 입구 횡단보도 옆)
-      {
-        const sg = new THREE.Group(); sg.position.set(12.4, 0, 6.4); sg.rotation.y = 0; group.add(sg);
-        sg.add(makePost({ h: 2.55, r: 0.04, mat: galv, baseMat: concB, square: true }));
-        const t = boardTexFor(0.72, 0.72, { bg: '#1b4f9c', bg2: '#2a63b8', border: '#f2f5fa', fg: '#ffffff', title: '🚶', sub: '횡단보도', subFg: '#eaf1fb', style: 'metal' }, 380);
-        const b = makeBoardDouble(t, 0.72, 0.72, { frameColor: 0x8d959e, frameRough: 0.34, frameMetal: 0.85, edge: 0.04 }); b.position.set(0, 2.2, 0.06); sg.add(b);
-      }
+      // 3)~4) 가로 이름·횡단보도 표지판은 도시가 독립 맵으로 분리되며 buildCity 쪽으로 이동 (v10: 공원 한가운데 도로 표지판 제거)
     }
   }
 
@@ -2034,6 +2031,25 @@ function buildCity(group, st, layout) {
   for (let i = 0; i < 14; i++) {
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: cloudTex, transparent: true, opacity: 0.9, depthWrite: false, fog: false, toneMapped: false }));
     sp.position.set((rng() - 0.5) * 360, 70 + rng() * 40, (rng() - 0.5) * 360); sp.scale.set(46 + rng() * 30, 20 + rng() * 12, 1); group.add(sp);
+  }
+  // v10: 도시 도로 표지판 — 가로 이름 명판('RAGDOL 대로') + 횡단보도 표지판 (중앙 교차로 모서리)
+  {
+    const galv = new THREE.MeshStandardMaterial({ color: 0x9aa3ad, roughness: 0.32, metalness: 0.9, envMapIntensity: 1.35 });
+    const galvDark = new THREE.MeshStandardMaterial({ color: 0x6b747e, roughness: 0.4, metalness: 0.85, envMapIntensity: 1.2 });
+    const concB = new THREE.MeshStandardMaterial({ color: 0x9a978f, roughness: 0.85, envMapIntensity: 0.5 });
+    for (const [px, pz, ry] of [[9.4, 9.4, 0], [-9.4, -9.4, Math.PI]]) {
+      const sg = new THREE.Group(); sg.position.set(px, 0, pz); sg.rotation.y = ry; group.add(sg);
+      sg.add(makePost({ h: 3.4, r: 0.06, mat: galvDark, baseMat: concB, square: true }));
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 1.3), galvDark); arm.position.set(0, 3.2, 0.55); sg.add(arm);
+      const t = boardTexFor(1.25, 0.34, { bg: '#1f4d8c', bg2: '#2a5ea6', border: '#e8eef8', fg: '#ffffff', title: 'RAGDOL 대로', titleSize: 92, style: 'metal' }, 300);
+      const b = makeBoardDouble(t, 1.25, 0.34, { frameColor: 0x7c848d, frameRough: 0.36, frameMetal: 0.85, edge: 0.03 }); b.position.set(0, 3.0, 0.55); b.rotation.y = Math.PI / 2; sg.add(b);
+    }
+    for (const [px, pz] of [[9.2, -9.2], [-9.2, 9.2]]) {
+      const sg = new THREE.Group(); sg.position.set(px, 0, pz); group.add(sg);
+      sg.add(makePost({ h: 2.85, r: 0.045, mat: galv, baseMat: concB, square: true }));
+      const t = boardTexFor(0.82, 0.82, { bg: '#1b4f9c', bg2: '#2a63b8', border: '#f2f5fa', fg: '#ffffff', title: '🚶', sub: '횡단보도', subFg: '#eaf1fb', style: 'metal' }, 380);
+      const b = makeBoardDouble(t, 0.82, 0.82, { frameColor: 0x8d959e, frameRough: 0.34, frameMetal: 0.85, edge: 0.04 }); b.position.set(0, 2.5, 0.06); sg.add(b);
+    }
   }
   const breakables = buildPoolBreakables(group, layout);
   return {

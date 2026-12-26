@@ -6,10 +6,10 @@ import {
   WANTED, UNIT_TYPES, UNIT_ORDER, HELI_TIERS, DINO_SPECIES, SECURITY_KEY_DROP, DINO_WANTED, GIANT,
   isScaryWeapon, isGunWeapon, isDroppableWeapon, isMeleeWeapon,
   coinGain, koReward, comboMult, defaultSave, sanitizeSave, wantedStarForScore, unitCountForStar,
-} from './config.js?v=9';
-import { Ragdoll, STEP_DT, clamp, mulberry32, lerp } from './physics.js?v=9';
-import { getLayout, resolveCircle, isCityZone } from './layout.js?v=9';
-import { writeHumanPose, writeCrawlPose, writeKneelPose, writeFlailPose, lerpAngle } from './humanoid.js?v=9';
+} from './config.js?v=10';
+import { Ragdoll, STEP_DT, clamp, mulberry32, lerp } from './physics.js?v=10';
+import { getLayout, resolveCircle, isCityZone } from './layout.js?v=10';
+import { writeHumanPose, writeCrawlPose, writeKneelPose, writeFlailPose, lerpAngle } from './humanoid.js?v=10';
 
 export const RESPAWN_DELAY = 2.6;  // KO 후 같은 자리에 새 더미가 나타나기까지(초)
 export const CORPSE_TIME = 6.0;    // KO 시체가 남아 있는 시간(초)
@@ -141,7 +141,7 @@ export class Sandbox {
       lastImpact: new Float64Array(16).fill(-10), lastAnyImpact: -10,
       // v9: 거인 · 총 든 더미 · 더미끼리 싸우기 · 먹히는 중
       scale: sc, isGiant: !!opts.giant, gunId: null, gunCd: 0, fetchWeaponId: -1, brawlTargetId: -1, brawlScanT: 0,
-      attackCd: 0, attackAnim: 0, beingEaten: false, eatShrink: 1, lastStepPhase: 0,
+      attackCd: 0, attackAnim: 0, beingEaten: false, eatShrink: 1, lastStepPhase: 0, heldByDino: 0,
       ai: {
         state: 'idle', tx: x, tz: z, waitT: 0.25 + this.rng() * 1.6, phase: this.rng() * 6.28,
         facing: this.rng() * 6.28, x, z, moveAmt: 0, runAmt: 0, look: 0, fleeT: 0,
@@ -242,6 +242,9 @@ export class Sandbox {
           // v9: 공룡 체력·피격·사망·먹이 삼킴 · 랩터 할퀴기
           hp: sp.hp ?? 500, maxHp: sp.hp ?? 500, alive: true, hitFlash: 0, deadT: 0, slashT: 0, slashOnly: !!sp.slashOnly,
           eatPhase: 0, lastHurtT: -10, deathSide: this.rng() < 0.5 ? 1 : -1,
+          // v10: 종별 고유 스킬 상태 — 쿨타임 · 발동 중 애니메이션 · 잡기(D-렉스)
+          skillCd: 2 + this.rng() * 2.5, skillId: null, skillT: 0, skillDur: 0, skillHit: false, skillPhase: 0,
+          grabPreyId: -1, skillCount: 0, skillHits: 0,
         });
       }
     }
@@ -876,6 +879,7 @@ export class Sandbox {
       if (ai.sayCd > 0) ai.sayCd -= dt;
       if (!dm.alive) continue;
       if (dm.frozen) continue;
+      if (dm.heldByDino) continue; // v10: D-렉스에게 움켜잡혀 들린 중 — AI·포즈 정지
       // ── 원거리 LOD ──
       // 플레이어와 멀고 평온한(포즈=kin, 기절·냉동·연소·경련 없음, 잡혀 있지 않음) 더미는
       // AI·포즈 갱신을 LOD_FAR_INTERVAL 간격으로 솎아낸다. 
@@ -1666,10 +1670,31 @@ export class Sandbox {
     return dealt;
   }
 
+  // ── v10: 공룡의 먹잇감·습격 대상 — 일반 더미 + 출동 병력(경찰·특수경찰·군인·특수부대·특수미군부대) + 보안요원 ──
+  _isDinoPrey(d) {
+    if (!d || !d.alive || d.beingEaten) return false;
+    if (d.kind === 'civilian' || d.kind === 'security') return true;
+    return !!UNIT_TYPES[d.kind];
+  }
+  _dinoPreyById(id) {
+    if (id < 0) return null;
+    return this.dummies.find((d) => d.id === id) || this.agents.find((d) => d.id === id) || null;
+  }
+  _dinoPreyCandidates() {
+    return this.agents.length ? this.dummies.concat(this.agents) : this.dummies;
+  }
+
   _releasePrey(prey) {
     if (!prey) return;
     prey.beingEaten = false; prey.eatShrink = 1;
     if (prey.alive) return;
+    // v10: 출동 병력·보안요원은 삼켜지면 시체를 남기지 않고 제거한다 (일반 더미처럼 다시 스폰되지 않음 — 병력은 지명수배에 따라 새로 출동)
+    if (this.agents.includes(prey)) {
+      this.events.push({ type: 'remove', id: prey.id, x: prey.ai.x, z: prey.ai.z, agent: prey.kind, eaten: true });
+      const ai = this.agents.indexOf(prey);
+      if (ai >= 0) this.agents.splice(ai, 1);
+      return;
+    }
     if (this.autoRespawn) this._respawnDummy(prey);
     else { const i = this.dummies.indexOf(prey); if (i >= 0) { this.events.push({ type: 'remove', id: prey.id, x: prey.ai.x, z: prey.ai.z }); this.dummies.splice(i, 1); } }
   }
@@ -1677,8 +1702,14 @@ export class Sandbox {
   _killDino(dn, source = 'hit') {
     if (!dn.alive) return;
     dn.alive = false; dn.hp = 0; dn.state = 'dead'; dn.anim = 'dead'; dn.deadT = 0; dn.roarT = 0;
+    // v10: D-렉스가 잡고 있던 먹잇감은 쓰러질 때 풀어 준다
+    if (dn.grabPreyId >= 0) {
+      const gp = this._dinoPreyById(dn.grabPreyId);
+      if (gp) { gp.heldByDino = 0; if (gp.rd.state === 'kin' || gp.rd.state === 'stand') { gp.rd.wake(); gp.wasRagdoll = true; } }
+      dn.grabPreyId = -1;
+    }
     if (dn.preyId >= 0) {
-      const prey = this.dummies.find((d) => d.id === dn.preyId);
+      const prey = this._dinoPreyById(dn.preyId);
       if (prey) this._releasePrey(prey);
       dn.preyId = -1; dn.eatPhase = 0;
     }
@@ -2521,10 +2552,12 @@ export class Sandbox {
       const a = this.agents[i];
       const ai = a.ai, rd = a.rd;
       if (!a.alive) {
+        if (a.beingEaten) continue; // v10: 공룡이 먹는 중 — 삼켜질 때까지 시체를 치우지 않는다
         a.corpseT += dt;
         if (a.corpseT > 7.5) this._removeAgent(a);
         continue;
       }
+      if (a.heldByDino) continue; // v10: D-렉스에게 움켜잡혀 들린 중 — AI 정지
       if (rd.state === 'stand') { ai.x = rd.baseX; ai.z = rd.baseZ; rd.setKinematic(); }
       if (rd.state !== 'kin') continue;
       if (a.kind === 'doctor') this._updateDoctorAI(a, dt);
@@ -2664,6 +2697,83 @@ export class Sandbox {
     return moved;
   }
 
+  // ── v10: 공룡 고유 스킬 ──────────────────────────────────────
+  _dinoSkillPick(dn, sk) {
+    const sc = dn.scale, fx = Math.sin(dn.yaw), fz = Math.cos(dn.yaw);
+    const range = sk.range + sk.rangePerScale * sc;
+    let best = null, bd = range + 0.8;
+    for (const d of this._dinoPreyCandidates()) {
+      if (!this._isDinoPrey(d)) continue;
+      const c = d.rd.center();
+      const dx = c.x - dn.x, dz = c.z - dn.z, dist = Math.hypot(dx, dz);
+      if (dist > bd) continue;
+      const dot = dist > 0.05 ? (dx * fx + dz * fz) / dist : 1;
+      if (dot < Math.cos(sk.halfArc)) continue;
+      bd = dist; best = d;
+    }
+    return best;
+  }
+  // 광역(aoe: 티라노 꼬리 치기) 또는 전방 부채꼴(cone) — 범위 안 모든 더미·경찰·보안요원을 초강력 넉백으로 날린다
+  _dinoSkillStrike(dn, sk) {
+    const sc = dn.scale, fx = Math.sin(dn.yaw), fz = Math.cos(dn.yaw);
+    const range = sk.range + sk.rangePerScale * sc;
+    const cosArc = Math.cos(sk.halfArc);
+    let hits = 0;
+    for (const d of this._dinoPreyCandidates()) {
+      if (!this._isDinoPrey(d)) continue;
+      const c = d.rd.center();
+      const dx = c.x - dn.x, dz = c.z - dn.z, dist = Math.hypot(dx, dz);
+      if (dist > range + 0.6) continue;
+      let nx, nz;
+      if (sk.kind === 'aoe') {
+        if (dist > 0.08) { nx = dx / dist; nz = dz / dist; } else { nx = fx; nz = fz; }
+      } else {
+        const dot = dist > 0.08 ? (dx * fx + dz * fz) / dist : 1;
+        if (dot < cosArc) continue;
+        nx = dist > 0.08 ? dx / dist : fx; nz = dist > 0.08 ? dz / dist : fz;
+      }
+      this.applyHit(d, {
+        point: { x: c.x, y: c.y, z: c.z }, dir: { x: nx, y: 0.4, z: nz },
+        damage: sk.damage * (0.92 + this.rng() * 0.16), impulse: sk.impulse * (0.9 + 0.2 * this.rng()), up: sk.up,
+        radius: 0.85, source: 'dinoSkill', fromX: dn.x, fromZ: dn.z, alertRadius: 12, alwaysTopple: true, noCrit: true,
+      });
+      hits++;
+      this._addWanted(DINO_WANTED.attackScore * 2, { kind: 'dino', id: dn.id });
+    }
+    // 플레이어도 범위 안이면 크게 날아간다
+    const pl = this.player;
+    const pdx = pl.x - dn.x, pdz = pl.z - dn.z, pd = Math.hypot(pdx, pdz);
+    if (pd < range + 0.4 && (sk.kind === 'aoe' || pd < 0.08 || ((pdx * fx + pdz * fz) / pd) >= cosArc)) {
+      const nx = pd > 0.08 ? pdx / pd : fx, nz = pd > 0.08 ? pdz / pd : fz;
+      const push = Math.min(18, sk.impulse * 0.26);
+      pl.vx += nx * push; pl.vz += nz * push; pl.vy = Math.max(pl.vy, 6.5); pl.onGround = false;
+      pl.hp = Math.max(5, (pl.hp ?? 100) - Math.round(sk.damage * 0.3));
+      this.events.push({ type: 'playerHurt', source: 'dinoSkill', hp: pl.hp, x: pl.x, z: pl.z });
+      hits++;
+    }
+    dn.skillHits = (dn.skillHits || 0) + hits;
+    this.events.push({ type: 'dinoSkill', phase: 'hit', id: dn.id, speciesId: dn.speciesId, skill: sk.id, name: sk.name, x: dn.x, z: dn.z, yaw: dn.yaw, scale: sc, hits, range, sound: sk.sound });
+    return hits;
+  }
+  // D-렉스 잡고 던지기 — 움켜잡아 들어 올린 뒤 멀리 내던진다 (플레이어 강던지기보다 더 세게)
+  _dinoSkillThrow(dn, prey, sk) {
+    const sc = dn.scale, fx = Math.sin(dn.yaw), fz = Math.cos(dn.yaw);
+    prey.heldByDino = 0;
+    if (prey.rd.state === 'kin' || prey.rd.state === 'stand' || prey.rd.state === 'rest') prey.rd.wake();
+    prey.wasRagdoll = true; prey.rd.autoGetUp = false;
+    prey.ai.state = 'idle'; prey.ai.moveAmt = 0; prey.ai.runAmt = 0;
+    const c = prey.rd.center();
+    const speed = (sk.throwSpeed ?? 22) * (0.9 + 0.2 * this.rng());
+    prey.rd.addVelocity(fx * speed, 10 + 4 * sc, fz * speed);
+    prey.rd.impulseAt({ x: c.x, y: c.y, z: c.z }, fx * sk.impulse * 1.25, sk.up * 1.2, fz * sk.impulse * 1.25, 1.3, true);
+    this._damageDirect(prey, sk.damage, 'body', { source: 'dinoSkill' });
+    prey.fleeAfterGetup = true; prey.threatX = dn.x; prey.threatZ = dn.z;
+    this._addWanted(DINO_WANTED.attackScore * 2, { kind: 'dino', id: dn.id });
+    dn.skillHits = (dn.skillHits || 0) + 1;
+    this.events.push({ type: 'dinoSkill', phase: 'throw', id: dn.id, speciesId: dn.speciesId, skill: sk.id, name: sk.name, x: dn.x, z: dn.z, yaw: dn.yaw, scale: sc, preyId: prey.id, hits: 1, sound: sk.sound });
+    return 1;
+  }
+
   _updateDinos(dt) {
     if (!this.dinos.length) return;
     let escapedAlive = 0;
@@ -2676,6 +2786,7 @@ export class Sandbox {
       }
       if (dn.state !== 'pen') escapedAlive++;
       if (dn.roarT > 0) dn.roarT -= dt;
+      if (dn.skillCd > 0) dn.skillCd = Math.max(0, dn.skillCd - dt);
       const gate = this.gates[dn.penIdx];
       if (dn.state === 'pen') {
         dn.anim = 'idle';
@@ -2720,12 +2831,55 @@ export class Sandbox {
         }
         continue;
       }
+      if (dn.state === 'skill') {
+        // v10: 공룡 종별 고유 스킬 — 쿨타임마다 자연스럽게 발동 (전부 초강력 넉백)
+        const sk = (dn.sp && dn.sp.skill) || null;
+        if (!sk) { dn.state = 'hunt'; dn.targetId = -1; continue; }
+        dn.anim = 'skill'; dn.skillT -= dt; dn.phase += dt * 9;
+        const dur = Math.max(0.05, dn.skillDur || sk.dur);
+        const k = clamp(1 - dn.skillT / dur, 0, 1);
+        dn.skillPhase = k;
+        if (sk.kind === 'grab') {
+          if (dn.grabPreyId >= 0) {
+            const prey = this._dinoPreyById(dn.grabPreyId);
+            if (prey && prey.alive) {
+              const sc = dn.scale, fx = Math.sin(dn.yaw), fz = Math.cos(dn.yaw);
+              const lift = Math.sin(Math.min(1, k / Math.max(0.05, sk.hit)) * Math.PI * 0.5);
+              const wob = Math.sin(this.time * 15) * 0.14 * sc;
+              const hx = dn.x + fx * (2.2 * sc) + fz * wob, hz = dn.z + fz * (2.2 * sc) - fx * wob;
+              const hy = (2.5 + 0.45 * lift) * sc;
+              prey.ai.x = hx; prey.ai.z = hz;
+              writeFlailPose(prey.rd, { x: hx, y: hy, z: hz, yaw: dn.yaw + Math.PI + Math.sin(this.time * 9) * 0.5, time: this.time, flail: 1, shrink: 1, headUp: 0 });
+              if (!dn.skillHit && k >= sk.hit) { dn.skillHit = true; this._dinoSkillThrow(dn, prey, sk); dn.grabPreyId = -1; }
+            } else dn.grabPreyId = -1;
+          } else if (!dn.skillHit && k >= sk.hit) {
+            dn.skillHit = true;
+            this._dinoSkillStrike(dn, { ...sk, kind: 'cone' });
+          }
+        } else {
+          if (sk.dash && k <= (sk.hit ?? 0.4)) {
+            const sp = sk.dash / Math.max(0.08, sk.hit ?? 0.4);
+            const res = resolveCircle(dn.x + Math.sin(dn.yaw) * sp * dt, dn.z + Math.cos(dn.yaw) * sp * dt, Math.max(0.5, 0.85 * dn.scale), this.obstacles, this.stage.halfX - 1.5, this.stage.halfZ - 1.5);
+            dn.x = res.x; dn.z = res.z;
+          }
+          if (!dn.skillHit && k >= sk.hit) { dn.skillHit = true; this._dinoSkillStrike(dn, sk); }
+        }
+        if (dn.skillT <= 0) {
+          if (dn.grabPreyId >= 0) {
+            const gp = this._dinoPreyById(dn.grabPreyId);
+            if (gp) { gp.heldByDino = 0; if (gp.rd.state === 'kin') { gp.rd.wake(); gp.wasRagdoll = true; } }
+            dn.grabPreyId = -1;
+          }
+          dn.state = 'hunt'; dn.targetId = -1; dn.skillId = null; dn.skillHit = false; dn.scanT = 0.15;
+        }
+        continue;
+      }
       if (dn.state === 'bite') {
         dn.biteT -= dt; dn.anim = 'bite'; dn.phase += dt * 4;
         dn.x += Math.sin(dn.yaw) * 2.4 * dn.scale * dt; dn.z += Math.cos(dn.yaw) * 2.4 * dn.scale * dt;
         if (dn.biteT <= 0) {
-          const tgt = this.dummies.find((d) => d.id === dn.targetId && d.alive);
-          if (tgt) {
+          const tgt = this._dinoPreyById(dn.targetId);
+          if (tgt && this._isDinoPrey(tgt)) {
             const c = tgt.rd.center();
             if (Math.hypot(c.x - dn.x, c.z - dn.z) < 3.6 * dn.scale + 1.2) {
               // v9: 먹지 않고 할퀴기만 하는 랩터(slashOnly)는 여기 들어오지 않는다
@@ -2744,8 +2898,8 @@ export class Sandbox {
         dn.z = clamp(dn.z + Math.cos(dn.yaw) * 4.8 * dt, -this.stage.halfZ + 1.5, this.stage.halfZ - 1.5);
         if (dn.slashT <= 0) {
           let hitAny = false;
-          const tgt = this.dummies.find((d) => d.id === dn.targetId && d.alive);
-          if (tgt) {
+          const tgt = this._dinoPreyById(dn.targetId);
+          if (tgt && this._isDinoPrey(tgt)) {
             const c = tgt.rd.center();
             if (Math.hypot(c.x - dn.x, c.z - dn.z) < 2.9 * dn.scale + 1.15) {
               this.applyHit(tgt, {
@@ -2777,7 +2931,7 @@ export class Sandbox {
         const dur = Math.max(1.6, dn.eatDur);
         const k = clamp(1 - dn.eatT / dur, 0, 1);
         dn.eatPhase = k;
-        const prey = this.dummies.find((d) => d.id === dn.preyId);
+        const prey = this._dinoPreyById(dn.preyId);
         if (prey && prey.beingEaten) {
           const sc = dn.scale;
           const wob = Math.sin(this.time * 16) * 0.28 * sc * (1 - k);
@@ -2805,21 +2959,36 @@ export class Sandbox {
         }
         continue;
       }
-      // 'hunt' — 가장 가까운 살아있는 일반 더미 추격
+      // 'hunt' — 가장 가까운 살아있는 먹잇감(일반 더미 · 출동 병력 · 보안요원) 추격
       dn.scanT -= dt;
       if (dn.scanT <= 0) {
         dn.scanT = 0.35;
         let best = null, bd = 140;
-        for (const d of this.dummies) {
-          if (!d.alive) continue;
+        for (const d of this._dinoPreyCandidates()) {
+          if (!this._isDinoPrey(d)) continue;
           const dd = Math.hypot(d.ai.x - dn.x, d.ai.z - dn.z);
           if (dd < bd) { bd = dd; best = d; }
         }
         dn.targetId = best ? best.id : -1;
       }
-      const tgt = dn.targetId >= 0 ? this.dummies.find((d) => d.id === dn.targetId && d.alive) : null;
-      if (tgt) {
+      const tgt = dn.targetId >= 0 ? this._dinoPreyById(dn.targetId) : null;
+      if (tgt && this._isDinoPrey(tgt)) {
         const dx = tgt.ai.x - dn.x, dz = tgt.ai.z - dn.z, d = Math.hypot(dx, dz) || 1;
+        // v10: 쿨타임이 돌면 사거리 안에서 고유 스킬 발동 (D-렉스 잡고 던지기 · 티라노 꼬리 치기 등)
+        const sk = dn.sp && dn.sp.skill;
+        const skillReach = sk ? sk.range + sk.rangePerScale * dn.scale + 1.4 : 0;
+        if (sk && dn.skillCd <= 0 && d < skillReach) {
+          dn.state = 'skill'; dn.skillId = sk.id; dn.skillDur = sk.dur; dn.skillT = sk.dur; dn.skillHit = false; dn.skillPhase = 0;
+          dn.skillCd = sk.cd * (0.9 + this.rng() * 0.2);
+          dn.yaw = Math.atan2(dx, dz); dn.anim = 'skill'; dn.grabPreyId = -1;
+          dn.skillCount = (dn.skillCount || 0) + 1;
+          if (sk.kind === 'grab') {
+            const g = this._dinoSkillPick(dn, sk);
+            if (g) { dn.grabPreyId = g.id; g.heldByDino = dn.id; g.rd.setKinematic(); g.ai.state = 'idle'; g.ai.moveAmt = 0; g.ai.runAmt = 0; g.ai.fleeT = 0; }
+          }
+          this.events.push({ type: 'dinoSkill', phase: 'start', id: dn.id, speciesId: dn.speciesId, skill: sk.id, name: sk.name, x: dn.x, z: dn.z, yaw: dn.yaw, scale: dn.scale, sound: sk.sound, preyId: dn.grabPreyId });
+          continue;
+        }
         if (d < 2.6 * dn.scale + 0.9) {
           if (dn.slashOnly) { dn.state = 'slash'; dn.slashT = 0.4; dn.yaw = Math.atan2(dx, dz); dn.anim = 'slash'; }
           else { dn.state = 'bite'; dn.biteT = 0.42; dn.yaw = Math.atan2(dx, dz); dn.anim = 'bite'; }

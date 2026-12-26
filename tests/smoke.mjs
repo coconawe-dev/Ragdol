@@ -6,9 +6,10 @@ import {
   defaultSave, sanitizeSave, saveToString, buyWeapon, buySkin, selectSkin, selectStage,
   equipWeapon, unequipWeapon, defaultEquipped, SLOT_COUNT, RANGED_WEAPONS,
   coinGain, koReward, comboMult, SECURITY_KEY_DROP,
+  DINO_SKILLS, DINO_SKILL_IDS, DINO_SKILL_COUNT, TELEPORT_ONLY_STAGES,
 } from '../src/config.js';
 import { Ragdoll, STEP_DT, STAND_POSE, NODE_DEFS } from '../src/physics.js';
-import { Sandbox, RESPAWN_DELAY, CORPSE_TIME, LOD_FAR_DIST, LOD_FAR_INTERVAL } from '../src/combat.js';
+import { Sandbox, RESPAWN_DELAY, CORPSE_TIME, LOD_FAR_DIST, LOD_FAR_INTERVAL, LOD_NEAR_DIST } from '../src/combat.js';
 import { getLayout, resolveCircle } from '../src/layout.js';
 import { writeHumanPose, writeCrawlPose, lerpAngle } from '../src/humanoid.js';
 
@@ -55,14 +56,15 @@ check(WEAPON_BY_ID.ar.spread > WEAPON_BY_ID.ar.adsSpread && WEAPON_BY_ID.gun.ads
 check(RANGED_WEAPONS.join() === 'gun,ar,railgun,sniper,smg,minigun', `조준 지원 원거리 무기: ${RANGED_WEAPONS.join(', ')}`);
 check(WEAPON_BY_ID.medkit && WEAPON_BY_ID.medkit.kind === 'heal' && WEAPON_BY_ID.medkit.price === 0, '🩹 구급상자 무료 도구');
 check(SKIN_IDS.length === 4 && ['crash', 'wood', 'gold', 'robot'].every((s) => SKINS[s]), '더미 스킨 4종(크래시·나무·골드·로봇)');
-check(STAGE_IDS.length === 5 && STAGE_IDS[0] === 'park' && DEFAULT_STAGE === 'park' && STAGES.giant_house, '스테이지 5곳(공원·실험실·아레나·우주기지·거인의 집) · 기본 맵은 공원');
-check(STAGES.park.halfX === 150 && STAGES.park.halfZ === 100, `공원 맵 크기 ${STAGES.park.halfX * 2}m × ${STAGES.park.halfZ * 2}m (공원 200m + 동쪽 도시 + 서쪽 쥬라기 공원)`);
+check(STAGE_IDS.length === 6 && STAGE_IDS[0] === 'park' && DEFAULT_STAGE === 'park' && STAGES.city && STAGES.giant_house, `스테이지 6곳(공원·도시·실험실·아레나·우주기지·거인의 집) · 기본 맵은 공원 (${STAGE_IDS.join(', ')})`);
+check(STAGES.park.halfX === 259 && STAGES.park.halfZ === 175 && STAGES.city.halfX === 150 && STAGES.city.halfZ === 150 && STAGES.giant_house.halfX === 44 && STAGES.giant_house.halfZ === 37 && STAGES.giant_house.height === 40,
+  `맵 크기: 공원 350×350m(+서쪽 쥬라기 84m = ${STAGES.park.halfX * 2}×${STAGES.park.halfZ * 2}m) · 독립 도시 ${STAGES.city.halfX * 2}×${STAGES.city.halfZ * 2}m · 거인의 집 ${STAGES.giant_house.halfX * 2}×${STAGES.giant_house.halfZ * 2}×${STAGES.giant_house.height}m`);
 check(WEAPON_BY_ID.sniper && WEAPON_BY_ID.sniper.price >= 640 && WEAPON_BY_ID.sniper.price <= 680 && WEAPON_BY_ID.sniper.range >= 200 && WEAPON_BY_ID.sniper.cooldown >= 1.0 && WEAPON_BY_ID.sniper.cooldown <= 1.2 && WEAPON_BY_ID.sniper.ads.fov >= 16 && WEAPON_BY_ID.sniper.ads.fov <= 18 && WEAPON_BY_ID.sniper.adsKick >= 0.10 && WEAPON_BY_ID.sniper.adsKick <= 0.13, `🎯 저격총: 가격 ${WEAPON_BY_ID.sniper?.price} · 사거리 ${WEAPON_BY_ID.sniper?.range}m · 쿨다운 ${WEAPON_BY_ID.sniper?.cooldown}s · 스코프 FOV ${WEAPON_BY_ID.sniper?.ads?.fov}° · 조준 반동 ${WEAPON_BY_ID.sniper?.adsKick}rad`);
 check(WEAPON_BY_ID.katana.dismember === true && WEAPON_BY_ID.gun.topple === true && WEAPON_BY_ID.sniper.topple === true, '🗡️ 카타나 절단(dismember) · 샷건·저격총 강제 넘어뜨림(topple) 설정');
 check(WEAPON_BY_ID.gun.adsKick >= 0.075 && WEAPON_BY_ID.gun.adsKick <= 0.11 && WEAPON_BY_ID.railgun.adsKick >= 0.09 && WEAPON_BY_ID.railgun.adsKick <= 0.12 && WEAPON_BY_ID.ar.adsKick >= 0.008 && WEAPON_BY_ID.ar.adsKick <= 0.015, `🎯 조준 반동 세기: 샷건 ${WEAPON_BY_ID.gun.adsKick} · 레일건 ${WEAPON_BY_ID.railgun.adsKick} · AR ${WEAPON_BY_ID.ar.adsKick} rad`);
 check(STAGES.arena.halfX * 2 > 20 && STAGES.space.halfX * 2 > 18 && STAGES.lab.halfX * 2 > 12, `다른 맵도 넉넉하게 확장 (실험실 ${STAGES.lab.halfX * 2}m · 아레나 ${STAGES.arena.halfX * 2}m · 우주기지 ${STAGES.space.halfX * 2}m)`);
-check(STAGES.park.dummyCount === 28 && STAGES.park.dummyCount >= 24 && STAGES.park.dummyCount <= 32, `공원 기본 더미 ${STAGES.park.dummyCount}마리 (24~32 · 대량 스폰)`);
-check(STAGES.arena.dummyCount === 14 && STAGES.space.dummyCount === 12 && STAGES.lab.dummyCount === 4, `아레나 ${STAGES.arena.dummyCount}마리 · 우주기지 ${STAGES.space.dummyCount}마리 · 실험실 ${STAGES.lab.dummyCount}마리`);
+check(STAGES.park.dummyCount === 82 && STAGES.city.dummyCount === 78 && STAGES.giant_house.dummyCount === 48, `스폰 대량 확대: 공원 ${STAGES.park.dummyCount}마리 · 도시 ${STAGES.city.dummyCount}마리 · 거인의 집 ${STAGES.giant_house.dummyCount}마리`);
+check(STAGES.arena.dummyCount === 34 && STAGES.space.dummyCount === 28 && STAGES.lab.dummyCount === 8, `아레나 ${STAGES.arena.dummyCount}마리 · 우주기지 ${STAGES.space.dummyCount}마리 · 실험실 ${STAGES.lab.dummyCount}마리`);
 check(STAGES.space.gravity < STAGES.park.gravity, '우주기지 저중력 유지');
 check(DISASTER_IDS.length === 3 && DISASTERS.tornado && DISASTERS.meteor && DISASTERS.blackhole, '재해 이벤트 3종(토네이도·운석 비·초대형 블랙홀)');
 check(PART_ORDER.length === 6 && PART_ORDER.every((p) => PART_HP[p] > 0) && INJURY.bruise < INJURY.fracture && INJURY.fracture < INJURY.destroyed, '부위 6곳 체력 + 부상 단계 임계값(타박<골절<파손)');
@@ -87,7 +89,7 @@ section('2. 공원 레이아웃 (장애물·스폰·파괴 오브젝트)');
   for (const s of L.spawns) for (const o of L.obstacles) if (Math.hypot(s.x - o.x, s.z - o.z) < o.r + 0.3) inside++;
   check(inside === 0, '스폰 지점이 장애물과 겹치지 않음');
   const r = resolveCircle(0, 0, 0.38, L.obstacles, 36, 36);
-  check(Math.hypot(r.x, r.z) >= 3.15, `분수대 충돌 해소 (중심 → 반경 ${Math.hypot(r.x, r.z).toFixed(2)}m)`);
+  check(Math.hypot(r.x, r.z) >= 5.5, `분수대 충돌 해소 (확대 공원 ×1.75 · 중심 → 반경 ${Math.hypot(r.x, r.z).toFixed(2)}m)`);
   const r2 = resolveCircle(50, 50, 0.38, L.obstacles, 36, 36);
   check(Math.abs(r2.x) <= 36.3 && Math.abs(r2.z) <= 36.3, '경계 밖 요청 → 공원 안으로 클램프');
 }
@@ -122,13 +124,13 @@ section('3. 래그돌 물리 안정성 · 장애물 충돌 · 휴먼 포즈');
   check(nan === 0, `랜덤 충격 퍼징 4개 스테이지 10초: NaN ${nan}건`);
   check(oob === 0, `퍼징 중 경계 이탈 ${oob}건`);
   // 분수대에 던져 넣으면 밖으로 밀려남
-  const r3 = new Ragdoll({ gravity: 18, bounce: 0.3, friction: 0.45, halfX: STAGES.park.halfX, halfZ: STAGES.park.halfZ, height: STAGES.park.height, obstacles: L.obstacles, x: 0, z: 5.5 });
+  const r3 = new Ragdoll({ gravity: 18, bounce: 0.3, friction: 0.45, halfX: STAGES.park.halfX, halfZ: STAGES.park.halfZ, height: STAGES.park.height, obstacles: L.obstacles, x: 0, z: 12 });
   r3.wake();
   for (const n of r3.nodes) { n.px = n.x + 4 * STEP_DT; } // 분수대 쪽으로 4 m/s
   for (let i = 0; i < 240; i++) r3.step(STEP_DT);
   const c = r3.center();
   const dc = Math.hypot(c.x, c.z);
-  check(dc > 3.15 && dc < 12 && finiteNodes(r3), `분수대 장애물에 막혀 안으로 파고들지 않음 (중심 거리 ${dc.toFixed(2)}m)`);
+  check(dc > 5.5 && dc < 24 && finiteNodes(r3), `분수대 장애물에 막혀 안으로 파고들지 않음 (확대 반경 5.5m · 중심 거리 ${dc.toFixed(2)}m)`);
   // 포즈 함수: 걷기 스윙 · 절뚝임 · 기어가기
   const rig = new Ragdoll({});
   const sampleStride = (opts) => {
@@ -182,15 +184,16 @@ section('4. 3인칭 플레이어 이동 · 점프 · 충돌');
 section('5. 다수 움직이는 AI 더미 (28마리)');
 {
   const sb = new Sandbox({ seed: 11 });
-  check(sb.dummies.length === 28 + STAGES.park.cityPeople && sb.aliveCount() === sb.dummies.length, `공원 더미 28 + 도시 사람 ${STAGES.park.cityPeople} = ${sb.dummies.length}마리 스폰`);
+  check(sb.dummies.length === STAGES.park.dummyCount && sb.aliveCount() === sb.dummies.length, `공원 더미 ${sb.dummies.length}마리 스폰 (확대 공원)`);
   check(sb.dummies.every((d) => d.rd.state === 'kin' && d.alive), '모든 더미가 포즈(kin) 상태로 대기');
   // 골고루 배치: 안쪽(광장 주변)부터 먼 구역까지 고르게 퍼졌는지 + 플레이어 바로 주변에도 보임
   {
     const pl = sb.player;
     const ds = sb.dummies.map((d) => Math.hypot(d.ai.x - pl.x, d.ai.z - pl.z));
     const near = ds.filter((d) => d < 18).length, far = ds.filter((d) => d > 40).length;
+    const inPark = sb.dummies.every((d) => Math.abs(d.ai.x) <= 175 && Math.abs(d.ai.z) <= 175);
     const minPair = (() => { let m = Infinity; for (let i = 0; i < sb.dummies.length; i++) for (let j = i + 1; j < sb.dummies.length; j++) m = Math.min(m, Math.hypot(sb.dummies[i].ai.x - sb.dummies[j].ai.x, sb.dummies[i].ai.z - sb.dummies[j].ai.z)); return m; })();
-    check(Math.min(...ds) < 18 && near >= 3 && far >= 4, `플레이어 주변·산책로·먼 구역 골고루 배치 (18m 안 ${near}마리 · 40m 밖 ${far}마리 · 최단 거리 ${Math.min(...ds).toFixed(1)}m)`);
+    check(Math.min(...ds) < 18 && near >= 2 && far >= 20 && inPark, `플레이어 주변·산책로·먼 구역 골고루 배치 + 전원 공원(±175m) 안 (18m 안 ${near}마리 · 40m 밖 ${far}마리 · 최단 거리 ${Math.min(...ds).toFixed(1)}m)`);
     check(Math.min(...ds) >= 2.5 && minPair > 1.8, `플레이어와 겹치지 않고 더미끼리도 겹치지 않음 (최소 간격 ${minPair.toFixed(1)}m)`);
   }
   const starts = sb.dummies.map((d) => ({ x: d.ai.x, z: d.ai.z }));
@@ -255,7 +258,7 @@ section('5b. 원거리 LOD 솎아내기 · 거리 무관 즉시 풀 활성화');
   sb.player.x = -66; sb.player.z = 66; // 공원 구석으로 이동 → 더미 대부분이 LOD_FAR_DIST 밖
   run(sb, 0.5);
   const pl = sb.player;
-  const nearOf = (d) => Math.hypot(d.ai.x - pl.x, d.ai.z - pl.z) < LOD_FAR_DIST;
+  const nearOf = (d) => Math.hypot(d.ai.x - pl.x, d.ai.z - pl.z) < LOD_NEAR_DIST; // v9.1: 30m 안은 풀 갱신 (30m 밖 2프레임·68m 밖 0.1초·110m 밖 0.25초)
   const farCount0 = sb.dummies.filter((d) => !nearOf(d)).length;
   check(farCount0 >= 6, `맵 구석에서 먼 구역 더미 ${farCount0}마리 (> ${LOD_FAR_DIST}m)`);
   let farSkip = 0, farRun = 0, nearSkip = 0, farFlagged = 0;
@@ -490,7 +493,7 @@ section('7. 무기 17종 동작 + KO 가능');
     const s = new Sandbox({ seed: 29, autoRespawn: false });
     run(s, 0.4);
     const a = s.dummies[0], b = s.dummies[1];
-    for (const d of s.dummies) { d.ai.x = 30; d.ai.z = 30; }
+    for (const d of s.dummies) { d.ai.x = 30; d.ai.z = 30; d.ai.waitT = 99; writeHumanPose(d.rd, { x: 30, z: 30, yaw: 0 }); }
     a.ai.x = 0; a.ai.z = 1; b.ai.x = 0; b.ai.z = 5;
     writeHumanPose(a.rd, { x: 0, z: 1, yaw: 0 }); writeHumanPose(b.rd, { x: 0, z: 5, yaw: 0 });
     s.player.x = 0; s.player.z = -2; s.player.y = 0;
@@ -687,7 +690,7 @@ section('12. 맵·스킨 전환');
   check(sb.dummies.every((d) => finiteNodes(d.rd) && inBounds(d.rd, STAGES.arena)), '아레나 물리 정상');
   check(sb.setStage('space') && sb.ragdollGravity === undefined && sb.dummies[0].rd.gravity === 5.5, '우주기지 전환 → 중력 5.5');
   run(sb, 2.5);
-  check(sb.setStage('park') && sb.dummies.length === 28 + STAGES.park.cityPeople && sb.stage.id === 'park', `공원 복귀 → 더미 ${sb.dummies.length}마리`);
+  check(sb.setStage('park') && sb.dummies.length === STAGES.park.dummyCount && sb.stage.id === 'park', `공원 복귀 → 더미 ${sb.dummies.length}마리`);
   run(sb, 2.5);
   check(sb.setSkin('robot') && sb.dummies.every((d) => d.maxHp === SKINS.robot.hp && d.skinId === 'robot'), `로봇 스킨 전환 → 전원 HP ${SKINS.robot.hp}`);
   run(sb, 2.5);
@@ -884,7 +887,7 @@ section('16. 위험지대 4곳 (용암 · 산성 · 얼음 · 사자)');
   const sb = new Sandbox({ seed: 111, autoRespawn: false });
   const H = sb.hazards;
   check(H.length === 4 && ['lava', 'acid', 'ice', 'lion'].every((t) => H.some((h) => h.type === t)), `공원 위험지대 4곳: ${H.map((h) => h.type).join(', ')}`);
-  check(H.every((h) => Math.hypot(h.x, h.z - 12.5) < 45), `위험지대 모두 스폰 지점 45m 안 (${H.map((h) => Math.hypot(h.x, h.z - 12.5).toFixed(0) + 'm').join(' · ')})`);
+  check(H.every((h) => Math.hypot(h.x, h.z - 13.5) < 70), `위험지대 모두 스폰 지점 70m 안 (${H.map((h) => Math.hypot(h.x, h.z - 13.5).toFixed(0) + 'm').join(' · ')})`);
   // 용암
   const lava = H.find((h) => h.type === 'lava');
   const dm = sb.dummies[0];
@@ -916,14 +919,14 @@ section('16. 위험지대 4곳 (용암 · 산성 · 얼음 · 사자)');
     d.rd.reset(x, z, 0, false); d.rd.wake(); d.ai.x = x; d.ai.z = z; d.grace = 0;
     sbi._updateHazards(STEP_DT);
     for (const n of d.rd.nodes) n.px = n.x - 6 * STEP_DT;
-    for (let i = 0; i < 240; i++) sbi._substep(STEP_DT);
+    for (let i = 0; i < 300; i++) sbi._substep(STEP_DT); // v10: 확대된 공원(얼음 반지름 14.9m)에 맞춰 2.5초 슬라이드
     return d.rd.center().x - x;
   };
   const sbDry = new Sandbox({ seed: 131, autoRespawn: false });
   for (const d of sbDry.dummies.slice(1)) { d.ai.state = 'idle'; d.ai.waitT = 999; d.ai.x = 60; d.ai.z = 60; }
   const dry = slideDist(sbDry, 40, 0);
   const wet = slideDist(sb3, ice.x, ice.z);
-  check(wet > dry * 1.7, `❄️ 얼음 위 래그돌 미끄러짐(2초): 얼음 ${wet.toFixed(1)}m vs 잔디 ${dry.toFixed(1)}m (마찰력 급감)`);
+  check(wet > dry * 1.7, `❄️ 얼음 위 래그돌 미끄러짐(2.5초): 얼음 ${wet.toFixed(1)}m vs 잔디 ${dry.toFixed(1)}m (마찰력 급감)`);
   const pl3 = sb3.player; pl3.x = ice.x; pl3.z = ice.z; pl3.vx = 0; pl3.vz = 0;
   sb3._updateHazards(1 / 60);
   sb3.setMoveInput(1, 0); run(sb3, 0.5);
@@ -1013,38 +1016,51 @@ section('17. 👥 멀티플레이어 (방 생성 · 방 코드 접속 · 동기�
 }
 
 // ── 18. 🏙️ 도시 구역 · 🦖 쥬라기 공원 레이아웃 (v6) ─────────────
-section('18. 🏙️ 도시 구역(건물·사람) · 🦖 쥬라기 공원(우리 10개·공룡) 레이아웃');
+section('18. 🏙️ 독립 도시 스테이지(순간이동 전용) · 🦖 쥬라기 공원(우리 10개·공룡) 레이아웃');
 {
   const L = getLayout('park');
-  const kinds = new Set(L.obstacles.map((o) => o.kind));
-  check(L.cityBuildings.length >= 50 && kinds.has('building') && L.cityLamps.length >= 20 && L.signals.length >= 4, `도시 건물 ${L.cityBuildings.length}채(상자 충돌 장애물) · 가로등 ${L.cityLamps.length} · 신호등 ${L.signals.length}`);
-  check(L.citySpawns.length >= 30 && L.cityWaypoints.length >= 30, `도시 사람 스폰 지점 ${L.citySpawns.length} · 웨이포인트 ${L.cityWaypoints.length}`);
+  const LC = getLayout('city');
+  const kindsC = new Set(LC.obstacles.map((o) => o.kind));
+  check(LC.cityBuildings.length === 80 && kindsC.has('building') && LC.cityLamps.length >= 40 && LC.signals.length >= 4, `독립 도시 맵: 건물 ${LC.cityBuildings.length}채(상자 충돌 장애물) · 가로등 ${LC.cityLamps.length} · 신호등 ${LC.signals.length}`);
+  check(LC.citySpawns.length >= 30 && LC.cityWaypoints.length >= 30, `도시 사람 스폰 지점 ${LC.citySpawns.length} · 웨이포인트 ${LC.cityWaypoints.length}`);
+  check(L.cityBuildings.length === 0 && L.cityLamps.length === 0 && L.signals.length === 0 && STAGES.city.cityStage === true && TELEPORT_ONLY_STAGES.includes('city') && TELEPORT_ONLY_STAGES.includes('giant_house'),
+    '공원에는 도시 구역이 없다 — 도시·거인의 집은 완전히 분리된 독립 맵(맵 선택/순간이동으로만 이동)');
   check(L.pens.length === 10 && L.gates.length === 10 && L.gates.filter((g) => g.locked).map((g) => g.penIdx).join() === '8,9', '쥬라기 공원 우리 10개 · 잠긴 우리 2개(인도미누스 렉스 pen8 · D-렉스 pen9)');
+  check(L.gates.every((g) => g.x >= -259 && g.x <= -175 && Math.abs(g.z) <= 175 && g.width >= 3 && g.width <= 8) && L.pens.every((p) => p.x0 >= -259 && p.x1 <= -182 && Math.abs(p.z0) <= 170 && Math.abs(p.z1) <= 170),
+    `쥬라기 우리·게이트 10개가 확대된 서쪽 구역(-259..-175m)에 정확히 위치 (pen0 게이트 x ${L.gates[0].x}m · 폭 ${L.gates[0].width}m · 북쪽 우리 z ${L.pens[9].z0}..${L.pens[9].z1})`);
   const sb = new Sandbox({ seed: 20261225 });
   const city = sb.dummies.filter((d) => d.city), park = sb.dummies.filter((d) => !d.city);
-  check(park.length === 28 && city.length === STAGES.park.cityPeople && city.every((d) => d.ai.x >= 101 && Math.abs(d.ai.z) <= 100), `공원 더미 28 · 도시 사람 ${city.length} (전부 도시 구역 안)`);
+  check(park.length === STAGES.park.dummyCount && city.length === STAGES.park.cityPeople && park.every((d) => Math.abs(d.ai.x) <= 175 && Math.abs(d.ai.z) <= 175), `공원 더미 ${park.length}마리 전부 공원(±175m) 안 · 도시 사람 ${city.length}명 (공원에 도시 없음)`);
   check(sb.dinos.length === 13 && ['trex', 'spino', 'raptor', 'baryonyx', 'carno', 'giga', 'allo', 'dilo', 'indominus', 'drex'].every((id) => sb.dinos.some((d) => d.speciesId === id)), `육식공룡 10종 ${sb.dinos.length}마리 (랩터 군단 4마리 무리)`);
   check(sb.agents.filter((a) => a.kind === 'security').length === 4, '쥬라기 공원 보안요원 4명 배치');
-  // 건물 상자 충돌: 건물 중심에 있으면 밖으로 밀려남
-  const b = L.cityBuildings[0];
-  const rc = resolveCircle(b.x, b.z, 0.38, L.obstacles, 150, 100);
-  check(Math.hypot(rc.x - b.x, rc.z - b.z) >= Math.min(b.hw, b.hd), `건물 상자 충돌 → 밖으로 밀려남 (건물 ${b.hw}×${b.hd}m · 밀려난 거리 ${Math.hypot(rc.x - b.x, rc.z - b.z).toFixed(2)}m)`);
-  // 울타리·게이트가 공룡 우리를 가둔다: 플레이어를 우리 안에 넣으면 밖으로 못 나감(게이트 닫힘)
+  // 건물 상자 충돌: 독립 도시 맵 건물 중심에 있으면 밖으로 밀려남
+  const b = LC.cityBuildings[0];
+  const rc = resolveCircle(b.x, b.z, 0.38, LC.obstacles, 150, 150);
+  check(Math.hypot(rc.x - b.x, rc.z - b.z) >= Math.min(b.hw, b.hd), `건물 상자 충돌 → 밖으로 밀려남 (독립 도시 · 건물 ${b.hw}×${b.hd}m · 밀려난 거리 ${Math.hypot(rc.x - b.x, rc.z - b.z).toFixed(2)}m)`);
+  // 울타리·게이트가 공룡 우리를 가둔다
   const pen = L.pens[0];
-  const inside = resolveCircle(pen.cx, pen.cz, 0.38, L.obstacles, 150, 100);
+  const inside = resolveCircle(pen.cx, pen.cz, 0.38, L.obstacles, STAGES.park.halfX, STAGES.park.halfZ);
   check(Math.abs(inside.x - pen.cx) < 6 && Math.abs(inside.z - pen.cz) < 6, '우리 안은 장애물로 막혀 있음(게이트 닫힘)');
+  // 독립 도시 스테이지 부팅 — 도시 사람 78명이 전부 도시 맵 안
+  const sbCity = new Sandbox({ seed: 20261225, stage: 'city' });
+  check(sbCity.stage.id === 'city' && sbCity.dummies.length === STAGES.city.dummyCount && sbCity.dummies.every((d) => Math.abs(d.ai.x) <= 150 && Math.abs(d.ai.z) <= 150 && d.city),
+    `🏙️ 독립 도시 스테이지 부팅: 도시 사람 ${sbCity.dummies.length}명 전부 도시(±150m) 안 · 공룡 0마리(${sbCity.dinos.length})`);
+  // 거인의 집 스테이지: 더미 48마리 · 88×74m 실내
+  const sbGH = new Sandbox({ seed: 20261225, stage: 'giant_house' });
+  check(sbGH.stage.id === 'giant_house' && sbGH.dummies.length === STAGES.giant_house.dummyCount && sbGH.dummies.every((d) => Math.abs(d.ai.x) <= 44 && Math.abs(d.ai.z) <= 37),
+    `🏠 독립 거인의 집 스테이지 부팅: 더미 ${sbGH.dummies.length}마리 전부 실내(±44×±37m) 안`);
 }
 
 // ── 19. 🚨 지명수배 1~10별 · 출동 병력 · 설정 OFF ────────────────
 section('19. 🚨 지명수배(도시 KO·병력 KO) · 별 1~10 단계별 출동 병력 · 증원 · 헬리콥터 · OFF 즉시 철수');
 {
   check(defaultSave().wantedEnabled === true && sanitizeSave({ wantedEnabled: false }).wantedEnabled === false && sanitizeSave({}).wantedEnabled === true, '설정 wantedEnabled 기본 true · 저장/복원(sanitizeSave) 유지');
-  const sb = new Sandbox({ seed: 20261225 });
-  sb.player.x = 121; sb.player.z = 0; // 도시 대로 한가운데 — 출동 병력이 바로 주변에서 출발
+  // v10: 도시는 독립 맵 — 도시 스테이지에서 지명수배·출동 병력을 검증
+  const sb = new Sandbox({ seed: 20261225, stage: 'city' });
+  sb.player.x = 0; sb.player.z = 0; // 도시 대로 한가운데 — 출동 병력이 바로 주변에서 출발
   const kill = (dm) => { for (let i = 0; i < 14 && dm.alive; i++) hitPart(sb, dm, 'body', 40, { impulse: 8 }); return !dm.alive; };
-  // 공원 더미 KO → 별 없음
-  kill(sb.dummies.find((d) => !d.city));
-  check(sb.wanted.star === 0 && sb.wanted.score === 0, '공원에서 더미를 KO해도 지명수배는 오르지 않음');
+  // 공원 더미 KO → 별 없음 (공원 스테이지 별도 확인)
+  { const sbPk = new Sandbox({ seed: 20261225 }); sbPk.player.x = 0; sbPk.player.z = 15; const pk = sbPk.dummies.find((d) => d.alive); for (let i = 0; i < 14 && pk.alive; i++) hitPart(sbPk, pk, 'body', 40, { impulse: 8 }); check(!pk.alive && sbPk.wanted.star === 0 && sbPk.wanted.score === 0, '공원에서 더미를 KO해도 지명수배는 오르지 않음 (도시는 별도 맵)'); }
   const cnt = (k) => sb.agents.filter((a) => a.kind === k && a.alive).length;
   const totalUnits = () => sb.agents.filter((a) => a.unitDef && a.alive).length;
   const killCity = () => kill(sb.dummies.find((d) => d.city && d.alive));
@@ -1155,7 +1171,7 @@ section('21. 🦖 우리 문 열기 → 공룡 탈출/포식 · 보안요원 열
     if (ate && i / 60 > ate.t + 3.5) break;
   }
   check(roar && escaped && dn0.x > -128, `공룡이 우리를 빠져나와 공원으로 나옴 (위치 ${dn0.x.toFixed(1)}, ${dn0.z.toFixed(1)})`);
-  check(!!ate && sb.dummies.length === 28 + STAGES.park.cityPeople, `가까운 더미를 덮쳐 물고 먹음(포식 애니메이션) → 삼킨 뒤 새 더미로 보충 (t=${ate ? ate.t.toFixed(1) : '-'}s · 더미 ${sb.dummies.length})`);
+  check(!!ate && sb.dummies.length === STAGES.park.dummyCount, `가까운 더미를 덮쳐 물고 먹음(포식 애니메이션) → 삼킨 뒤 새 더미로 보충 (t=${ate ? ate.t.toFixed(1) : '-'}s · 더미 ${sb.dummies.length})`);
   // 보안요원 처치 → 확률적 열쇠 드롭 (rng 고정으로 확정 검증)
   const origRng = sb.rng; sb.rng = () => 0.05;
   const gd = sb.agents.find((a) => a.kind === 'security' && a.alive);
@@ -1185,7 +1201,7 @@ section('20. v8 신규 무기 10종 (전기톱·도끼·광선검·철퇴·기�
     '절단(dismember)은 전기톱·양손 도끼·광선검 3종만 · 철퇴·총기·폭발물은 절단 없음');
   check(WEAPON_BY_ID.chainsaw.grind === true && WEAPON_BY_ID.chainsaw.kind === 'instant' && WEAPON_BY_ID.chainsaw.cooldown <= 0.15, `🪚 전기톱: 지속 갈아대기(cooldown ${WEAPON_BY_ID.chainsaw.cooldown}s)`);
   check(WEAPON_BY_ID.smg.auto && WEAPON_BY_ID.smg.hitscan && WEAPON_BY_ID.smg.cooldown <= 0.08 && WEAPON_BY_ID.smg.impulse < 18, `💢 기관단총: 초고속 연사·약한 반동(impulse ${WEAPON_BY_ID.smg.impulse} < 넘어짐 18) → 움찔 위주`);
-  check(WEAPON_BY_ID.minigun.auto && WEAPON_BY_ID.minigun.spin === true && WEAPON_BY_ID.minigun.cooldown <= 0.04 && WEAPON_BY_ID.minigun.cooldown < WEAPON_BY_ID.smg.cooldown, `🛞 미니건: 6총열 회전(spin)·최속 연사(cooldown ${WEAPON_BY_ID.minigun.cooldown}s)`);
+  check(WEAPON_BY_ID.minigun.auto && WEAPON_BY_ID.minigun.spin === true && WEAPON_BY_ID.minigun.cooldown === 0.055 && WEAPON_BY_ID.minigun.damage === 7.5 && WEAPON_BY_ID.minigun.cooldown < WEAPON_BY_ID.smg.cooldown, `🛞 미니건: 6총열 회전(spin)·연사 ${WEAPON_BY_ID.minigun.cooldown}s·피해 ${WEAPON_BY_ID.minigun.damage} (v10: 이펙트 축소 전 밸런스 유지)`);
   check(WEAPON_BY_ID.glauncher.kind === 'projectile' && WEAPON_BY_ID.glauncher.bounces >= 1 && WEAPON_BY_ID.glauncher.fuse > 0.5, `🎳 유탄발사기: 포물선 발사 → ${WEAPON_BY_ID.glauncher.bounces}회 바운드 후 폭발(fuse ${WEAPON_BY_ID.glauncher.fuse}s)`);
   check(WEAPON_BY_ID.plasma.kind === 'projectile' && WEAPON_BY_ID.plasma.speed >= 30 && WEAPON_BY_ID.plasma.radius >= 3, `🔮 플라즈마 캐논: 발광 구체(speed ${WEAPON_BY_ID.plasma.speed}m/s) → 광역(${WEAPON_BY_ID.plasma.radius}m) 폭발`);
   check(WEAPON_BY_ID.airstrike.kind === 'sky' && WEAPON_BY_ID.airstrike.strikes >= 4 && WEAPON_BY_ID.airstrike.interval > 0, `🛩️ 공중 폭격: 신호탄 → ${WEAPON_BY_ID.airstrike.strikes}연발 연속 폭격`);
@@ -1280,8 +1296,8 @@ section('25. v9 — 도망 AI · 더미끼리 싸우기 · 총 줍기 · 공룡 
   const sb = new Sandbox({ seed: 91, autoRespawn: false });
   run(sb, 0.3);
   const dm = sb.dummies[0];
-  dm.ai.state = 'idle'; dm.ai.waitT = 30; dm.ai.fleeT = 0; dm.grace = 99; dm.ai.x = 0; dm.ai.z = 0;
-  const pl = sb.player; pl.x = 0; pl.z = 10; // 남쪽에 위치
+  dm.ai.state = 'idle'; dm.ai.waitT = 30; dm.ai.fleeT = 0; dm.grace = 99; dm.ai.x = 30; dm.ai.z = 0; // v10: 분수대(반경 5.5m) 밖 빈 잔디에서
+  const pl = sb.player; pl.x = 30; pl.z = 10; // 남쪽에 위치
   sb.setPlayerTool('gun');
   run(sb, 0.25);
   check(dm.ai.state === 'flee' && dm.ai.threatKind === 'gunFear', `🔫 총을 든 플레이어 15m 안 → 더미 도망(flee, kind=${dm.ai.threatKind})`);
@@ -1329,9 +1345,10 @@ section('25. v9 — 도망 AI · 더미끼리 싸우기 · 총 줍기 · 공룡 
   sbW.player.x = 0; sbW.player.z = 0;
   const w = sbW.dropWeapon('gun', 0.5, 0.5, 0, 1);
   check(w && sbW.droppedWeapons.length === 1 && w.weaponId === 'gun', '🔫 총을 바닥에 버림 → droppedWeapons 에 남음');
-  sbW.dropWeapon('katana', 1, 1, 0, 1);
-  sbW.dropWeapon('punch', 1, 1, 0, 1);
-  check(sbW.droppedWeapons.length === 1, '버릴 수 있는 것은 총기류뿐 (칼·주먹은 버려지지 않음)');
+  sbW.dropWeapon('katana', 20, 20, 0, 1);
+  sbW.dropWeapon('punch', 20, 20, 0, 1);
+  sbW.dropWeapon('medkit', 20, 20, 0, 1);
+  check(sbW.droppedWeapons.length === 2 && sbW.droppedWeapons.some((k) => k.weaponId === 'katana'), 'v9.1: 전체 무기 버리기 — 총·칼 버려짐 · 펀치·구급상자는 버려지지 않음');
   // 플레이어는 버린 자리에서 멀리 → 더미는 일단 멀리 두고 자유 낙하 안착부터 확인
   sbW.player.x = 30; sbW.player.z = 30;
   for (const o of sbW.dummies) { if (o.alive) { o.ai.x = -60 - (o.id % 7); o.ai.z = (o.id % 5) * 3 - 6; } }
@@ -1368,8 +1385,10 @@ section('25. v9 — 도망 AI · 더미끼리 싸우기 · 총 줍기 · 공룡 
   const sbH = new Sandbox({ seed: 96 });
   check(sbH.dinos.length === 13 && sbH.dinos.every((d) => d.hp === d.maxHp && d.hp > 0 && d.alive), '🦖 모든 공룡(13마리) 최대 HP 보유');
   const hpBySp = Object.fromEntries(Object.entries(Object.fromEntries(sbH.dinos.map((d) => [d.speciesId, d.maxHp]))));
-  check(hpBySp.raptor === 220 && hpBySp.dilo === 300 && hpBySp.baryonyx === 480 && hpBySp.carno === 480 && hpBySp.allo === 480 && hpBySp.trex === 850 && hpBySp.spino === 850 && hpBySp.giga === 850 && hpBySp.indominus === 1300 && hpBySp.drex === 1800,
-    `🦖 공룡 종별 HP 밸런스 (랩터 ${hpBySp.raptor} · 딜로 ${hpBySp.dilo} · 바리오/카르노/알로 ${hpBySp.baryonyx}/${hpBySp.carno}/${hpBySp.allo} · 스피노/기가/티라노 ${hpBySp.spino}/${hpBySp.giga}/${hpBySp.trex} · 인도미누스 ${hpBySp.indominus} · D-렉스 ${hpBySp.drex})`);
+  check(hpBySp.raptor === 360 && hpBySp.dilo === 520 && hpBySp.baryonyx === 900 && hpBySp.carno === 980 && hpBySp.allo === 1050 && hpBySp.trex === 2100 && hpBySp.spino === 1950 && hpBySp.giga === 1800 && hpBySp.indominus === 3600 && hpBySp.drex === 5500,
+    `🦖 공룡 종별 HP 상향 밸런스 (v10: 랩터 ${hpBySp.raptor} · 딜로 ${hpBySp.dilo} · 바리오 ${hpBySp.baryonyx} · 카르노 ${hpBySp.carno} · 알로 ${hpBySp.allo} · 기가 ${hpBySp.giga} · 스피노 ${hpBySp.spino} · 티라노 ${hpBySp.trex} · 인도미누스 ${hpBySp.indominus} · D-렉스 ${hpBySp.drex})`);
+  check(hpBySp.raptor < hpBySp.dilo && hpBySp.dilo < hpBySp.baryonyx && hpBySp.baryonyx < hpBySp.carno && hpBySp.carno < hpBySp.allo && hpBySp.allo < hpBySp.giga && hpBySp.giga < hpBySp.spino && hpBySp.spino < hpBySp.trex && hpBySp.trex < hpBySp.indominus && hpBySp.indominus < hpBySp.drex,
+    '🦖 공룡 체력이 강함 순서대로 단조 증가 (랩터 < 딜로 < 바리오 < 카르노 < 알로 < 기가 < 스피노 < 티라노 < 인도미누스 < D-렉스)');
   const trex = sbH.dinos.find((d) => d.speciesId === 'trex');
   trex.state = 'hunt'; trex.x = 0; trex.z = 0;
   sbH.player.x = 0; sbH.player.z = 6;
@@ -1472,7 +1491,7 @@ section('25. v9 — 도망 AI · 더미끼리 싸우기 · 총 줍기 · 공룡 
   // (10) 거인의 집 스테이지
   const sbH2 = new Sandbox({ seed: 102 });
   sbH2.setStage('giant_house');
-  check(sbH2.stage.id === 'giant_house' && sbH2.dummies.length >= 16 && sbH2.dummies.length <= 20, `🏠 거인의 집 스테이지 · 더미 ${sbH2.dummies.length}마리 (16~20)`);
+  check(sbH2.stage.id === 'giant_house' && sbH2.dummies.length === STAGES.giant_house.dummyCount, `🏠 거인의 집 스테이지 · 더미 ${sbH2.dummies.length}마리 (확대 88×74m)`);
   const Lh = getLayout('giant_house');
   const kinds = new Set(Lh.obstacles.map((o) => o.kind));
   check(['tableLeg', 'chairLeg', 'sofa', 'coffeeLeg', 'bookshelf', 'floorLamp', 'toyBlock'].every((k) => kinds.has(k)), `🏠 거인의 집 가구 장애물: ${[...kinds].join(', ')}`);
@@ -1490,6 +1509,136 @@ section('25. v9 — 도망 AI · 더미끼리 싸우기 · 총 줍기 · 공룡 
   // (12) 더미끼리 싸우기 세이브 저장
   const sbSave = sanitizeSave({ ...defaultSave(), dummyBrawl: true });
   check(sbSave.dummyBrawl === true && defaultSave().dummyBrawl === false, '⚙️ 더미끼리 싸우기 세이브 저장/기본값 false');
+}
+
+// ── 21. v10: 공룡 10종 고유 스킬(초강력 넉백) ──────────────────
+section('21. 🦖 v10 공룡 10종 고유 스킬 — 쿨타임 · 초강력 넉백 · D-렉스 잡고 던지기');
+{
+  check(DINO_SKILL_COUNT === 10 && new Set(DINO_SKILL_IDS).size === 10, `공룡 10종 모두 고유 스킬 보유 (${DINO_SKILL_IDS.join(', ')})`);
+  const expect = {
+    trex: 'tailSweep', spino: 'clawSwipe', raptor: 'leapKick', baryonyx: 'clawSweep', carno: 'hornCharge',
+    giga: 'headbutt', allo: 'clawSlam', dilo: 'frillRush', indominus: 'punch', drex: 'grabThrow',
+  };
+  check(Object.entries(expect).every(([id, sk]) => DINO_SKILLS[id] && DINO_SKILLS[id].id === sk), '종별 스킬 매핑: 티라노=꼬리 치기 · 스피노=발톱 할퀴기 · 기가노토=박치기 · 인도미누스=펀치 · D-렉스=잡고 던지기 외 5종');
+  const skAll = Object.values(DINO_SKILLS);
+  check(skAll.every((k) => k.cd >= 3.5 && k.cd <= 7.5), `모든 스킬에 쿨타임 4~7초대 (${skAll.map((k) => k.cd).join('/')}s)`);
+  check(skAll.every((k) => k.impulse >= 42 && k.up >= 14), `모든 스킬 초강력 넉백 (임펄스 ${Math.min(...skAll.map((k) => k.impulse))}~${Math.max(...skAll.map((k) => k.impulse))} · 상향 ${Math.min(...skAll.map((k) => k.up))}~${Math.max(...skAll.map((k) => k.up))})`);
+  const skillCase = (species, opts = {}) => {
+    const sb = new Sandbox({ seed: 301, autoRespawn: false });
+    sb.wanted.enabled = false;
+    const dn = sb.dinos.find((d) => d.speciesId === species);
+    for (const d of sb.dinos) if (d !== dn) d.state = 'pen';
+    for (const d of sb.dummies) { d.ai.x = 80; d.ai.z = 80; d.ai.state = 'idle'; d.ai.waitT = 99; writeHumanPose(d.rd, { x: 80, z: 80, yaw: 0 }); }
+    dn.state = 'hunt'; dn.x = -60; dn.z = -20; dn.skillCd = 0; dn.scanT = 0; dn.targetId = -1;
+    sb.player.x = 120; sb.player.z = 100;
+    const prey = [];
+    for (let i = 0; i < (opts.n ?? 1); i++) {
+      const p = sb.dummies[i];
+      p.ai.x = -60 + 2.6 + (opts.spread ?? 0) * i; p.ai.z = -20 + (opts.side ?? 0) * i;
+      p.ai.state = 'idle'; p.ai.waitT = 99; p.grace = 99; p.hp = 100; p.maxHp = 100;
+      writeHumanPose(p.rd, { x: p.ai.x, z: p.ai.z, yaw: 0 });
+      prey.push(p);
+    }
+    sb.drainEvents();
+    const evs = [];
+    let maxSpeed = 0, held = false;
+    for (let i = 0; i < 60 * 3.2; i++) {
+      sb.step(1 / 60);
+      for (const e of sb.drainEvents()) if (e.type === 'dinoSkill') evs.push(e);
+      for (const p of prey) {
+        if (p.heldByDino) held = true;
+        if (p.rd.state !== 'kin') for (const n of p.rd.nodes) { const v = Math.hypot(n.x - n.px, n.z - n.pz) * 120; if (v > maxSpeed) maxSpeed = v; }
+      }
+      if (opts.stopWhen && opts.stopWhen(evs, prey)) break;
+    }
+    return { sb, dn, prey, evs, maxSpeed, held };
+  };
+  // 티라노 꼬리 치기 — 360° 광역으로 주변 3마리를 전부 날려 버린다
+  {
+    const r = skillCase('trex', { n: 3, spread: 0.9, side: 1.0 });
+    const hit = r.evs.find((e) => e.phase === 'hit' && e.skill === 'tailSweep');
+    check(!!hit && hit.hits >= 3 && r.maxSpeed > 12, `🦖 티라노 꼬리 치기 — 광역 ${hit ? hit.hits : 0}명 강타 · 최고 노드 속도 ${r.maxSpeed.toFixed(1)}m/s (초강력 넉백)`);
+    check(r.prey.some((p) => Math.hypot(p.ai.x - (-60), p.ai.z - (-20)) > 8 || !p.alive), '🦖 티라노 꼬리 치기로 더미가 멀리 날아감');
+  }
+  // 스피노 발톱 할퀴기 · 기가노토 박치기 · 인도미누스 펀치
+  for (const [species, skill, label] of [['spino', 'clawSwipe', '스피노 발톱 할퀴기'], ['giga', 'headbutt', '기가노토 박치기'], ['indominus', 'punch', '인도미누스 펀치']]) {
+    const r = skillCase(species);
+    const hit = r.evs.find((e) => e.phase === 'hit' && e.skill === skill);
+    const p = r.prey[0];
+    check(!!hit && hit.hits >= 1 && (p.hp < 100 || !p.alive) && r.maxSpeed > 12, `🦖 ${label} — 적중 ${hit ? hit.hits : 0}명 · 피해 후 hp ${p.hp.toFixed(0)} · 최고 속도 ${r.maxSpeed.toFixed(1)}m/s`);
+  }
+  // D-렉스 잡고 던지기 — 움켜잡아 들어 올렸다가 멀리 내던짐
+  {
+    const r = skillCase('drex', { stopWhen: (evs) => evs.some((e) => e.phase === 'throw') });
+    const th = r.evs.find((e) => e.phase === 'throw' && e.skill === 'grabThrow');
+    const p = r.prey[0];
+    for (let i = 0; i < 84; i++) r.sb.step(1 / 60); // 던져진 뒤 1.4초 더 비행
+    const dist = Math.hypot(p.ai.x - (-60), p.ai.z - (-20));
+    check(r.held && !!th && p.hp < 100 && dist > 12 && r.maxSpeed > 20, `🦖 D-렉스 잡고 던지기 — 움켜잡아 들어 올린 뒤 ${dist.toFixed(1)}m 밖으로 내던짐 (hp ${p.hp.toFixed(0)} · 최고 속도 ${r.maxSpeed.toFixed(1)}m/s)`);
+  }
+  // 나머지 5종 스킬도 각각 발동 확인
+  for (const [species, skill, label] of [['raptor', 'leapKick', '랩터 도약 발차기'], ['carno', 'hornCharge', '카르노 뿔 돌진'], ['baryonyx', 'clawSweep', '바리오닉스 앞발 후려치기'], ['allo', 'clawSlam', '알로 앞발 내려찍기'], ['dilo', 'frillRush', '딜로 프릴 돌진']]) {
+    const r = skillCase(species);
+    const hit = r.evs.find((e) => e.phase === 'hit' && e.skill === skill);
+    const p = r.prey[0];
+    check(!!hit && hit.hits >= 1 && (p.hp < 100 || !p.alive || p.ai.x > -55), `🦖 ${label} 발동 (${hit ? hit.skill : '없음'} · hp ${p.hp.toFixed(0)} · 속도 ${r.maxSpeed.toFixed(1)}m/s)`);
+  }
+}
+
+// ── 22. v10: 공룡이 경찰·군인·보안요원을 먹는다 (랩터는 할퀴기) ──
+section('22. 🦖 v10 공룡이 출동 병력(경찰·특수경찰·군인·특수부대·특수미군부대)·보안요원을 포식 (랩터는 할퀴기)');
+{
+  const sb = new Sandbox({ seed: 401 });
+  sb.wanted.enabled = false;
+  const dn = sb.dinos.find((d) => d.speciesId === 'spino');
+  for (const d of sb.dinos) if (d !== dn) d.state = 'pen';
+  for (const d of sb.dummies) { d.ai.x = 120; d.ai.z = 120; d.ai.waitT = 999; d.ai.state = 'idle'; writeHumanPose(d.rd, { x: 120, z: 120, yaw: 0 }); }
+  const cop = sb._spawnAgent('police', 'police', -50, -20, { hp: 110 });
+  cop.ai.waitT = 999; cop.grace = 99;
+  const others = sb.agents.filter((a) => a.kind === 'security');
+  others.forEach((a, i) => { a.ai.x = 140 - i * 2; a.ai.z = 140; });
+  dn.state = 'hunt'; dn.x = -56; dn.z = -20; dn.targetId = -1; dn.scanT = 0; dn.skillCd = 99;
+  sb.player.x = 120; sb.player.z = 120;
+  sb.step(1 / 60); sb.drainEvents();
+  let dinoEatEv = null, swallowed = false, sawEatState = false;
+  for (let i = 0; i < 60 * 14 && !swallowed; i++) {
+    sb.step(1 / 60);
+    for (const e of sb.drainEvents()) { if (e.type === 'dinoEat' && e.preyId === cop.id) dinoEatEv = e; if (e.type === 'dinoSwallow' && e.preyId === cop.id) swallowed = true; }
+    if (cop.beingEaten || dn.state === 'eat') sawEatState = true;
+  }
+  check(!!dinoEatEv && sawEatState, `🦖 탈출한 스피노가 경찰을 물어 포식(dinoEat preyId ${cop.id}) — 버둥·삼킴 연출`);
+  check(swallowed && !cop.alive && !sb.agents.includes(cop), '🦖 경찰을 삼킨 뒤(dinoSwallow) 시체가 남지 않고 병력 목록에서 제거됨');
+  // 스캔 대상에 출동 병력이 포함되는지 — 군인이 가장 가까우면 공룡이 군인을 노린다
+  const sb2 = new Sandbox({ seed: 402 });
+  sb2.wanted.enabled = false;
+  const dn2 = sb2.dinos.find((d) => d.speciesId === 'trex');
+  for (const d of sb2.dinos) if (d !== dn2) d.state = 'pen';
+  for (const d of sb2.dummies) { d.ai.x = 120; d.ai.z = 120; d.ai.waitT = 999; writeHumanPose(d.rd, { x: 120, z: 120, yaw: 0 }); }
+  const cop2 = sb2._spawnAgent('soldier', 'soldier', -52, -20, { hp: 180 });
+  cop2.ai.waitT = 999; cop2.grace = 99;
+  for (const a of sb2.agents) if (a !== cop2) { a.ai.x = 140; a.ai.z = 140; }
+  dn2.state = 'hunt'; dn2.x = -58; dn2.z = -20; dn2.scanT = 0; dn2.targetId = -1;
+  sb2.player.x = 120; sb2.player.z = 120;
+  run(sb2, 0.6);
+  check(dn2.targetId === cop2.id, `🦖 공룡의 타깃 탐색에 군인도 포함 (targetId ${dn2.targetId} · 군인 id ${cop2.id})`);
+  // 랩터는 경찰(특수경찰)을 먹지 않고 할퀴기
+  const sb3 = new Sandbox({ seed: 403 });
+  sb3.wanted.enabled = false;
+  const rap = sb3.dinos.find((d) => d.speciesId === 'raptor');
+  for (const d of sb3.dinos) if (d !== rap) d.state = 'pen';
+  for (const d of sb3.dummies) { d.ai.x = 120; d.ai.z = 120; d.ai.waitT = 999; d.ai.state = 'idle'; writeHumanPose(d.rd, { x: 120, z: 120, yaw: 0 }); }
+  const swat = sb3._spawnAgent('swat', 'swat', -56, -20, { hp: 230 });
+  swat.ai.x = -56; swat.ai.z = -20; swat.grace = 99; swat.ai.waitT = 999;
+  rap.state = 'hunt'; rap.x = -59; rap.z = -20; rap.scanT = 0; rap.skillCd = 99;
+  sb3.player.x = 120; sb3.player.z = 120;
+  let sawSlash = false, rapAte = false, swatHurt = false;
+  for (let i = 0; i < 60 * 5; i++) {
+    sb3.step(1 / 60);
+    if (rap.state === 'slash') sawSlash = true;
+    if (swat.hp < swat.maxHp || !swat.alive) swatHurt = true;
+    for (const e of sb3.drainEvents()) if (e.type === 'dinoEat' && e.id === rap.id) rapAte = true;
+  }
+  check(sawSlash && swatHurt && !rapAte, `🦖 랩터는 특수경찰을 먹지 않고 달려들어 할퀴기 (특수경찰 hp ${swat.hp.toFixed(0)}/${swat.maxHp})`);
 }
 
 console.log(`\n결과: ${pass} 통과 / ${fail} 실패`);

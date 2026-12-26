@@ -360,18 +360,23 @@ export const HELI_TIERS = [{ minStar: 5, count: 1 }, { minStar: 10, count: 2 }];
 // feature: models.js DinoView 가 등·머리 장식을 만드는 데 사용
 // v9: 공룡 체력(hp) — 크기·등급별 밸런스. 랩터 220 · 딜로포 300 · 바리오닉스/카르노/알로 480 · 스피노/기가노/티라노 850 · 인도미누스 1300 · D-렉스 1800
 export const DINO_SPECIES = [
-  { id: 'trex', name: '티라노사우루스', emoji: '🦖', feature: 'rex', color: '#7a5230', belly: '#c9a86a', accent: '#3d2a18', scale: 1.0, speed: 6.2, eat: 2.6, hp: 850, locked: false, count: 1 },
-  { id: 'spino', name: '스피노사우루스', emoji: '🦖', feature: 'sail', color: '#4f6b57', belly: '#a9c39a', accent: '#c2553a', scale: 0.96, speed: 5.8, eat: 2.5, hp: 850, locked: false, count: 1 },
-  { id: 'raptor', name: '랩터 군단', emoji: '🦖', feature: 'raptor', color: '#8a6b3c', belly: '#d9c08a', accent: '#3a2a16', scale: 0.42, speed: 8.4, eat: 2.1, hp: 220, locked: false, count: 4, slashOnly: true },
-  { id: 'baryonyx', name: '바리오닉스', emoji: '🦖', feature: 'longsnout', color: '#5d6f4a', belly: '#c2c78f', accent: '#2f3a22', scale: 0.78, speed: 6.4, eat: 2.3, hp: 480, locked: false, count: 1 },
-  { id: 'carno', name: '카르노타우루스', emoji: '🦖', feature: 'horns', color: '#8f3f2c', belly: '#e2b78a', accent: '#4a1e12', scale: 0.76, speed: 7.0, eat: 2.2, hp: 480, locked: false, count: 1 },
-  { id: 'giga', name: '기가노토사우루스', emoji: '🦖', feature: 'giga', color: '#6b5a44', belly: '#cdbb96', accent: '#352a1d', scale: 0.95, speed: 6.6, eat: 2.5, hp: 850, locked: false, count: 1 },
-  { id: 'allo', name: '알로사우루스', emoji: '🦖', feature: 'crest', color: '#7d6a3f', belly: '#d6c690', accent: '#b3402c', scale: 0.78, speed: 6.8, eat: 2.2, hp: 480, locked: false, count: 1 },
-  { id: 'dilo', name: '딜로포사우루스', emoji: '🦖', feature: 'frill', color: '#4f7a4a', belly: '#cfd98a', accent: '#d9483b', scale: 0.52, speed: 6.9, eat: 2.0, hp: 300, locked: false, count: 1 },
-  { id: 'indominus', name: '인도미누스 렉스', emoji: '🦖', feature: 'indominus', color: '#d8d8d2', belly: '#f1efe6', accent: '#6b6f78', scale: 1.14, speed: 6.6, eat: 2.8, hp: 1300, locked: true, count: 1 },
-  { id: 'drex', name: 'D-렉스', emoji: '🦖', feature: 'drex', color: '#76664e', belly: '#c9ba98', accent: '#3c2e1e', scale: 1.32, speed: 6.0, eat: 3.0, hp: 1800, locked: true, count: 1 },
+  { id: 'trex', name: '티라노사우루스', emoji: '🦖', feature: 'rex', color: '#7a5230', belly: '#c9a86a', accent: '#3d2a18', scale: 1.0, speed: 6.2, eat: 2.6, hp: 2100, locked: false, count: 1, skill: { id: 'tailSweep', name: '꼬리 치기', kind: 'aoe', cd: 5.5, dur: 0.95, hit: 0.5, range: 2.0, rangePerScale: 3.4, halfArc: 3.15, damage: 48, impulse: 68, up: 22, sound: 'tail' } },
+  { id: 'spino', name: '스피노사우루스', emoji: '🦖', feature: 'sail', color: '#4f6b57', belly: '#a9c39a', accent: '#c2553a', scale: 0.96, speed: 5.8, eat: 2.5, hp: 1950, locked: false, count: 1, skill: { id: 'clawSwipe', name: '발톱 할퀴기', kind: 'cone', cd: 5.0, dur: 0.85, hit: 0.42, range: 2.2, rangePerScale: 3.0, halfArc: 1.15, damage: 56, impulse: 64, up: 18, sound: 'claw' } },
+  { id: 'raptor', name: '랩터 군단', emoji: '🦖', feature: 'raptor', color: '#8a6b3c', belly: '#d9c08a', accent: '#3a2a16', scale: 0.42, speed: 8.4, eat: 2.1, hp: 360, locked: false, count: 4, slashOnly: true, skill: { id: 'leapKick', name: '도약 발차기', kind: 'cone', cd: 4.0, dur: 0.62, hit: 0.32, range: 1.8, rangePerScale: 3.2, halfArc: 0.95, damage: 26, impulse: 44, up: 14, dash: 3.2, sound: 'claw' } },
+  { id: 'baryonyx', name: '바리오닉스', emoji: '🦖', feature: 'longsnout', color: '#5d6f4a', belly: '#c2c78f', accent: '#2f3a22', scale: 0.78, speed: 6.4, eat: 2.3, hp: 900, locked: false, count: 1, skill: { id: 'clawSweep', name: '앞발 후려치기', kind: 'cone', cd: 4.5, dur: 0.8, hit: 0.4, range: 2.0, rangePerScale: 2.8, halfArc: 1.05, damage: 44, impulse: 54, up: 15, sound: 'claw' } },
+  { id: 'carno', name: '카르노타우루스', emoji: '🦖', feature: 'horns', color: '#8f3f2c', belly: '#e2b78a', accent: '#4a1e12', scale: 0.76, speed: 7.0, eat: 2.2, hp: 980, locked: false, count: 1, skill: { id: 'hornCharge', name: '뿔 돌진 박치기', kind: 'cone', cd: 4.5, dur: 0.78, hit: 0.38, range: 1.9, rangePerScale: 3.0, halfArc: 0.85, damage: 52, impulse: 60, up: 16, dash: 3.8, sound: 'ram' } },
+  { id: 'giga', name: '기가노토사우루스', emoji: '🦖', feature: 'giga', color: '#6b5a44', belly: '#cdbb96', accent: '#352a1d', scale: 0.95, speed: 6.6, eat: 2.5, hp: 1800, locked: false, count: 1, skill: { id: 'headbutt', name: '박치기', kind: 'cone', cd: 5.2, dur: 0.88, hit: 0.46, range: 2.2, rangePerScale: 3.0, halfArc: 0.85, damage: 62, impulse: 70, up: 16, dash: 3.6, sound: 'ram' } },
+  { id: 'allo', name: '알로사우루스', emoji: '🦖', feature: 'crest', color: '#7d6a3f', belly: '#d6c690', accent: '#b3402c', scale: 0.78, speed: 6.8, eat: 2.2, hp: 1050, locked: false, count: 1, skill: { id: 'clawSlam', name: '앞발 내려찍기', kind: 'cone', cd: 5.0, dur: 0.9, hit: 0.48, range: 2.0, rangePerScale: 2.8, halfArc: 1.0, damage: 50, impulse: 56, up: 18, sound: 'claw' } },
+  { id: 'dilo', name: '딜로포사우루스', emoji: '🦖', feature: 'frill', color: '#4f7a4a', belly: '#cfd98a', accent: '#d9483b', scale: 0.52, speed: 6.9, eat: 2.0, hp: 520, locked: false, count: 1, skill: { id: 'frillRush', name: '프릴 위협 돌진', kind: 'cone', cd: 4.5, dur: 0.7, hit: 0.34, range: 1.8, rangePerScale: 2.8, halfArc: 1.0, damage: 24, impulse: 48, up: 14, dash: 3.2, sound: 'ram' } },
+  { id: 'indominus', name: '인도미누스 렉스', emoji: '🦖', feature: 'indominus', color: '#d8d8d2', belly: '#f1efe6', accent: '#6b6f78', scale: 1.14, speed: 6.6, eat: 2.8, hp: 3600, locked: true, count: 1, skill: { id: 'punch', name: '펀치', kind: 'cone', cd: 5.0, dur: 0.8, hit: 0.36, range: 2.0, rangePerScale: 2.8, halfArc: 0.9, damage: 66, impulse: 68, up: 24, sound: 'punch' } },
+  { id: 'drex', name: 'D-렉스', emoji: '🦖', feature: 'drex', color: '#76664e', belly: '#c9ba98', accent: '#3c2e1e', scale: 1.32, speed: 6.0, eat: 3.0, hp: 5500, locked: true, count: 1, skill: { id: 'grabThrow', name: '잡고 던지기', kind: 'grab', cd: 7.0, dur: 1.55, hit: 0.78, range: 2.2, rangePerScale: 2.4, halfArc: 1.2, damage: 70, impulse: 78, up: 26, throwSpeed: 24, sound: 'punch' } },
 ];
 // 🚨 v9: 공룡 난동으로 인한 경찰·군인 출동 — 탈출한 공룡이 돌아다니는 동안 천천히 오르는 지명수배 점수(초당)·탈출 순간 점수
+// v10: 공룡 10종 고유 스킬(전부 초강력 넉백) — 종별 쿨타임·사거리·피해·임펄스·상향
+const _dinoSkills = DINO_SPECIES.map((x) => x.skill).filter(Boolean);
+export const DINO_SKILLS = Object.fromEntries(DINO_SPECIES.map((x) => [x.id, x.skill]));
+export const DINO_SKILL_IDS = _dinoSkills.map((k) => k.id);
+export const DINO_SKILL_COUNT = _dinoSkills.length;
 export const DINO_WANTED = { escapeScore: 2.2, rampagePerSec: 0.085, maxStarScore: 14, attackScore: 0.35 };
 export const SECURITY_KEY_DROP = 0.4; // 보안요원 처치 시 열쇠 드롭 확률
 

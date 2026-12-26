@@ -1,6 +1,6 @@
-// RAGDOL 라이브 배포 확인 — 실제 GitHub Pages URL(?v=9) 부팅 · 상태 · D-렉스/이름표 · v9 기능 · 콘솔 오류 0 · 간단한 타격 동작
+// RAGDOL 라이브 배포 확인 — 실제 GitHub Pages URL(?v=10) 부팅 · 상태 · D-렉스/이름표 · v9/v10 기능(스킬·확대 공원·독립 도시) · 콘솔 오류 0 · 간단한 타격 동작
 import { chromium } from '/workspace/.headless/node_modules/playwright/index.mjs';
-const URL = process.env.URL || 'https://coconawe-dev.github.io/Ragdol/?v=9';
+const URL = process.env.URL || 'https://coconawe-dev.github.io/Ragdol/?v=10';
 const b = await chromium.launch({ args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-dev-shm-usage'] });
 const ctx = await b.newContext({ viewport: { width: 1180, height: 820 } });
 const p = await ctx.newPage();
@@ -24,14 +24,19 @@ const st = await p.evaluate(() => ({
   hpBars: __ragdol.dinoViews.filter((v) => v.hpSprite && v.hpSprite.visible && v.hpCanvas).length, dinoHp: __ragdol.sandbox.dinos.every((d) => d.hp === d.maxHp && d.maxHp > 0),
   giantBtn: !!document.getElementById('btn-giant'), dropBtn: !!document.getElementById('btn-drop'), skinBtn: !!document.getElementById('btn-skin-open'), brawlSwitch: !!document.getElementById('set-brawl'), skinBack: !!document.getElementById('skin-back'),
   stages: Object.keys(__ragdol.stageDefs || {}), slots: __ragdol.save.equipped.length,
+  skills: [...new Set(__ragdol.sandbox.dinos.map((d) => d.sp && d.sp.skill && d.sp.skill.id).filter(Boolean))], dinoHpSum: __ragdol.sandbox.dinos.reduce((s, d) => s + d.maxHp, 0),
+  trexHp: (__ragdol.sandbox.dinos.find((d) => d.speciesId === 'trex') || {}).maxHp, drexHp: (__ragdol.sandbox.dinos.find((d) => d.speciesId === 'drex') || {}).maxHp,
+  parkHalf: [__ragdol.sandbox.stage.halfX, __ragdol.sandbox.stage.halfZ], fountainR: (__ragdol.sandbox.obstacles.find((o) => o.kind === 'fountain') || {}).r,
   drex: __ragdol.dinoViews.filter((v) => v.isDrex && v.meta && v.meta.limbCount === 6 && v.meta.dome).length,
   labelTexts: [...new Set(__ragdol.dinoViews.map((v) => v.nameSprite && v.nameSprite.userData.nameplate && v.nameSprite.userData.nameplate.text))],
 }));
 console.log('STATE', JSON.stringify(st));
 check(st.stage === 'park', '라이브 기본 맵 = 공원');
-check(st.stages.length === 5 && st.stages.includes('giant_house'), `맵 5곳 (${st.stages.join(', ')})`);
-check(st.n === 54 && st.alive === 54 && st.views >= 54, `공원 28 + 도시 26 = 더미 54마리 · 뷰 ${st.views}개 (${st.alive}/${st.n})`);
-check(st.hudAlive === '54/54', `상단 더미 카운터 표시 (${st.hudAlive})`);
+check(st.stages.length === 6 && st.stages.includes('giant_house') && st.stages.includes('city'), `맵 6곳 (${st.stages.join(', ')})`);
+check(st.n === 82 && st.alive === 82 && st.views >= 82, `확대 공원 더미 82마리 · 뷰 ${st.views}개 (${st.alive}/${st.n})`);
+check(st.hudAlive === '82/82', `상단 더미 카운터 표시 (${st.hudAlive})`);
+check(st.skills.length === 10 && st.trexHp === 2100 && st.drexHp === 5500, `🦖 v10: 공룡 고유 스킬 ${st.skills.length}종 (${st.skills.join(', ')}) · 티라노 HP ${st.trexHp} · D-렉스 HP ${st.drexHp}`);
+check(st.parkHalf[0] === 259 && st.parkHalf[1] === 175 && Math.abs(st.fountainR - 5.5125) < 0.01, `🌳 확대 공원 ${st.parkHalf[0] * 2}×${st.parkHalf[1] * 2}m · 분수 반경 ${st.fountainR}m (×1.75)`);
 check(st.tools === 7 && st.slots === 7 && st.equipped === 'grab,punch,hammer,bat,medkit,,' && st.view === 'third' && st.tool === 'grab', `7칸 핫바 [${st.equipped}] · 3인칭 · 기본 도구 잡기`);
 check(st.giantBtn && st.dropBtn && st.skinBtn && st.brawlSwitch && st.skinBack, 'v9 UI: 거인 소환 · 총 버리기 버튼 · 더미끼리 싸우기 토글 · 스킨 꾸미기 모달');
 check(st.hpBars === 13 && st.dinoHp, `🦖 공룡 13마리 체력바·HP (${st.hpBars}/13)`);

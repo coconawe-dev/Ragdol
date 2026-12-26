@@ -1,6 +1,6 @@
 // layout.js — 스테이지별 순수 데이터(장애물·웨이포인트·스폰·파괴 가능 오브젝트). three.js 의존 없음
-import { STAGES } from './config.js?v=9';
-import { mulberry32, clamp } from './physics.js?v=9';
+import { STAGES } from './config.js?v=10';
+import { mulberry32, clamp } from './physics.js?v=10';
 
 // 장애물의 대략 반경 — 원기둥은 o.r, 상자(o.box)는 외접 반지름
 function obsRadius(o) { return o.box ? Math.hypot(o.hw, o.hd) : o.r; }
@@ -102,7 +102,9 @@ export const PARK_HAZARDS = [
 ];
 
 function buildPark() {
-  const H = PARK_HALF;
+  // v10: 여기서 만드는 좌표는 확대 전(100m 기준) — scaleParkLayout 이 마지막에 ×PARK_SCALE(1.75) 로 늘린다.
+  //   (PARK_HALF(175)를 그대로 쓰면 나무·꽃밭·스폰·파괴물이 또 ×1.75 되어 공원 밖 최대 ±306m 까지 흩어졌다)
+  const H = PARK_HALF / PARK_SCALE;
   const rng = mulberry32(20261225);
   const obstacles = [];
   const trees = [], lamps = [], benches = [], bins = [], flowerBeds = [], breakables = [];
@@ -456,19 +458,21 @@ function scaleParkLayout(L, K) {
   const s = (v) => v * K;
   for (const o of L.obstacles) {
     o.x = s(o.x); o.z = s(o.z);
-    if (o.box) { o.hw = s(o.hw); o.hd = s(o.hd); } else if (o.kind !== 'fountain') o.r = s(o.r);
+    if (o.box) { o.hw = s(o.hw); o.hd = s(o.hd); } else o.r = s(o.r); // v10: 분수대도 3D 모델과 함께 ×1.75 (충돌 반경 3.15 → 5.51m)
   }
-  for (const arr of [L.trees, L.lamps, L.benches, L.bins, L.breakables, L.waypoints, L.spawns, L.guardSpawns, L.guardWaypoints, L.gates, L.dinoHomes, L.gates]) {
+  for (const arr of [L.trees, L.lamps, L.benches, L.bins, L.breakables, L.waypoints, L.spawns, L.guardSpawns, L.guardWaypoints, L.gates, L.dinoHomes]) { // v10: L.gates 중복 스케일(게이트가 -392m 로 두 번 확대되던 버그) 제거
     for (const o of arr) { if (o.x !== undefined) { o.x = s(o.x); o.z = s(o.z); } if (o.cx !== undefined) { o.cx = s(o.cx); o.cz = s(o.cz); } }
   }
   for (const p of L.flowerBeds) { p.x = s(p.x); p.z = s(p.z); p.r = p.r * 1.25; }
   for (const h of L.hazards) { h.x = s(h.x); h.z = s(h.z); if (h.r) h.r = s(h.r); if (h.hw) { h.hw = s(h.hw); h.hd = s(h.hd); } }
   for (const p of L.pens) { p.x0 = s(p.x0); p.x1 = s(p.x1); p.z0 = s(p.z0); p.z1 = s(p.z1); p.cx = s(p.cx); p.cz = s(p.cz); }
   for (const g of L.gates) g.width = s(g.width);
+  for (const p of L.pens) { if (p.gate) { p.gate.x = s(p.gate.x); p.gate.z = s(p.gate.z); p.gate.width = s(p.gate.width); } }
   L.plazaR = s(L.plazaR); L.pathHalf = s(L.pathHalf); L.ringR = s(L.ringR); L.ringHalf = s(L.ringHalf);
   if (L.gazebo) { L.gazebo.x = s(L.gazebo.x); L.gazebo.z = s(L.gazebo.z); }
   if (L.arch) { L.arch.x = s(L.arch.x); L.arch.z = s(L.arch.z); }
   L.playerStart = { x: 0, z: 13.5 };
+  L.half = s(L.half);
   // 동쪽 경계 지대(x 175..259): 울타리 바깥은 출입 불가 — 큰 경계 상자 장애물로 막는다
   L.obstacles.push({ x: 217.5, z: 0, hw: 42.5, hd: 175, h: 30, kind: 'boundary', box: true, r: 0 });
   return L;

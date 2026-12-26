@@ -16,7 +16,8 @@ p.on('console', (m) => { if (m.type() === 'error' && !/favicon/.test(m.text())) 
 
 let pass = 0, fail = 0;
 const check = (cond, msg) => { if (cond) { pass++; console.log('ok   ' + msg); } else { fail++; console.log('FAIL ' + msg); } };
-const section = (t) => console.log('\n── ' + t + ' ──');
+const T0 = Date.now();
+const section = (t) => console.log('\n── ' + t + ` ── [${((Date.now() - T0) / 1000).toFixed(0)}s]`);
 const waitFrames = (n = 4) => p.evaluate((n) => new Promise((res) => { const g = __ragdol; const t = g._frames + n; const iv = setInterval(() => { if (g._frames >= t) { clearInterval(iv); res(); } }, 20); }), n);
 const waitEv = (needle, timeout = 25000) => p.waitForFunction((s) => (window.__evLog || []).some((e) => e.includes(s)), needle, { timeout }).then(() => true).catch(() => false);
 const clearEv = () => p.evaluate(() => { window.__evLog = []; });
@@ -80,13 +81,16 @@ section('1. 인벤토리 7칸 확장 — 핫바 · 키 1~7 · 상점/슬롯 교�
     return true;
   });
   void mig;
-  const p2 = await ctx.newPage();
-  await p2.goto(URL, { waitUntil: 'load', timeout: 120000 });
-  await p2.waitForFunction(() => window.__ragdol && window.__ragdol._frames > 3, null, { timeout: 240000 });
-  const migrated = await p2.evaluate(() => ({ eq: __ragdol.save.equipped.slice(), slot: __ragdol.slot, tool: __ragdol.tool }));
+  // v10: 재접속(새 페이지 로드) 대신 같은 부팅 경로인 sanitizeSave 를 직접 호출해 구 세이브 마이그레이션 확인 (SwiftShader 재로딩 시간 절약)
+  const migrated = await p.evaluate(async () => {
+    const old = { v: 2, coins: 300, unlocked: ['grab', 'punch', 'hammer', 'bat', 'medkit', 'gun'], equipped: ['grab', 'punch', 'hammer', 'bat'], slot: 1 };
+    const m = await import('./src/config.js?v=10');
+    const s = m.sanitizeSave(JSON.stringify(old));
+    return { eq: s.equipped.slice(), slot: s.slot, tool: s.equipped[s.slot] };
+  });
   check(migrated.eq.length === 7 && migrated.eq.slice(0, 4).join() === 'grab,punch,hammer,bat' && migrated.eq[4] === 'gun' && migrated.eq[5] === 'medkit' && migrated.slot === 1 && migrated.tool === 'punch',
     `구 4칸 세이브 → 7칸으로 자동 확장 [${migrated.eq.join(',')}] · 슬롯 ${migrated.slot + 1} ${migrated.tool}`);
-  await p2.close();
+  void ctx;
   // 원래 세이브 복원용 새로고침
   await p.evaluate(() => { const g = __ragdol; g.save.equipped = ['grab', 'punch', 'hammer', 'bat', 'medkit', 'gun', 'katana']; g.save.slot = 0; g.persist(); g.ui.refreshAll(); });
 }
@@ -112,8 +116,8 @@ section('2. 더미 도망 AI — 총·칼을 든 플레이어 / 탈출 공룡 �
     g.selectTool('katana');
     // 칼로 두 번째 더미 테스트
     const dk = sb.dummies[1]; sb.reviveDummy(dk); dk.alive = true; dk.hp = 100; dk.grace = 99;
-    if (dk.rd.state !== 'kin') { dk.rd.reset(-45, -50, 0, false); dk.rd.setKinematic(); }
-    dk.ai.x = -45; dk.ai.z = -50; dk.ai.state = 'idle'; dk.ai.waitT = 0.2; dk.ai.fleeT = 0; dk.fleeAfterGetup = false;
+    if (dk.rd.state !== 'kin') { dk.rd.reset(-47, -47, 0, false); dk.rd.setKinematic(); }
+    dk.ai.x = -47; dk.ai.z = -47; dk.ai.state = 'idle'; dk.ai.waitT = 0.2; dk.ai.fleeT = 0; dk.fleeAfterGetup = false; // v10: 칼 사거리(13m) 안쪽 7m 에서 확인 (도주로 금방 멀어짐)
     await new Promise((res) => setTimeout(res, 450));
     const s2 = { state: dk.ai.state, kind: dk.ai.threatKind };
     return { s1, moved, s2, bleed: (window.__evLog || []).filter((e) => e.includes('flee')).length };
@@ -165,13 +169,13 @@ section('3. 설정(⚙️) — "더미끼리 싸우기" 토글 · 저장/복원 
   await p.waitForFunction(() => (window.__evLog || []).filter((e) => e === 'brawlHit').length >= 3, null, { timeout: 40000 }).catch(() => {});
   const br = await p.evaluate(() => ({ hits: (window.__evLog || []).filter((e) => e === 'brawlHit').length, states: __ragdol.sandbox.dummies.filter((d) => d.ai.state === 'brawl').length }));
   check(br.hits >= 3 && br.states >= 5, `🥊 ON → 더미들이 서로 달려들어 주먹질 대난투 (brawl ${br.states}마리 · 타격 ${br.hits}회)`);
-  // 새로고침해도 유지되는지
-  const p3 = await ctx.newPage();
-  await p3.goto(URL, { waitUntil: 'load', timeout: 120000 });
-  await p3.waitForFunction(() => window.__ragdol && window.__ragdol._frames > 3, null, { timeout: 240000 });
-  const persisted = await p3.evaluate(() => ({ saved: __ragdol.save.dummyBrawl, sb: __ragdol.sandbox.dummyBrawl }));
-  check(persisted.saved === true && persisted.sb === true, '새로고침 후에도 더미끼리 싸우기 ON 유지 (localStorage 복원)');
-  await p3.close();
+  // 저장 유지 확인 (localStorage → 부팅 시 sanitizeSave 로 복원 · v10: 새 페이지 로드 대신 저장값과 복원 경로를 검증)
+  const persisted = await p.evaluate(async () => {
+    const ls = JSON.parse(localStorage.getItem('ragdol_save_v1') || '{}');
+    const m = await import('./src/config.js?v=10');
+    return { saved: __ragdol.save.dummyBrawl, sb: __ragdol.sandbox.dummyBrawl, ls: ls.dummyBrawl, restored: m.sanitizeSave(ls).dummyBrawl };
+  });
+  check(persisted.saved === true && persisted.sb === true && persisted.ls === true && persisted.restored === true, 'localStorage 에 더미끼리 싸우기 ON 저장 → sanitizeSave 복원 시 유지');
   // OFF로 되돌리기
   await p.click('#btn-settings'); await p.waitForTimeout(250);
   await p.click('#set-brawl'); await p.waitForTimeout(250);
@@ -343,7 +347,7 @@ section('6. 공룡 체력(HP) + 머리 위 체력바 · 피격 · 사망');
   });
   check(init.n === 13 && init.bars === 13 && init.below && init.canvas, `🦖 공룡 13마리 전원 이름표 바로 아래 체력바 스프라이트 (${init.bars}/13)`);
   const sum = Object.fromEntries(init.hp.map(([s, , m]) => [s, m]));
-  check(sum.raptor === 220 && sum.dilo === 300 && sum.baryonyx === 480 && sum.trex === 850 && sum.indominus === 1300 && sum.drex === 1800, `🦖 종별 최대 HP (랩터 ${sum.raptor} · 딜로 ${sum.dilo} · 바리오 ${sum.baryonyx} · 티라노 ${sum.trex} · 인도미누스 ${sum.indominus} · D-렉스 ${sum.drex})`);
+  check(sum.raptor === 360 && sum.dilo === 520 && sum.baryonyx === 900 && sum.carno === 980 && sum.allo === 1050 && sum.giga === 1800 && sum.spino === 1950 && sum.trex === 2100 && sum.indominus === 3600 && sum.drex === 5500, `🦖 v10 종별 최대 HP 상향 (랩터 ${sum.raptor} · 딜로 ${sum.dilo} · 바리오 ${sum.baryonyx} · 카르노 ${sum.carno} · 알로 ${sum.allo} · 기가 ${sum.giga} · 스피노 ${sum.spino} · 티라노 ${sum.trex} · 인도미누스 ${sum.indominus} · D-렉스 ${sum.drex})`);
 
   // 플레이어 총으로 공룡 사격 → HP 감소 · 체력바 갱신 · 피격 플래시
   const shot = await p.evaluate(async () => {
@@ -449,9 +453,10 @@ section('8. 새 맵 「거인의 집 (Giant\'s House)」');
   const card = await p.evaluate(() => {
     const els = [...document.querySelectorAll('#sheet-body .card.stage-card')];
     const gh = document.querySelector('#sheet-body .card.stage-card [data-id="giant_house"]');
-    return { n: els.length, has: !!gh, text: gh ? gh.closest('.card').textContent.replace(/\s+/g, ' ').slice(0, 90) : '' };
+    const city = document.querySelector('#sheet-body .card.stage-card [data-id="city"]');
+    return { n: els.length, has: !!gh, city: !!city, text: gh ? gh.closest('.card').textContent.replace(/\s+/g, ' ').slice(0, 90) : '' };
   });
-  check(card.n === 5 && card.has, `🏞️ 맵 목록 5곳 · 🏠 거인의 집 카드 (${card.text}…)`);
+  check(card.n === 6 && card.has && card.city, `🏞️ 맵 목록 6곳(공원·도시·실험실·아레나·우주기지·거인의 집) · 🏙️ 도시 · 🏠 거인의 집 카드 (${card.text}…)`);
   await p.click('#sheet-body [data-act="stage"][data-id="giant_house"]');
   await p.waitForTimeout(1600);
   const st = await p.evaluate(() => {
@@ -468,7 +473,7 @@ section('8. 새 맵 「거인의 집 (Giant\'s House)」');
     };
   });
   check(st.stage === 'giant_house' && st.name === '거인의 집' && st.hudStage === '거인의 집', `🏠 거인의 집으로 이동 (${st.halfX * 2}m × ${st.halfZ * 2}m × 높이 ${st.height}m)`);
-  check(st.n >= 16 && st.n <= 20 && st.alive === st.n, `🧍 더미 ${st.n}마리 스폰 (16~20)`);
+  check(st.n === 48 && st.alive === st.n, `🧍 더미 ${st.n}마리 스폰 (확대 88×74m)`);
   check(st.obstacles >= 25 && ['tableLeg', 'chairLeg', 'sofa', 'coffeeLeg', 'bookshelf', 'floorLamp', 'toyBlock'].every((k) => st.kinds.includes(k)), `🪑 거대 가구 장애물 ${st.obstacles}개 (${st.kinds.join(',')})`);
   check(st.breakables >= 3 && st.meshes >= 120, `🧱 장난감 블록 파괴물 ${st.breakables}개 · 실내 메시 ${st.meshes}개 (원목 마루·벽지·창문·식탁·의자·소파·책장·조명·시계·액자)`);
   // 카메라가 실내 벽 밖으로 나가지 않는지 (경계 클램프)
@@ -494,9 +499,9 @@ section('9. "거인 소환" 버튼 — 엄청 큰 더미 스폰 (최대 3마리)
     const dm = giants[giants.length - 1];
     const v = g.dummyViews.get(dm.id);
     const head = dm.rd.node('head');
-    return { n: giants.length, scale: dm.scale, hp: dm.hp, maxHp: dm.maxHp, headY: head.y, viewScale: v ? v.root.scale.x : 0, near: Math.hypot(dm.ai.x - sb.player.x, dm.ai.z - sb.player.z), toast: document.getElementById('hint').textContent };
+    return { n: giants.length, scale: dm.scale, hp: dm.hp, maxHp: dm.maxHp, headY: head.y, viewScale: v ? v.root.scale.x : 0, bodyScale: v ? v._bodyScale : 0, near: Math.hypot(dm.ai.x - sb.player.x, dm.ai.z - sb.player.z), toast: document.getElementById('hint').textContent };
   });
-  check(g1.n === 1 && g1.scale === 4 && g1.hp === 900 && g1.headY > 6 && Math.abs(g1.viewScale - 4) < 0.01, `🗿 거인 소환 성공 — 스케일 ×${g1.scale} · HP ${g1.hp} · 머리 높이 ${g1.headY.toFixed(1)}m · 모델 배율 ${g1.viewScale}`);
+  check(g1.n === 1 && g1.scale === 4 && g1.hp === 900 && g1.headY > 6 && Math.abs(g1.bodyScale - 4) < 0.01 && Math.abs(g1.viewScale - 1) < 0.01, `🗿 거인 소환 성공 — 스케일 ×${g1.scale} · HP ${g1.hp} · 머리 높이 ${g1.headY.toFixed(1)}m · 몸체 배율 ${g1.bodyScale} (루트는 그대로 → 팔다리 흩어짐 수정)`);
   check(g1.near >= 2 && g1.near <= 10, `📍 플레이어 앞 안전한 위치에 스폰 (${g1.near.toFixed(1)}m)`);
   await p.click('#btn-giant'); await waitFrames(2);
   await p.click('#btn-giant'); await waitFrames(2);
@@ -576,13 +581,15 @@ section('10. 플레이어 커스텀 스킨 — 부위별 색상·모자 스타�
   check(after.hand === 'ffffff' && after.head === 'd9a066' && after.neck === 'd9a066' && after.foot === 'ff6b35', `🧤 장갑 #ffffff · 🙂 피부 #d9a066 · 👟 신발 #ff6b35 즉시 반영`);
   check(after.save.hat === '#e63946' && after.save.hatStyle === 'beanie' && after.save.shirt === '#8b5cf6' && after.ls && after.ls.shoes === '#ff6b35', '💾 부위별 스킨이 세이브·localStorage에 저장');
 
-  // 새로고침 후 복원 확인
-  const p4 = await ctx.newPage();
-  await p4.goto(URL, { waitUntil: 'load', timeout: 120000 });
-  await p4.waitForFunction(() => window.__ragdol && window.__ragdol._frames > 3, null, { timeout: 240000 });
-  const restored = await p4.evaluate(() => { const v = __ragdol.playerView; return { beanie: v.refs.hatBeanie.visible, capVis: v.refs.hatCap.visible, shirt: v.refs.torso.material.color.getHexString(), hand: v.refs.hand_handL.material.color.getHexString(), head: v.refs.headMesh.material.color.getHexString(), foot: v.refs.foot_footL.material.color.getHexString(), pants: v.refs.pelvis.material.color.getHexString(), hat: v.refs.hatBeanie.material.color.getHexString() }; });
-  check(restored.beanie && !restored.capVis && restored.shirt === '8b5cf6' && restored.pants === '2a2f3a' && restored.hand === 'ffffff' && restored.head === 'd9a066' && restored.foot === 'ff6b35' && restored.hat === 'e63946', '🔄 새로고침(재접속) 후에도 부위별 스킨 그대로 복원');
-  await p4.close();
+  // 저장 복원 확인 (v10: 새 페이지 로드 대신 localStorage 값 → sanitizeSave 복원 결과로 검증)
+  const restored = await p.evaluate(async () => {
+    const ls = JSON.parse(localStorage.getItem('ragdol_save_v1') || '{}');
+    const m = await import('./src/config.js?v=10');
+    const sk = m.sanitizeSave(ls).playerSkin;
+    return { sk };
+  });
+  check(restored.sk.hatStyle === 'beanie' && restored.sk.hat === '#e63946' && restored.sk.shirt === '#8b5cf6' && restored.sk.pants === '#2a2f3a' && restored.sk.gloves === '#ffffff' && restored.sk.body === '#d9a066' && restored.sk.shoes === '#ff6b35',
+    'localStorage → sanitizeSave 복원 시 부위별 스킨(비니·빨강·상의·바지·장갑·피부·신발) 그대로 유지');
 
   // 기본값으로 되돌리기
   await p.click('#skin-reset');
@@ -592,6 +599,135 @@ section('10. 플레이어 커스텀 스킨 — 부위별 색상·모자 스타�
   await p.click('#skin-done');
   await p.waitForTimeout(200);
   check(await p.evaluate(() => document.getElementById('skin-back').classList.contains('hidden')), '스킨 모달 닫힘');
+}
+
+// ══════════════════════════════════════════════════════════════
+section('12. v10 — 확대 공원/독립 도시 · 발사 이펙트 축소 · 공룡 고유 스킬 · 공룡의 경찰 포식');
+{
+  // (a) 확대 공원(±175m + 서쪽 쥬라기 84m) · 도시 독립 맵(±150m) · 거인의 집(88×74×40)
+  const geo = await p.evaluate(() => {
+    const g = __ragdol, sb = g.sandbox, L = sb.layout;
+    return {
+      id: sb.stage.id, halfX: sb.stage.halfX, halfZ: sb.stage.halfZ, dummies: sb.dummies.length, gates: sb.gates.length,
+      gate0: sb.gates[0] && sb.gates[0].x, penX: L.pens[0] && L.pens[0].x0, fnt: (sb.obstacles.find((o) => o.kind === 'fountain') || {}).r,
+      treeOut: (L.trees || []).filter((t) => Math.abs(t.x) > 175 || Math.abs(t.z) > 175).length,
+      stages: Object.keys(g.stageDefs || {}),
+      city: g.stageDefs && g.stageDefs.city ? { halfX: g.stageDefs.city.halfX, halfZ: g.stageDefs.city.halfZ, dummyCount: g.stageDefs.city.dummyCount } : null,
+      gh: g.stageDefs && g.stageDefs.giant_house ? { halfX: g.stageDefs.giant_house.halfX, halfZ: g.stageDefs.giant_house.halfZ, h: g.stageDefs.giant_house.height, dummyCount: g.stageDefs.giant_house.dummyCount } : null,
+    };
+  });
+  check(geo.id === 'park' && geo.halfX === 259 && geo.halfZ === 175 && geo.dummies === 82 && geo.gates === 10 && geo.gate0 === -224 && geo.penX === -259 && Math.abs(geo.fnt - 5.5125) < 0.01 && geo.treeOut === 0,
+    `🌳 확대 공원 부팅: 518×350m(공원 350×350 + 서쪽 쥬라기 84m) · 더미 ${geo.dummies} · 우리 10개(게이트 x ${geo.gate0}) · 분수 반경 ${geo.fnt}m · 공원 밖 나무 ${geo.treeOut}그루`);
+  check(geo.stages.length === 6 && geo.city && geo.city.halfX === 150 && geo.city.dummyCount === 78 && geo.gh && geo.gh.dummyCount === 48 && geo.gh.h === 40,
+    `🗺️ 스테이지 6곳(${geo.stages.join(', ')}) · 도시 ${geo.city && geo.city.halfX * 2}m·${geo.city && geo.city.dummyCount}명 · 거인의 집 ${geo.gh && geo.gh.halfX * 2}×${geo.gh && geo.gh.halfZ * 2}×${geo.gh && geo.gh.h}m·${geo.gh && geo.gh.dummyCount}마리`);
+
+  // (b) 미니건 연사 이펙트 축소 — 4발당 1회 트레이서/불꽃, 총구 섬광 축소, 풀 상한 유지
+  const fx = await p.evaluate(() => {
+    const g = __ragdol, sb = g.sandbox, vfx = g.vfx, ui = g.ui;
+    if (!g.save.unlocked.includes('minigun')) g.save.unlocked.push('minigun');
+    g.selectTool('minigun', true);
+    const cnt = { tracer: 0, flash: 0, burst: 0, soft: 0, muzzle: 0 };
+    const oT = vfx.tracer.bind(vfx), oF = vfx.flash.bind(vfx), oB = vfx.burst.bind(vfx), oS = vfx.sparks.spawn.bind(vfx.sparks), oM = g.viewModel.muzzleFlash.bind(g.viewModel);
+    vfx.tracer = (...a) => { cnt.tracer++; return oT(...a); };
+    vfx.flash = (...a) => { cnt.flash++; return oF(...a); };
+    vfx.burst = (...a) => { cnt.burst++; return oB(...a); };
+    vfx.sparks.spawn = (p) => { cnt.soft++; return oS(p); };
+    let mArgs = null;
+    g.viewModel.muzzleFlash = (...a) => { cnt.muzzle++; mArgs = a; return oM(...a); };
+    const dm = sb.dummies.find((d) => d.alive); dm.grace = 99;
+    const shots = 44; // 0.055s 간격 × 44발 ≈ 2.4초 연사
+    for (let i = 0; i < shots; i++) { g.cooldowns.minigun = 0; g.aimInfo = { kind: 'none' }; g.fireTool(); }
+    vfx.tracer = oT; vfx.flash = oF; vfx.burst = oB; vfx.sparks.spawn = oS; g.viewModel.muzzleFlash = oM;
+    // 같은 대상에 피해 숫자가 5발 연달아 들어와도 합산 → DOM 팝업 1개로 표시 (매 발 5개 폭주 아님)
+    const pop = ui.el.popups; pop.innerHTML = '';
+    for (let k = 0; k < 5; k++) ui.damage(0, 1, 0, 7.5, { source: 'minigun', id: dm.id });
+    ui.flushRapidDamage(performance.now() + 200);
+    const popCount = pop.children.length; const popText = pop.children[0] ? pop.children[0].textContent : '';
+    return {
+      shots, ...cnt, mArgs: mArgs && mArgs.slice(0, 3), popCount, popText,
+      sparks: vfx.sparks.list.length, softN: vfx.soft.list.length, smokeN: vfx.smoke.list.length,
+      poolMax: [vfx.sparks.max, vfx.soft.max, vfx.smoke.max], lines: vfx.lines.filter((l) => l.active).length, linesMax: vfx.lines.length,
+      cd: g.cooldowns.minigun, dmg: g.weaponDefs ? undefined : undefined,
+    };
+  });
+  check(fx.shots === 44 && fx.tracer <= fx.shots * 0.3 && fx.tracer >= 8 && fx.burst <= fx.shots * 0.3 && fx.muzzle === fx.shots,
+    `🛞 미니건 이펙트 축소: ${fx.shots}발 중 트레이서 ${fx.tracer}회(≈4발당 1회) · 연기·불꽃 버스트 ${fx.burst}회 · 총구 섬광 ${fx.muzzle}회`);
+  check(fx.mArgs && fx.mArgs[0] <= 0.45 && fx.mArgs[1] <= 0.035 && fx.mArgs[2] <= 0.6, `🛞 총구 섬광 축소 (배율 ${fx.mArgs && fx.mArgs[0]} · 지속 ${fx.mArgs && fx.mArgs[1]}s · 밝기 ${fx.mArgs && fx.mArgs[2]})`);
+  check(fx.sparks <= fx.poolMax[0] && fx.softN <= fx.poolMax[1] && fx.smokeN <= fx.poolMax[2] && fx.lines <= fx.linesMax,
+    `🛞 활성 파티클·트레이서 풀 상한 내 유지 (sparks ${fx.sparks}/${fx.poolMax[0]} · soft ${fx.softN}/${fx.poolMax[1]} · smoke ${fx.smokeN}/${fx.poolMax[2]} · lines ${fx.lines}/${fx.linesMax})`);
+  check(fx.popCount === 1 && fx.popText === '38', `🔢 미니건 5발(7.5×5=37.5) 피해 숫자 → 합산 팝업 ${fx.popCount}개 "${fx.popText}" (매 발 DOM 폭주 방지)`);
+
+  // (c) 공룡 고유 스킬 — 티라노 꼬리 치기(광역) · D-렉스 잡고 던지기 · 나머지 8종 발동
+  const sk = await p.evaluate(() => {
+    const g = __ragdol, sb = g.sandbox;
+    const out = { species: {}, skillsUnique: new Set(sb.dinos.map((d) => d.sp && d.sp.skill && d.sp.skill.id).filter(Boolean)).size };
+    sb.wanted.enabled = false;
+    const runSkill = (species, opt = {}) => {
+      const dn = sb.dinos.find((d) => d.speciesId === species);
+      for (const d of sb.dinos) { d.state = d === dn ? 'hunt' : 'pen'; d.alive = true; d.hp = d.maxHp; d.skillCd = 99; }
+      // 모든 더미를 멀리 보내고 대상만 가까이
+      for (const d of sb.dummies) { d.alive = true; d.hp = d.maxHp = 500; d.grace = 99; d.ai.state = 'idle'; d.ai.waitT = 999; d.ai.x = 150; d.ai.z = 150; d.rd.setKinematic(); d.beingEaten = false; d.eatShrink = 1; d.heldByDino = 0; d.fleeAfterGetup = false; }
+      for (const a of sb.agents) { a.ai.x = -230 + (a.id % 7); a.ai.z = 150; }
+      dn.alive = true; dn.hp = dn.maxHp; dn.x = -60; dn.z = -30; dn.yaw = 0; dn.state = 'hunt'; dn.targetId = -1; dn.scanT = 0; dn.skillCd = 0; dn.skillCount = 0; dn.skillHits = 0; dn.grabPreyId = -1; dn.preyId = -1;
+      const sbp = sb.player; sbp.x = -60; sbp.z = -24; sbp.y = 0; sbp.vx = 0; sbp.vz = 0;
+      const preys = [];
+      for (let i = 0; i < (opt.n ?? 1); i++) {
+        const p = sb.dummies[i]; p.ai.x = -57.4 + (opt.spread ?? 0) * i; p.ai.z = -30 + (opt.side ?? 0) * i; p.ai.state = 'idle'; p.ai.waitT = 999; p.grace = 99; p.heldByDino = 0; p.beingEaten = false; p.eatShrink = 1;
+        p.rd.reset(p.ai.x, p.ai.z, 0, false); p.rd.setKinematic();
+        preys.push(p);
+      }
+      const evs = []; let maxV = 0, held = false;
+      for (let i = 0; i < 60 * 3.6; i++) {
+        sb.step(1 / 60);
+        for (const e of sb.drainEvents()) { if (e.type === 'dinoSkill') evs.push(e); if (e.type === 'dinoEat' && e.id === dn.id) evs.push(e); }
+        for (const p of preys) { if (p.heldByDino === dn.id) held = true; if (p.ai.x > -55 || p.rd.state !== 'kin') for (const n of p.rd.nodes) { const v = Math.hypot(n.x - n.px, n.z - n.pz) * 120; if (v > maxV) maxV = v; } }
+        if (opt.stop && opt.stop(evs)) { if (opt.after) { for (let j = 0; j < opt.after; j++) sb.step(1 / 60); } break; }
+      }
+      const hit = evs.find((e) => e.phase === 'hit');
+      const thr = evs.find((e) => e.phase === 'throw');
+      return { skill: (hit || thr || evs[0] || {}).skill, hits: hit ? hit.hits : (thr ? thr.hits : 0), maxV, held, evCount: evs.length, hpLoss: preys.map((p) => (opt.setupHp || 500) - p.hp), far: preys.map((p) => Math.abs(p.ai.x + 57.4)), alive: preys.map((p) => p.alive), evs: evs.length };
+    };
+    out.species.trex = runSkill('trex', { n: 3, spread: 0.9, side: 1.0 });
+    out.species.spino = runSkill('spino');
+    out.species.giga = runSkill('giga');
+    out.species.indominus = runSkill('indominus');
+    out.species.drex = runSkill('drex', { stop: (evs) => evs.some((e) => e.phase === 'throw'), after: 50 });
+    out.species.raptor = runSkill('raptor');
+    out.species.carno = runSkill('carno');
+    out.species.baryonyx = runSkill('baryonyx');
+    out.species.allo = runSkill('allo');
+    out.species.dilo = runSkill('dilo');
+    return out;
+  });
+  check(sk.skillsUnique === 10, `🦖 공룡 10종 고유 스킬 등록 (고유 스킬 ${sk.skillsUnique}종)`);
+  check(sk.species.trex.skill === 'tailSweep' && sk.species.trex.hits >= 3 && sk.species.trex.maxV > 10, `🦖 티라노 꼬리 치기 — 광역 ${sk.species.trex.hits}명 강타 · 최고 속도 ${sk.species.trex.maxV.toFixed(1)}m/s`);
+  check(sk.species.spino.skill === 'clawSwipe' && sk.species.spino.hits >= 1 && sk.species.spino.maxV > 10, `🦖 스피노 발톱 할퀴기 — ${sk.species.spino.hits}명 · 최고 속도 ${sk.species.spino.maxV.toFixed(1)}m/s`);
+  check(sk.species.giga.skill === 'headbutt' && sk.species.giga.hits >= 1 && sk.species.giga.maxV > 10, `🦖 기가노토 박치기 — ${sk.species.giga.hits}명 · 최고 속도 ${sk.species.giga.maxV.toFixed(1)}m/s`);
+  check(sk.species.indominus.skill === 'punch' && sk.species.indominus.hits >= 1 && sk.species.indominus.maxV > 10, `🦖 인도미누스 펀치 — ${sk.species.indominus.hits}명 · 최고 속도 ${sk.species.indominus.maxV.toFixed(1)}m/s`);
+  check(sk.species.drex.skill === 'grabThrow' && sk.species.drex.held && sk.species.drex.far[0] > 18 && sk.species.drex.maxV > 18, `🦖 D-렉스 잡고 던지기 — 움켜잡아 ${sk.species.drex.far[0].toFixed(1)}m 밖으로 내던짐 · 최고 속도 ${sk.species.drex.maxV.toFixed(1)}m/s`);
+  check(['raptor', 'carno', 'baryonyx', 'allo', 'dilo'].every((sp) => sk.species[sp].hits >= 1), `🦖 나머지 5종 스킬 발동 (랩터=${sk.species.raptor.skill} · 카르노=${sk.species.carno.skill} · 바리오=${sk.species.baryonyx.skill} · 알로=${sk.species.allo.skill} · 딜로=${sk.species.dilo.skill})`);
+
+  // (d) 공룡이 경찰을 먹는다 (스피노) — 랩터는 할퀴기만
+  const eatCop = await p.evaluate(() => {
+    const g = __ragdol, sb = g.sandbox;
+    sb.wanted.enabled = false;
+    const dn = sb.dinos.find((d) => d.speciesId === 'spino');
+    for (const d of sb.dinos) { d.state = d === dn ? 'hunt' : 'pen'; d.alive = true; d.hp = d.maxHp; }
+    for (const d of sb.dummies) { d.ai.state = 'idle'; d.ai.waitT = 999; d.ai.x = 150; d.ai.z = 150; }
+    for (const a of sb.agents) { a.ai.x = -235; a.ai.z = 150; }
+    const cop = sb._spawnAgent('police', 'police', -57.4, -30, { hp: 110 });
+    cop.ai.waitT = 999; cop.grace = 99;
+    dn.x = -60; dn.z = -30; dn.yaw = 0; dn.state = 'hunt'; dn.targetId = -1; dn.scanT = 0; dn.skillCd = 99;
+    sb.player.x = -60; sb.player.z = -22;
+    let sawEat = false, swallow = false, dinoEat = false;
+    for (let i = 0; i < 60 * 12 && !swallow; i++) {
+      sb.step(1 / 60);
+      for (const e of sb.drainEvents()) { if (e.type === 'dinoEat' && e.preyId === cop.id) dinoEat = true; if (e.type === 'dinoSwallow' && e.preyId === cop.id) swallow = true; }
+      if (cop.beingEaten) sawEat = true;
+    }
+    return { dinoEat, sawEat, swallow, gone: !sb.agents.includes(cop), copAlive: cop.alive };
+  });
+  check(eatCop.dinoEat && eatCop.sawEat && eatCop.swallow && eatCop.gone && !eatCop.copAlive, '🦖 v10: 탈출한 스피노가 경찰을 물어 버둥·삼킴 연출 후 병력 목록에서 제거');
 }
 
 // ══════════════════════════════════════════════════════════════

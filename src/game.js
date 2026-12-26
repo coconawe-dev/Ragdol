@@ -5,15 +5,15 @@ import {
   buyWeapon, buySkin, selectSkin, selectStage, comboMult, PART_LABEL, PLAYER, DISASTERS,
   equipWeapon, unequipWeapon, isRangedWeapon, SLOT_COUNT, CAMERA_PITCH, DINO_SPECIES,
   isGunWeapon, isScaryWeapon, isDroppableWeapon, GIANT, sanitizePlayerSkin, defaultPlayerSkin,
-} from './config.js?v=9';
-import { Sandbox } from './combat.js?v=9';
-import { Ragdoll, clamp, lerp } from './physics.js?v=9';
-import { AudioEngine } from './audio.js?v=9';
-import { Vfx, makeLightningPoints } from './effects.js?v=9';
-import { DummyView, ViewModel, HandTool, LionView, DinoView, HeliView, applyHeroLook, buildSingleToolModel, setDinoHp } from './models.js?v=9';
-import { buildStage, buildStageEnvironment } from './stages.js?v=9';
-import { writeHumanPose, lerpAngle } from './humanoid.js?v=9';
-import { Party, normalizeRoomCode, isValidRoomCode } from './party.js?v=9';
+} from './config.js?v=10';
+import { Sandbox } from './combat.js?v=10';
+import { Ragdoll, clamp, lerp } from './physics.js?v=10';
+import { AudioEngine } from './audio.js?v=10';
+import { Vfx, makeLightningPoints } from './effects.js?v=10';
+import { DummyView, ViewModel, HandTool, LionView, DinoView, HeliView, applyHeroLook, buildSingleToolModel, setDinoHp } from './models.js?v=10';
+import { buildStage, buildStageEnvironment } from './stages.js?v=10';
+import { writeHumanPose, lerpAngle } from './humanoid.js?v=10';
+import { Party, normalizeRoomCode, isValidRoomCode } from './party.js?v=10';
 
 const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3();
 const _camEuler = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -1486,6 +1486,8 @@ export class Game {
     if (!w || w.kind === 'grab' || w.kind === 'beam') return;
     if (this.cooldowns[w.id] > 0) return;
     this.cooldowns[w.id] = w.cooldown || 0.1;
+    // v10: 발사 이펙트 축소 — 무기별 발사 순번(연사 총기의 트레이서·섬광·연기·스파크를 몇 발에 한 번만 낼지 결정)
+    const seq = ((this._shotSeq || (this._shotSeq = {}))[w.id] = ((this._shotSeq && this._shotSeq[w.id]) || 0) + 1);
     this.playerFacing = this.camFaceYaw();
     const aim = this.aimInfo || this.computeAim();
     const pl = this.sandbox.player;
@@ -1587,12 +1589,15 @@ export class Game {
         const spread = this.adsSpreadFor(w);
         this._netAct({ k: 'hitscan', tool: w.id, ox: muzzle.x, oy: muzzle.y, oz: muzzle.z, dx: dir.x, dy: dir.y, dz: dir.z, spread });
         const res = this.sandbox.hitscanShot(muzzle, dir, w, { spread });
-        for (const end of res.tracers) vfx.tracer(muzzle, end, 0xffefb8, 0.055, 1);
-        vfx.flash(muzzle, { star: true, color: 0xffe6ac, from: 0.28, to: 1.15, dur: 0.07 });
-        vfx.burst(muzzle, { count: 3, speed: 2.2, c0: [0.86, 0.86, 0.88], c1: [0.62, 0.62, 0.66], life: 0.4, size: 0.14, sizeEnd: 0.5, gravity: -0.5, drag: 2.6, alpha: 0.3, pool: 'smoke', jitter: 0.05 });
-        vfx.sparks.spawn({ x: muzzle.x, y: muzzle.y, z: muzzle.z, vx: 0, vy: 0, vz: 0, life: 0.05, s0: 0.5, s1: 0.18, c0: [1, 0.86, 0.5], c1: [1, 0.5, 0.15], gravity: 0, drag: 0, pool: 'soft', alpha: 0.9 });
-        vfx.debrisBurst(muzzle, { count: 1, speed: 3.0, colors: [0xd9a441], size: 0.05, life: 1.3, up: 2.0, spread: 0.45, gravity: 18, bounce: 0.45 });
-        vmf.muzzleFlash(1.05);
+        // v10: 이펙트 축소 — 2발당 1회만 트레이서·섬광·연기 (은은하게)
+        if (seq % 2 === 0) {
+          for (const end of res.tracers) vfx.tracer(muzzle, end, 0xffefb8, 0.045, 0.8);
+          vfx.flash(muzzle, { star: true, color: 0xffe6ac, from: 0.16, to: 0.62, dur: 0.05 });
+          if (seq % 4 === 0) vfx.burst(muzzle, { count: 2, speed: 2.0, c0: [0.86, 0.86, 0.88], c1: [0.62, 0.62, 0.66], life: 0.32, size: 0.11, sizeEnd: 0.4, gravity: -0.5, drag: 2.6, alpha: 0.22, pool: 'smoke', jitter: 0.05 });
+          vfx.sparks.spawn({ x: muzzle.x, y: muzzle.y, z: muzzle.z, vx: 0, vy: 0, vz: 0, life: 0.04, s0: 0.3, s1: 0.12, c0: [1, 0.86, 0.5], c1: [1, 0.5, 0.15], gravity: 0, drag: 0, pool: 'soft', alpha: 0.6 });
+        }
+        if (seq % 3 === 0) vfx.debrisBurst(muzzle, { count: 1, speed: 3.0, colors: [0xd9a441], size: 0.045, life: 1.2, up: 2.0, spread: 0.45, gravity: 18, bounce: 0.45 });
+        vmf.muzzleFlash(0.68, 0.045, 0.72);
         if (adsOn) { this.addAdsRecoil(w); this.addShake(w.shake * 0.4); this.hitstop = Math.max(this.hitstop, w.hitstop); this.fovKick = Math.max(this.fovKick, w.fov * 0.18); }
         else { this.addShake(w.shake); this.hitstop = Math.max(this.hitstop, w.hitstop); this.fovKick = Math.max(this.fovKick, w.fov); }
         if (res.hits.length === 0) { this.impactAtAim(aim, 0.4, [1, 85, 0.5], false); if (aim.kind === 'breakable' || aim.kind === 'obstacle' || aim.kind === 'ground') au.bulletHit({ power: 0.3 }); }
@@ -1651,11 +1656,14 @@ export class Game {
         const spread = this.adsSpreadFor(w);
         this._netAct({ k: 'hitscan', tool: w.id, ox: muzzle.x, oy: muzzle.y, oz: muzzle.z, dx: dir.x, dy: dir.y, dz: dir.z, spread });
         const res = this.sandbox.hitscanShot(muzzle, dir, w, { spread });
-        for (const end of res.tracers) vfx.tracer(muzzle, end, 0xffe7ad, 0.038, 0.75);
-        vfx.flash(muzzle, { star: true, color: 0xffe2a0, from: 0.2, to: 0.8, dur: 0.05 });
-        vfx.sparks.spawn({ x: muzzle.x, y: muzzle.y, z: muzzle.z, vx: 0, vy: 0, vz: 0, life: 0.04, s0: 0.4, s1: 0.14, c0: [1, 0.86, 0.5], c1: [1, 0.5, 0.15], gravity: 0, drag: 0, pool: 'soft', alpha: 0.85 });
-        if (res.hits.length === 0 && aim.kind !== 'none') { if (Math.random() < 0.5) this.impactAtAim(aim, 0.26, [1, 0.88, 0.55], false); }
-        vmf.muzzleFlash(0.72);
+        // v10: 이펙트 축소 — 2발당 1회만 트레이서·섬광·불꽃
+        if (seq % 2 === 0) {
+          for (const end of res.tracers) vfx.tracer(muzzle, end, 0xffe7ad, 0.03, 0.55);
+          vfx.flash(muzzle, { star: true, color: 0xffe2a0, from: 0.11, to: 0.42, dur: 0.038 });
+          vfx.sparks.spawn({ x: muzzle.x, y: muzzle.y, z: muzzle.z, vx: 0, vy: 0, vz: 0, life: 0.03, s0: 0.26, s1: 0.1, c0: [1, 0.86, 0.5], c1: [1, 0.5, 0.15], gravity: 0, drag: 0, pool: 'soft', alpha: 0.6 });
+        }
+        if (res.hits.length === 0 && aim.kind !== 'none') { if (seq % 4 === 0) this.impactAtAim(aim, 0.2, [1, 0.88, 0.55], false); }
+        vmf.muzzleFlash(0.46, 0.032, 0.62);
         if (adsOn) { this.addAdsRecoil(w); this.addShake(w.shake * 0.5); } else { this.addShake(w.shake); this.fovKick = Math.max(this.fovKick, w.fov); }
         this.hitstop = Math.max(this.hitstop, w.hitstop);
         if (res.hits.length === 0 && (aim.kind === 'breakable' || aim.kind === 'obstacle' || aim.kind === 'ground') && Math.random() < 0.35) au.bulletHit({ power: 0.18 });
@@ -1673,11 +1681,17 @@ export class Game {
         const spread = this.adsSpreadFor(w);
         this._netAct({ k: 'hitscan', tool: w.id, ox: muzzle.x, oy: muzzle.y, oz: muzzle.z, dx: dir.x, dy: dir.y, dz: dir.z, spread });
         const res = this.sandbox.hitscanShot(muzzle, dir, w, { spread });
-        for (const end of res.tracers) vfx.tracer(muzzle, end, 0xffd98a, 0.045, 0.9);
-        vfx.flash(muzzle, { star: true, color: 0xffd27a, from: 0.28, to: 1.2, dur: 0.055 });
-        vfx.sparks.spawn({ x: muzzle.x, y: muzzle.y, z: muzzle.z, vx: 0, vy: 0, vz: 0, life: 0.05, s0: 0.55, s1: 0.18, c0: [1, 0.85, 0.5], c1: [1, 0.45, 0.12], gravity: 0, drag: 0, pool: 'soft', alpha: 0.9 });
-        if (res.hits.length === 0 && aim.kind !== 'none' && Math.random() < 0.55) this.impactAtAim(aim, 0.3, [1, 0.86, 0.5], false);
-        vmf.muzzleFlash(0.95);
+        // v10: 미니건 발사 이펙트 축소 — 4발당 1회만 트레이서·섬광·불꽃·연기, 2발당 1회는 아주 작은 섬광만
+        if (seq % 4 === 0) {
+          for (const end of res.tracers) vfx.tracer(muzzle, end, 0xffd98a, 0.032, 0.55);
+          vfx.flash(muzzle, { star: true, color: 0xffd27a, from: 0.14, to: 0.52, dur: 0.038 });
+          vfx.sparks.spawn({ x: muzzle.x, y: muzzle.y, z: muzzle.z, vx: 0, vy: 0, vz: 0, life: 0.03, s0: 0.28, s1: 0.1, c0: [1, 0.85, 0.5], c1: [1, 0.45, 0.12], gravity: 0, drag: 0, pool: 'soft', alpha: 0.6 });
+          vfx.burst(muzzle, { count: 1, speed: 1.8, spread: 0.5, dir, c0: [0.86, 0.86, 0.88], c1: [0.64, 0.64, 0.68], life: 0.3, size: 0.1, sizeEnd: 0.36, gravity: -0.5, drag: 2.6, alpha: 0.2, pool: 'smoke', jitter: 0.05 });
+        } else if (seq % 2 === 0) {
+          vfx.flash(muzzle, { star: true, color: 0xffd27a, from: 0.06, to: 0.24, dur: 0.028 });
+        }
+        if (res.hits.length === 0 && aim.kind !== 'none' && seq % 4 === 0) this.impactAtAim(aim, 0.24, [1, 0.86, 0.5], false);
+        vmf.muzzleFlash(0.38, 0.028, 0.5);
         if (adsOn) { this.addAdsRecoil(w); this.addShake(w.shake * 0.55); } else { this.addShake(w.shake); this.fovKick = Math.max(this.fovKick, w.fov); }
         this.hitstop = Math.max(this.hitstop, w.hitstop);
         break;
@@ -2369,11 +2383,11 @@ export class Game {
             vfx.impact({ x: ev.x, y: ev.y, z: ev.z }, { x: ev.dx, y: ev.dy + 0.25, z: ev.dz }, { power, palette: fx.palette, debrisColors: fx.debrisColors });
           }
           if (!['burn', 'flame', 'taser', 'freeze', 'dot', 'shove'].includes(src)) {
-            ui.damage(ev.x, ev.y + 0.18, ev.z, ev.dealt, { crit: ev.crit, part: ev.part, source: src });
+            ui.damage(ev.x, ev.y + 0.18, ev.z, ev.dealt, { crit: ev.crit, part: ev.part, source: src, id: ev.id });
             if (ev.crit) { this.hitstop = Math.max(this.hitstop, 0.05); this.addShake(0.25); }
             if (src === 'collision') au.thud(12 + ev.dealt);
           } else if (ev.dealt >= 1.5) {
-            ui.damage(ev.x, ev.y + 0.25, ev.z, ev.dealt, { crit: false, part: ev.part, source: src });
+            ui.damage(ev.x, ev.y + 0.25, ev.z, ev.dealt, { crit: false, part: ev.part, source: src, id: ev.id });
           }
           // 총기 적중음 (샷건·AR·레일건·저격총) — 저~중음 묵직한 타격음, 산탄이 동시에 맞아도 게이트로 한 번만
           if (ev.dealt > 0 && (src === 'gun' || src === 'ar' || src === 'railgun' || src === 'sniper' || src === 'smg' || src === 'minigun')) {
@@ -2659,6 +2673,35 @@ export class Game {
           }
           break;
         }
+        // v10: 공룡 종별 고유 스킬 — 충격파 링·먼지·불똥 + 묵직한 저음 효과음 (고음 띵 금지)
+        case 'dinoSkill': {
+          const sc = ev.scale || 1;
+          const col = ev.sound === 'tail' ? 0xffd27a : ev.sound === 'claw' ? 0xffb48a : ev.sound === 'punch' ? 0xff9a7a : 0xffe0a8;
+          if (ev.phase === 'start') {
+            if (ev.skill === 'grabThrow' && au._gate && au._gate('dinoSkillStart', 200)) {
+              au._tone({ type: 'sawtooth', freq: 74, freqTo: 36, dur: 0.5, gain: 0.36, lp: 300 });
+              au._noise({ type: 'lowpass', freq: 300, freqTo: 80, dur: 0.4, gain: 0.34 });
+            }
+            // 움켜잡힌 대상이 있으면 그 자리에서 잡히는 먼지
+            if (ev.preyId >= 0) vfx.ring({ x: ev.x + Math.sin(ev.yaw) * 2.2 * sc, y: 0.08, z: ev.z + Math.cos(ev.yaw) * 2.2 * sc }, { floor: true, color: 0xffd9a0, from: 0.2, to: 1.6 * sc, dur: 0.35 });
+            break;
+          }
+          const p = { x: ev.x, y: 0.7 * sc, z: ev.z };
+          const reach = Math.max(2.4, (ev.range || 4.5) * 0.88);
+          vfx.ring({ x: ev.x, y: 0.08, z: ev.z }, { floor: true, color: col, from: 0.3, to: reach, dur: 0.5, ease: 2.2 });
+          vfx.burst(p, { count: 12, speed: 3.6 + sc, c0: [0.86, 0.82, 0.74], c1: [0.62, 0.58, 0.52], life: 0.55, size: 0.3, sizeEnd: 1.15, gravity: -0.4, drag: 2.2, alpha: 0.34, pool: 'smoke', jitter: 0.5 });
+          vfx.burst(p, { count: 12, speed: 8 + 2 * sc, c0: [1, 0.86, 0.5], c1: [1, 0.45, 0.12], life: 0.32, size: 0.08, sizeEnd: 0.01, gravity: 7, drag: 2.2, pool: 'sparks', jitter: 0.3 });
+          this.addShake(Math.min(0.8, 0.28 + 0.16 * sc));
+          if ((ev.hits || 0) > 0) this.hitstop = Math.max(this.hitstop, 0.035);
+          if (au._gate && au._gate('dinoSkill', 140)) {
+            const g = Math.min(0.62, 0.34 + 0.16 * sc);
+            if (ev.sound === 'tail') { au._noise({ type: 'lowpass', freq: 200, freqTo: 60, dur: 0.42, gain: g }); au._tone({ type: 'sine', freq: 66, freqTo: 30, dur: 0.4, gain: g * 0.9 }); }
+            else if (ev.sound === 'claw') { au._noise({ type: 'bandpass', freq: 1400, freqTo: 260, q: 0.8, dur: 0.2, gain: g * 0.7 }); au._tone({ type: 'sine', freq: 96, freqTo: 36, dur: 0.34, gain: g }); }
+            else if (ev.sound === 'ram') { au._tone({ type: 'sine', freq: 84, freqTo: 28, dur: 0.36, gain: g }); au._noise({ type: 'lowpass', freq: 480, freqTo: 90, dur: 0.3, gain: g * 0.85 }); }
+            else { au._tone({ type: 'sine', freq: 110, freqTo: 32, dur: 0.34, gain: g }); au._tone({ type: 'square', freq: 62, freqTo: 34, dur: 0.16, gain: g * 0.3, lp: 320 }); au._noise({ type: 'lowpass', freq: 520, freqTo: 110, dur: 0.22, gain: g * 0.7 }); }
+          }
+          break;
+        }
         case 'doctorCalled': ui.infoPopup(ev.x, 1.7, ev.z, '👨‍⚕️ 의사 출동!', 'info'); break;
         // ═══════════ v9: 총 버리기 · 더미 총격 · 공룡 HP/피격/사망 · 랩터 할퀴기 · 거인 · 난투 ═══════════
         case 'weaponDrop': {
@@ -2694,7 +2737,7 @@ export class Game {
           const src = ev.source || 'hit';
           if (!['burn', 'flame', 'taser', 'freeze'].includes(src)) {
             vfx.impact(p, { x: 0, y: 0.25, z: 1 }, { power: 0.95, palette: [0.86, 0.36, 0.22], debris: true, debrisColors: [0x7a4a32, 0xa86a4a, 0x4a2c1e] });
-            ui.damage(p.x, p.y + 0.5, p.z, ev.dealt, { crit: ev.crit, source: src });
+            ui.damage(p.x, p.y + 0.5, p.z, ev.dealt, { crit: ev.crit, source: src, id: 'd' + ev.id });
           }
           if (['gun', 'ar', 'railgun', 'sniper', 'smg', 'minigun', 'dummyGun'].includes(src)) au.bulletHit({ power: src === 'sniper' ? 1.0 : 0.55 });
           else if (au._gate && au._gate('dinoHurt', 110)) au.thud(9);
@@ -2993,7 +3036,9 @@ export class Game {
       // v9: 거인 더미 — 모델 전체를 배율만큼 키운다 (중심 기준 스케일). 먹히는 중인 더미는 입 안으로 빨려 들어가며 작아진다
       if (dm.isGiant) {
         const sc = dm.scale || 1; const ccg = dm.rd.center();
-        view.root.scale.setScalar(sc); view.root.position.set(ccg.x * (1 - sc), 0, ccg.z * (1 - sc));
+        // v10: 거인은 노드 위치 그대로 두고 메시만 ×sc (root 를 키우면 팔다리가 공중에 흩어져 보이던 문제 수정)
+        view.root.scale.setScalar(1); view.root.position.set(0, 0, 0);
+        view.setBodyScale(sc);
         if (dm.ai.moveAmt > 0) {
           const step = Math.floor(dm.ai.phase / Math.PI);
           if (dm.lastStepPhase !== step) {
@@ -3010,10 +3055,14 @@ export class Game {
           }
         }
       } else if (dm.beingEaten) {
+        view.setBodyScale(1);
         const k = Math.max(0.06, Math.min(1, dm.eatShrink ?? 1)); const cce = dm.rd.center();
         view.root.scale.setScalar(k); view.root.position.set(cce.x * (1 - k), cce.y * (1 - k), cce.z * (1 - k));
-      } else if (view.root.scale.x !== 1 || view.root.position.x !== 0 || view.root.position.y !== 0 || view.root.position.z !== 0) {
-        view.root.scale.setScalar(1); view.root.position.set(0, 0, 0);
+      } else {
+        view.setBodyScale(1);
+        if (view.root.scale.x !== 1 || view.root.position.x !== 0 || view.root.position.y !== 0 || view.root.position.z !== 0) {
+          view.root.scale.setScalar(1); view.root.position.set(0, 0, 0);
+        }
       }
       let face = 'normal';
       if (!dm.alive) face = 'ko';

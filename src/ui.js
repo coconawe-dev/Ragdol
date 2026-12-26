@@ -3,7 +3,7 @@ import {
   WEAPONS, WEAPON_BY_ID, WEAPON_IDS, WEAPON_CATS, SKINS, SKIN_IDS, STAGES, STAGE_IDS,
   PART_ORDER, PART_LABEL, PART_STATE_LABEL, comboMult, SLOT_COUNT, isRangedWeapon, isGunWeapon, isDroppableWeapon,
   PLAYER_SKIN_PARTS, PLAYER_SKIN_PALETTE, HAT_STYLES, defaultPlayerSkin, sanitizePlayerSkin,
-} from './config.js?v=9';
+} from './config.js?v=10';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -53,6 +53,9 @@ export class UI {
     this._modalCtx = null;
     this._pickWeapon = null;
     this._scanOpen = false; this._scanT = 0;
+    // v10: 초고속 연사(미니건·기관단총·돌격소총) 데미지 숫자 DOM 합산 버퍼 — 매 발마다 DOM을 만들지 않고 일정 간격으로 합쳐 한 번만 표시
+    this._dmgAgg = new Map();
+    this._dmgAggLast = 0;
     this.buildToolbar();
     this.bind();
     // 오디오 상태(running/interrupted/suspended)가 바뀌면 음소거 버튼 표시를 갱신한다
@@ -427,6 +430,7 @@ export class UI {
     this._last.comboShown = combo >= 2;
 
     const now = performance.now();
+    this.flushRapidDamage(now);
     const popups = this.el.popups.children;
     for (let i = popups.length - 1; i >= 0; i--) {
       const p = popups[i];
@@ -497,10 +501,26 @@ export class UI {
     el.dataset.t0 = performance.now();
     el.dataset.life = opts.life || 950;
     this.el.popups.appendChild(el);
-    while (this.el.popups.children.length > 40) this.el.popups.firstChild.remove();
+    while (this.el.popups.children.length > 24) this.el.popups.firstChild.remove();
   }
 
-  damage(x, y, z, amount, { crit = false, part = null, source = '' } = {}) {
+  // v10: 연사 무기 데미지 숫자 합산 간격(ms) — 이 무기들의 피해는 대상별로 모았다가 이 간격마다 한 번만 표시
+  static get RAPID_DMG_MS() { return { minigun: 150, smg: 140, ar: 110 }; }
+
+  flushRapidDamage(now) {
+    if (!this._dmgAgg || this._dmgAgg.size === 0) return;
+    if (now - this._dmgAggLast < 40) return;
+    this._dmgAggLast = now;
+    for (const [key, b] of this._dmgAgg) {
+      if (b.sum > 0 && now - b.t0 >= b.ms) {
+        this._popupDamage(b.x, b.y, b.z, b.sum, { crit: false });
+        b.sum = 0; b.t0 = now;
+      }
+      if (b.sum <= 0 && now - b.t0 > 1500) this._dmgAgg.delete(key);
+    }
+  }
+
+  _popupDamage(x, y, z, amount, { crit = false, part = null, source = '' } = {}) {
     const v = amount >= 100 ? amount.toFixed(0) : amount >= 10 ? Math.round(amount) : amount.toFixed(1).replace(/\.0$/, '');
     if (crit) {
       this.popupWorld(x, y, z, `${v}!`, 'crit', { life: 1150 });
@@ -508,6 +528,20 @@ export class UI {
     } else {
       this.popupWorld(x, y, z, `${v}`, 'dmg');
     }
+  }
+
+  damage(x, y, z, amount, { crit = false, part = null, source = '', id = null } = {}) {
+    const ms = UI.RAPID_DMG_MS[source];
+    if (ms && !crit && this.game.sandbox.save.showNumbers !== false) {
+      // 연사 무기: 대상별로 피해를 합산 → 110~150ms마다 한 번만 DOM 숫자 표시 (매 발 DOM 폭주 방지)
+      const key = `${id ?? 'p' + Math.round(x) + '_' + Math.round(z)}:${source}`;
+      const now = performance.now();
+      let b = this._dmgAgg.get(key);
+      if (!b) { b = { sum: 0, x, y, z, t0: now, ms }; this._dmgAgg.set(key, b); if (this._dmgAgg.size > 32) { const first = this._dmgAgg.keys().next().value; if (first !== key) this._dmgAgg.delete(first); } }
+      b.sum += amount; b.x = x; b.y = y; b.z = z; b.ms = ms;
+      return;
+    }
+    this._popupDamage(x, y, z, amount, { crit, part, source });
   }
 
   coinPopup(x, y, z, amount) {
