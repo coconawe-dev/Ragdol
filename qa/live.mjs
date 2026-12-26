@@ -22,7 +22,7 @@ const st = await p.evaluate(() => ({
   hasUi: !!window.__ui, url: location.href, hudAlive: document.getElementById('alive-val').textContent, hasParty: !!document.getElementById('btn-party'), hasScope: !!document.getElementById('scope-overlay'),
   dinos: __ragdol.dinoViews.length, labels: __ragdol.dinoViews.filter((v) => v.nameSprite && v.nameSprite.visible && v.nameSprite.material && v.nameSprite.material.map).length,
   hpBars: __ragdol.dinoViews.filter((v) => v.hpSprite && v.hpSprite.visible && v.hpCanvas).length, dinoHp: __ragdol.sandbox.dinos.every((d) => d.hp === d.maxHp && d.maxHp > 0),
-  giantBtn: !!document.getElementById('btn-giant'), dropBtn: !!document.getElementById('btn-drop'), skinBtn: !!document.getElementById('btn-skin-open'), brawlSwitch: !!document.getElementById('set-brawl'), skinBack: !!document.getElementById('skin-back'),
+  giantBtn: !!document.getElementById('btn-giant'), giantLocked: document.getElementById('btn-giant') ? document.getElementById('btn-giant').classList.contains('locked') : null, giantSummonNull: __ragdol.summonGiant() === null, dropBtn: !!document.getElementById('btn-drop'), skinBtn: !!document.getElementById('btn-skin-open'), brawlSwitch: !!document.getElementById('set-brawl'), skinBack: !!document.getElementById('skin-back'),
   stages: Object.keys(__ragdol.stageDefs || {}), slots: __ragdol.save.equipped.length,
   skills: [...new Set(__ragdol.sandbox.dinos.map((d) => d.sp && d.sp.skill && d.sp.skill.id).filter(Boolean))], dinoHpSum: __ragdol.sandbox.dinos.reduce((s, d) => s + d.maxHp, 0),
   trexHp: (__ragdol.sandbox.dinos.find((d) => d.speciesId === 'trex') || {}).maxHp, drexHp: (__ragdol.sandbox.dinos.find((d) => d.speciesId === 'drex') || {}).maxHp,
@@ -39,6 +39,7 @@ check(st.skills.length === 10 && st.trexHp === 2100 && st.drexHp === 5500, `🦖
 check(st.parkHalf[0] === 259 && st.parkHalf[1] === 175 && Math.abs(st.fountainR - 5.5125) < 0.01, `🌳 확대 공원 ${st.parkHalf[0] * 2}×${st.parkHalf[1] * 2}m · 분수 반경 ${st.fountainR}m (×1.75)`);
 check(st.tools === 7 && st.slots === 7 && st.equipped === 'grab,punch,hammer,bat,medkit,,' && st.view === 'third' && st.tool === 'grab', `7칸 핫바 [${st.equipped}] · 3인칭 · 기본 도구 잡기`);
 check(st.giantBtn && st.dropBtn && st.skinBtn && st.brawlSwitch && st.skinBack, 'v9 UI: 거인 소환 · 총 버리기 버튼 · 더미끼리 싸우기 토글 · 스킨 꾸미기 모달');
+check(st.giantLocked === true && st.giantSummonNull === true, '🔒 v10: 공원에서는 거인 소환 잠김 (거인의 집에서만 소환 · 버튼 locked + summonGiant() null)');
 check(st.hpBars === 13 && st.dinoHp, `🦖 공룡 13마리 체력바·HP (${st.hpBars}/13)`);
 check(st.hasSettings && st.hasAim && !st.koBanner, '⚙️ 설정·🎯 조준 버튼 존재 · KO 배너 제거됨');
 check(/done/.test(st.loading) && st.hasUi, '로딩 완료 · UI 준비됨');

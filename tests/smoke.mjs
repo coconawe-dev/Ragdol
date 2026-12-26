@@ -1470,12 +1470,16 @@ section('25. v9 — 도망 AI · 더미끼리 싸우기 · 총 줍기 · 공룡 
   sbOff.keys = 5; sbOff.openGate(sbOff.gates[0].penIdx);
   run(sbOff, 3);
   check(sbOff.wanted.star === 0 && sbOff.agents.filter((a) => a.unitDef).length === 0, '🚫 경찰·군인 출동 OFF → 공룡이 탈출해도 출동하지 않음');
-  // (9) 거인 소환
-  const sbG = new Sandbox({ seed: 101 });
+  // (9) 거인 소환 — v10: 거인의 집에서만
+  const sbPark0 = new Sandbox({ seed: 101 });
+  check(sbPark0.summonGiant(0, 0) === null && sbPark0.dummies.filter((d) => d.isGiant).length === 0, '🚫 공원에서는 거인 소환 차단 (summonGiant → null)');
+  const sbCity0 = new Sandbox({ seed: 101, stage: 'city' });
+  check(sbCity0.summonGiant(0, 0) === null && sbCity0.dummies.filter((d) => d.isGiant).length === 0, '🚫 도시에서도 거인 소환 차단 (summonGiant → null)');
+  const sbG = new Sandbox({ seed: 101, stage: 'giant_house' });
   run(sbG, 0.2);
   sbG.player.x = 0; sbG.player.z = 20;
   const g1 = sbG.summonGiant(0, 17);
-  check(g1 && g1.isGiant && g1.scale >= 3.5 && g1.scale <= 4.5 && g1.hp >= 600, `🗿 거인 소환 — 스케일 ×${g1.scale} · HP ${g1.hp}`);
+  check(g1 && g1.isGiant && g1.scale >= 3.5 && g1.scale <= 4.5 && g1.hp >= 600, `🗿 거인의 집에서만 거인 소환 — 스케일 ×${g1.scale} · HP ${g1.hp}`);
   const gHead = g1.rd.node('head');
   check(gHead.y > 5.5, `🗿 거인의 머리 높이 ${gHead.y.toFixed(1)}m (일반 더미의 ${(gHead.y / 1.73).toFixed(1)}배)`);
   sbG.summonGiant(4, 17); sbG.summonGiant(-4, 17);
@@ -1488,6 +1492,10 @@ section('25. v9 — 도망 AI · 더미끼리 싸우기 · 총 줍기 · 공룡 
   check(g1.hp > gh0 - 60 && g1.rd.state === 'kin', `🗿 거인은 피해·넉백 저항 (100 → ${(gh0 - g1.hp).toFixed(0)} 피해, 상태 ${g1.rd.state})`);
   sbG.resetAll();
   check(sbG.dummies.filter((d) => d.isGiant).length === 0, '🔄 리셋 시 거인 정리');
+  // 다른 맵으로 스테이지 전환 → 거인 정리 + 그 맵에서는 소환 차단
+  sbG.setStage('park');
+  check(sbG.stage.id === 'park' && sbG.dummies.filter((d) => d.isGiant).length === 0 && sbG.summonGiant(0, 0) === null, '🔄 거인의 집 → 공원 전환 시 거인 정리 · 공원 소환 차단');
+  sbG.setStage('giant_house');
   // (10) 거인의 집 스테이지
   const sbH2 = new Sandbox({ seed: 102 });
   sbH2.setStage('giant_house');
@@ -1639,6 +1647,89 @@ section('22. 🦖 v10 공룡이 출동 병력(경찰·특수경찰·군인·특�
     for (const e of sb3.drainEvents()) if (e.type === 'dinoEat' && e.id === rap.id) rapAte = true;
   }
   check(sawSlash && swatHurt && !rapAte, `🦖 랩터는 특수경찰을 먹지 않고 달려들어 할퀴기 (특수경찰 hp ${swat.hp.toFixed(0)}/${swat.maxHp})`);
+}
+
+// ── 23. v10: 거인 전투 AI — 거인의 집 전용 스폰 · 도망 금지 · 잡고 던지기 스킬 ─────────────
+section('23. 🗿 v10 거인 — 거인의 집에서만 소환 · 도망치지 않고 싸움 · 잡고 던지기 스킬');
+{
+  // 거인 스폰 게이트: 공원·도시·아레나 등 다른 맵에서는 소환 불가
+  const gate = ['park', 'city', 'arena', 'space', 'lab'].map((id) => new Sandbox({ seed: 11, stage: id }).summonGiant(0, 0));
+  check(gate.every((x) => x === null), '🚫 거인 소환은 거인의 집 전용 — 공원·도시·아레나·우주기지·실험실 모두 차단');
+
+  // (1) 잡고 던지기 — 움켜잡아 머리 위로 들어올린 뒤 멀리 내던짐 (초강력 넉백 + 42 피해)
+  const sb = new Sandbox({ seed: 5, autoRespawn: false, stage: 'giant_house' });
+  sb.wanted.enabled = false;
+  for (const d of sb.dummies) { d.ai.state = 'idle'; d.ai.waitT = 999; d.ai.x = -30; d.ai.z = 25; d.rd.setKinematic(); }
+  sb.player.x = 8; sb.player.z = 22; sb.setPlayerTool('gun'); // 무서운 무기를 들고 있어도 거인은 도망치지 않는다
+  const g = sb.summonGiant(10, 2);
+  check(!!g && g.isGiant, '🗿 거인의 집에서 거인 소환 성공');
+  const a = sb.dummies[0], b = sb.dummies[1];
+  for (const p of [a, b]) { p.ai.state = 'idle'; p.ai.waitT = 999; p.grace = 99; p.hp = p.maxHp = 100; }
+  a.ai.x = 7.2; a.ai.z = 3.2; a.rd.reset(7.2, 3.2, 0, false); a.rd.setKinematic();
+  b.ai.x = 13.0; b.ai.z = 3.2; b.rd.reset(13.0, 3.2, 0, false); b.rd.setKinematic();
+  const evs = []; let maxV = 0, held = false, maxHeldY = 0, fled = false, cdAtGrab = 0, thrownId = -1;
+  for (let i = 0; i < 60 * 3.2; i++) {
+    sb.step(1 / 60);
+    if (g.ai.state === 'flee') fled = true;
+    for (const e of sb.drainEvents()) if (e.type === 'giantSkill') { evs.push(e.phase); if (e.phase === 'grab') cdAtGrab = g.giantCd; if (e.phase === 'throw') thrownId = e.preyId; }
+    for (const p of [a, b]) {
+      if (p.heldByDino === g.id) { held = true; maxHeldY = Math.max(maxHeldY, p.rd.node('chest').y); }
+      if (p.rd.state !== 'kin') for (const n of p.rd.nodes) { const v = Math.hypot(n.x - n.px, n.z - n.pz) * 120; if (v > maxV) maxV = v; }
+    }
+  }
+  const tp = thrownId === a.id ? a : b;
+  const c = tp.rd.center();
+  const fly = Math.max(Math.hypot(c.x - g.ai.x, c.z - g.ai.z), Math.hypot(tp.ai.x - g.ai.x, tp.ai.z - g.ai.z));
+  check(evs.includes('grab') && evs.includes('throw') && held && maxHeldY > 6, `🗿 거인 잡고 던지기 — 대상 #${thrownId}을 머리 위 ${maxHeldY.toFixed(1)}m까지 들어 올려 내던짐`);
+  check(maxV > 25 && fly > 10 && tp.hp < 100, `🗿 던져진 대상 초강력 넉백 → ${fly.toFixed(1)}m 날아감 · 피해 ${(100 - tp.hp).toFixed(0)} (최고 속도 ${maxV.toFixed(1)}m/s)`);
+  check(cdAtGrab >= 5 && cdAtGrab <= 7.5, `🗿 잡고 던지기 쿨타임 ${cdAtGrab.toFixed(1)}초 (5~7초대)`);
+  check(!fled, '🗿 총을 든 플레이어가 앞에 있어도 거인은 도망치지 않는다');
+
+  // 공원에서는 소환이 막히므로, 공룡·경찰 상대 검증용 거인은 같은 생성 경로(_freshDummy)로 직접 배치
+  const addGiant = (sbx, x, z) => { const dm = sbx._freshDummy(x, z, { hp: 900, scale: 4, giant: true, grace: 1.4 }); dm.ai.waitT = 0.3; sbx.dummies.push(dm); return dm; };
+
+  // (2) 탈출 공룡과 맞서 싸움 — 도망 대신 공룡에게 다가가 휘둘러 체력을 깎는다
+  const sb2 = new Sandbox({ seed: 6, autoRespawn: false });
+  sb2.wanted.enabled = false;
+  for (const d of sb2.dummies) { d.ai.state = 'idle'; d.ai.waitT = 999; d.ai.x = 120; d.ai.z = 150; d.rd.setKinematic(); }
+  sb2.player.x = -60; sb2.player.z = -60; sb2.setPlayerTool('gun');
+  const g2 = addGiant(sb2, 20, 20);
+  const rap = sb2.dinos.find((d) => d.speciesId === 'raptor');
+  for (const d of sb2.dinos) if (d !== rap) d.state = 'pen';
+  rap.state = 'hunt'; rap.x = 34; rap.z = 20; rap.targetId = -1; rap.scanT = 0; rap.skillCd = 99;
+  const rapHp0 = rap.hp;
+  let g2fled = false, g2hit = 0;
+  for (let i = 0; i < 60 * 6; i++) { sb2.step(1 / 60); if (g2.ai.state === 'flee') g2fled = true; for (const e of sb2.drainEvents()) if (e.type === 'dinoHit' && e.source === 'giantSwing') g2hit++; }
+  check(!g2fled && g2hit >= 1 && rap.hp < rapHp0, `🦖 거인은 공룡이 다가와도 도망치지 않고 맞서 ${g2hit}방 휘둘러 공룡 HP ${rapHp0} → ${rap.hp.toFixed(0)}`);
+  check(!sb2._isDinoPrey(g2), '🦖 공룡의 먹잇감 목록에서 거인 제외 (거인은 삼켜지지 않는다)');
+
+  // (3) 때린 상대(플레이어)를 향해 다가가 반격
+  const sb3 = new Sandbox({ seed: 8, autoRespawn: false });
+  sb3.wanted.enabled = false;
+  for (const d of sb3.dummies) { d.ai.state = 'idle'; d.ai.waitT = 999; d.ai.x = 150; d.ai.z = 150; d.rd.setKinematic(); }
+  sb3.player.x = 20; sb3.player.z = 0; sb3.setPlayerTool('grab');
+  const g3 = addGiant(sb3, 10, 0);
+  const cn = g3.rd.node('chest');
+  sb3.applyHit(g3, { point: { x: cn.x, y: cn.y, z: cn.z }, dir: { x: 1, y: 0, z: 0 }, damage: 40, impulse: 10, up: 5, radius: 0.6, source: 'gun', noCrit: true });
+  const d0 = Math.hypot(sb3.player.x - g3.ai.x, sb3.player.z - g3.ai.z);
+  let pHurt = 0;
+  for (let i = 0; i < 60 * 6; i++) { sb3.step(1 / 60); for (const e of sb3.drainEvents()) if (e.type === 'playerHurt' && e.source === 'giantSwing') pHurt++; }
+  const d1 = Math.hypot(sb3.player.x - g3.ai.x, sb3.player.z - g3.ai.z);
+  check(d1 < d0 - 2 && pHurt >= 1, `🗿 총으로 맞은 거인은 플레이어에게 다가가 반격 (거리 ${d0.toFixed(1)} → ${d1.toFixed(1)}m · 휘두름 ${pHurt}회)`);
+
+  // (4) 경찰을 잡고 던지기 (출동 병력도 대상)
+  const sb4 = new Sandbox({ seed: 7, autoRespawn: false });
+  sb4.wanted.enabled = false;
+  for (const d of sb4.dummies) { d.ai.state = 'idle'; d.ai.waitT = 999; d.ai.x = 120; d.ai.z = 150; d.rd.setKinematic(); }
+  sb4.player.x = 0; sb4.player.z = -60; sb4.setPlayerTool('grab');
+  const g4 = addGiant(sb4, 0, 0);
+  const cop = sb4._spawnAgent('police', 'police', 3.2, 0.2, { hp: 110 });
+  cop.ai.waitT = 999; cop.grace = 99;
+  for (const ag of sb4.agents) if (ag !== cop) { ag.ai.x = 130; ag.ai.z = 150; }
+  sb4.drainEvents();
+  let copThrown = false;
+  for (let i = 0; i < 60 * 3; i++) { sb4.step(1 / 60); for (const e of sb4.drainEvents()) if (e.type === 'giantSkill' && e.phase === 'throw' && e.preyId === cop.id) copThrown = true; }
+  check(copThrown && cop.hp < 110, `👮 거인이 경찰도 잡고 던짐 (경찰 HP 110 → ${cop.hp.toFixed(0)})`);
 }
 
 console.log(`\n결과: ${pass} 통과 / ${fail} 실패`);

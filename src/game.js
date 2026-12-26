@@ -1036,9 +1036,16 @@ export class Game {
   // ── v9: 거인 소환 — 플레이어 앞에 엄청 큰 더미 (최대 3마리) ──
   summonGiant() {
     const sb = this.sandbox, pl = sb.player;
+    if (sb.stage.id !== 'giant_house') {
+      // v10: 거인은 거인의 집에서만 소환 — 다른 맵에서는 차단하고 안내 토스트
+      if (this.ui) this.ui.toast('🏠 거인은 거인의 집에서만 소환할 수 있어요!');
+      this.addShake(0.12);
+      return null;
+    }
     let fx = Math.sin(this.playerFacing), fz = Math.cos(this.playerFacing);
     if (!Number.isFinite(fx) || !Number.isFinite(fz) || Math.hypot(fx, fz) < 0.1) { fx = Math.sin(this.camFaceYaw()); fz = Math.cos(this.camFaceYaw()); }
     const dm = sb.summonGiant(pl.x + fx * 4.0, pl.z + fz * 4.0);
+    if (!dm) return null;
     this.audio.ensure();
     this.addShake(0.55);
     if (this.audio._gate && this.audio._gate('giantSummon', 300)) { this.audio._tone({ type: 'sawtooth', freq: 90, freqTo: 44, dur: 0.5, gain: 0.32, lp: 380 }); this.audio._noise({ type: 'lowpass', freq: 260, freqTo: 90, dur: 0.45, gain: 0.3 }); }
@@ -2673,6 +2680,28 @@ export class Game {
           }
           break;
         }
+        // v10: 거인 스킬 — 잡고 던지기 · 근접 휘두르기 (충격파 링·먼지·불똥 + 묵직한 저음)
+        case 'giantSkill': {
+          const sc = ev.scale || 4;
+          const col = ev.phase === 'throw' ? 0xffc27a : 0xffe0b0;
+          if (ev.phase === 'grab') {
+            if (au._gate && au._gate('giantGrab', 200)) { au._tone({ type: 'sawtooth', freq: 70, freqTo: 34, dur: 0.5, gain: 0.4, lp: 280 }); au._noise({ type: 'lowpass', freq: 260, freqTo: 70, dur: 0.45, gain: 0.34 }); }
+            break;
+          }
+          const p = { x: ev.x, y: 1.2 * sc, z: ev.z };
+          const reach = ev.phase === 'throw' ? 3.2 * sc : Math.max(3, ev.range || 5.5);
+          vfx.ring({ x: ev.x, y: 0.08, z: ev.z }, { floor: true, color: col, from: 0.4, to: reach, dur: 0.55, ease: 2.2 });
+          vfx.burst(p, { count: 14, speed: 4.5, c0: [0.86, 0.82, 0.74], c1: [0.62, 0.58, 0.52], life: 0.6, size: 0.4, sizeEnd: 1.4, gravity: -0.4, drag: 2.2, alpha: 0.34, pool: 'smoke', jitter: 0.8 });
+          vfx.burst(p, { count: 14, speed: 10, c0: [1, 0.86, 0.5], c1: [1, 0.45, 0.12], life: 0.34, size: 0.1, sizeEnd: 0.01, gravity: 7, drag: 2.2, pool: 'sparks', jitter: 0.5 });
+          this.addShake(ev.phase === 'throw' ? 0.75 : 0.55);
+          if ((ev.hits || 0) > 0) this.hitstop = Math.max(this.hitstop, 0.04);
+          if (au._gate && au._gate('giantSkill', 160)) {
+            au._tone({ type: 'sine', freq: 74, freqTo: 26, dur: 0.5, gain: 0.6 });
+            au._noise({ type: 'lowpass', freq: 420, freqTo: 80, dur: 0.42, gain: 0.5 });
+            au._tone({ type: 'sawtooth', freq: 52, freqTo: 34, dur: 0.24, gain: 0.2, lp: 240 });
+          }
+          break;
+        }
         // v10: 공룡 종별 고유 스킬 — 충격파 링·먼지·불똥 + 묵직한 저음 효과음 (고음 띵 금지)
         case 'dinoSkill': {
           const sc = ev.scale || 1;
@@ -3039,6 +3068,7 @@ export class Game {
         // v10: 거인은 노드 위치 그대로 두고 메시만 ×sc (root 를 키우면 팔다리가 공중에 흩어져 보이던 문제 수정)
         view.root.scale.setScalar(1); view.root.position.set(0, 0, 0);
         view.setBodyScale(sc);
+        if (view.setGiantMood) view.setGiantMood(dm.giantPhase === 'swing' || dm.giantGrabId >= 0 ? 'roar' : (dm.hitFlash > 0.15 ? 'hit' : 'angry'));
         if (dm.ai.moveAmt > 0) {
           const step = Math.floor(dm.ai.phase / Math.PI);
           if (dm.lastStepPhase !== step) {

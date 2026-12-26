@@ -384,14 +384,65 @@ export class DummyView {
     this.robotFace = tpl.look.id === 'robot';
     this.face = null;
     this._tintKey = '';
+    this._faceWanted = 'normal';
+    this._bodyScale = 1;
+    this._giantMood = '';
+    // v10: 거인 얼굴 파츠 (거인 배율 ≥ 1.5 일 때만 표시) — 굵은 눈썹 · 깊은 눈 · 콧대 · 넓은 입 · 턱
+    this.giantFace = new THREE.Group(); this.giantFace.visible = false; this.headGroup.add(this.giantFace);
+    this._buildGiantFace();
     // v10: 거인(scale ×4) — root 를 통째로 키우면 노드 '위치'까지 ×4 되어 몸이 공중에 흩어져 보였다.
     //   위치는 노드 그대로 두고, 메시(두께·길이)만 배율만큼 키운다.
     this._meshScales = [];
     this.root.traverse((o) => { if (o.isMesh || o.isSprite) this._meshScales.push({ o, s: o.scale.clone() }); });
-    this._bodyScale = 1;
     this.setFace('normal');
     this.root.visible = true;
     scene.add(this.root);
+  }
+
+  _buildGiantFace() {
+    const g = this.giantFace;
+    const mat = (k) => this.mats[k] || this.mats.dark;
+    const add = (geo, key, x, y, z, rz = 0, sx = 1, sy = 1, sz = 1) => {
+      const m = new THREE.Mesh(geo, mat(key)); m.castShadow = false; m.receiveShadow = false;
+      m.position.set(x, y, z); m.rotation.z = rz; m.scale.set(sx, sy, sz); g.add(m); return m;
+    };
+    const Z = (dx, dy) => Math.sqrt(Math.max(0.0004, 0.232 * 0.232 - dx * dx - dy * dy));
+    // 굵은 눈썹 (화난 V자 사선) — 표정에 따라 각도·높이 변화
+    this.gBrows = [];
+    for (const sx of [-1, 1]) this.gBrows.push(add(new THREE.BoxGeometry(0.175, 0.058, 0.075), 'dark', sx * 0.092, 0.128, Z(0.092, 0.128) + 0.006, sx * 0.34));
+    // 깊은 눈 — 흰자 + 큰 동공 + 위 눈꺼풀 그늘
+    for (const sx of [-1, 1]) {
+      const ex = sx * 0.09, ey = 0.05;
+      add(new THREE.SphereGeometry(0.066, 14, 12), 'white', ex, ey, Z(ex, ey) - 0.008, 0, 0.95, 1.05, 0.3);
+      add(new THREE.SphereGeometry(0.04, 12, 10), 'dark', ex - sx * 0.008, ey - 0.006, Z(ex, ey) + 0.014, 0, 1, 1.1, 0.34);
+      add(new THREE.BoxGeometry(0.145, 0.028, 0.045), 'dark', ex, ey + 0.056, Z(ex, ey + 0.056) + 0.008, sx * 0.22);
+    }
+    // 콧대 + 콧방울
+    add(new THREE.BoxGeometry(0.078, 0.15, 0.09), 'joint', 0, 0.015, Z(0, 0.015) + 0.014);
+    add(new THREE.SphereGeometry(0.052, 10, 8), 'joint', 0, -0.05, Z(0, -0.05) + 0.022, 0, 0.95, 0.8, 0.9);
+    // 넓은 입 + 벌린 입속(포효) + 턱
+    this.gMouth = add(new THREE.BoxGeometry(0.25, 0.052, 0.06), 'dark', 0, -0.105, Z(0, -0.105) + 0.004);
+    this.gMouthIn = add(new THREE.BoxGeometry(0.2, 0.1, 0.045), 'red', 0, -0.115, Z(0, -0.115) - 0.006);
+    this.gMouthIn.visible = false;
+    this.gJaw = add(new THREE.BoxGeometry(0.23, 0.085, 0.1), 'joint', 0, -0.168, Z(0, -0.168) - 0.004);
+    // 광대뼈
+    for (const sx of [-1, 1]) add(new THREE.BoxGeometry(0.09, 0.03, 0.04), 'joint', sx * 0.138, -0.02, Z(0.138, -0.02) - 0.004, sx * -0.35);
+  }
+
+  // 거인 표정: 'angry' 기본 · 'roar' 스킬(입 크게 벌림·눈썹 치켜듦) · 'hit' 피격
+  setGiantMood(mood = 'angry') {
+    if (!this.giantFace || this._giantMood === mood) return;
+    this._giantMood = mood;
+    const roar = mood === 'roar', hit = mood === 'hit';
+    for (let i = 0; i < this.gBrows.length; i++) {
+      const sx = i === 0 ? -1 : 1; const b = this.gBrows[i];
+      b.rotation.z = roar ? sx * 0.12 : hit ? sx * 0.52 : sx * 0.34;
+      b.position.y = roar ? 0.155 : hit ? 0.138 : 0.128;
+      b.scale.y = roar ? 1.25 : 1;
+    }
+    if (this.gMouth) this.gMouth.scale.set(roar ? 1.12 : hit ? 0.88 : 1, roar ? 0.5 : 1, 1);
+    if (this.gMouthIn) { this.gMouthIn.visible = roar; this.gMouthIn.scale.set(1, roar ? 1.6 : 1, 1); }
+    if (this.gJaw) this.gJaw.position.y = roar ? -0.195 : -0.168;
   }
 
   setBodyScale(sc) {
@@ -399,13 +450,19 @@ export class DummyView {
     if (this._bodyScale === v) return;
     this._bodyScale = v;
     for (const m of this._meshScales) m.o.scale.set(m.s.x * v, m.s.y * v, m.s.z * v);
+    const giant = v >= 1.5;
+    if (this.giantFace) this.giantFace.visible = giant;
+    this.face = null;
+    this.setFace(this._faceWanted || 'normal');
+    if (giant) this.setGiantMood(this._giantMood || 'angry');
   }
 
   setFace(state) {
-    if (state === this.face) return;
+    this._faceWanted = state;
+    if (state === this.face && this._bodyScale < 1.5) return;
     this.face = state;
-    if (this.robotFace) return;
-    for (const k of Object.keys(this.faces)) this.faces[k].visible = (k === state);
+    const giant = this._bodyScale >= 1.5; // 거인은 전용 거인 얼굴을 쓴다
+    for (const k of Object.keys(this.faces)) this.faces[k].visible = (!giant && !this.robotFace && k === state);
   }
 
   // 재질 틴트: { flash, freeze(0..1), frozen(bool), burn(0..1) }

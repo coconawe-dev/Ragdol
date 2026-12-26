@@ -333,6 +333,15 @@ export class UI {
     this.refreshMute();
     this.el.stageEmoji.textContent = g.sandbox.stage.emoji;
     this.el.stageName.textContent = g.sandbox.stage.name;
+    // v10: 거인 소환은 거인의 집에서만 — 다른 맵에서는 잠긴 버튼 스타일로 안내
+    if (this.el.btnGiant) {
+      const giantOk = g.sandbox.stage.id === 'giant_house';
+      this.el.btnGiant.classList.toggle('locked', !giantOk);
+      this.el.btnGiant.setAttribute('aria-disabled', giantOk ? 'false' : 'true');
+      this.el.btnGiant.title = giantOk ? '엄청 큰 거인 더미를 소환합니다 (최대 3마리)' : '거인은 거인의 집에서만 소환할 수 있어요!';
+      const sp = this.el.btnGiant.querySelector('span');
+      if (sp) sp.textContent = giantOk ? '거인 소환' : '거인 소환 🔒';
+    }
     this.el.btnScan.classList.toggle('active', this._scanOpen);
     this.el.btnView.textContent = g.viewMode === 'first' ? '👓' : '👁️';
     this.refreshToolbar();

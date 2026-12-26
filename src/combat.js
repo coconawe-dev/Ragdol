@@ -142,6 +142,8 @@ export class Sandbox {
       // v9: 거인 · 총 든 더미 · 더미끼리 싸우기 · 먹히는 중
       scale: sc, isGiant: !!opts.giant, gunId: null, gunCd: 0, fetchWeaponId: -1, brawlTargetId: -1, brawlScanT: 0,
       attackCd: 0, attackAnim: 0, beingEaten: false, eatShrink: 1, lastStepPhase: 0, heldByDino: 0,
+      // v10: 거인 전투 AI — 도망 금지 · 잡고 던지기 스킬 · 피격 시 공격자 기억
+      giantCd: 0, giantT: 0, giantPhase: '', giantGrabId: -1, giantTargetId: -1, giantTargetKind: '', giantAttacker: null,
       ai: {
         state: 'idle', tx: x, tz: z, waitT: 0.25 + this.rng() * 1.6, phase: this.rng() * 6.28,
         facing: this.rng() * 6.28, x, z, moveAmt: 0, runAmt: 0, look: 0, fleeT: 0,
@@ -462,6 +464,7 @@ export class Sandbox {
 
   flee(dm, tx, tz, opts = {}) {
     if (!dm.alive || dm.frozen) return;
+    if (dm.isGiant) return; // v10: 거인은 도망치지 않는다 — 맞으면 오히려 공격자를 향해 싸운다
     dm.threatX = tx; dm.threatZ = tz;
     const rd = dm.rd;
     if (rd.state !== 'kin' && rd.state !== 'stand') { dm.fleeAfterGetup = true; return; }
@@ -853,6 +856,7 @@ export class Sandbox {
 
   // ── 거인 소환 (v9) ───────────────────────────────────────────
   summonGiant(x, z) {
+    if (this.stage.id !== 'giant_house') return null; // v10: 거인은 '거인의 집' 스테이지에서만 소환된다
     const giants = this.dummies.filter((d) => d.isGiant && d.alive);
     if (giants.length >= GIANT.max) {
       const old = giants[0];
@@ -912,6 +916,7 @@ export class Sandbox {
         }
       }
       if (rd.state !== 'kin') continue;
+      if (dm.isGiant) { this._updateGiantAI(dm, adt); continue; } // v10: 거인 전용 전투 AI (LOD 보정된 adt 사용)
 
       const st = dm.partState;
       const legBadL = st.legL === 'fractured' || st.legL === 'destroyed';
@@ -1245,6 +1250,11 @@ export class Sandbox {
     // v9: 거인은 단단한 피부·묵직한 무게 — 받는 피해가 확 줄고 넉백을 거의 흘려버린다
     if (dm.isGiant) {
       hit = { ...hit, damage: (hit.damage || 0) * GIANT.damageTaken, impulse: imp * GIANT.knockbackResist, up: up * GIANT.knockbackResist, alwaysTopple: hit.alwaysTopple && (hit.damage || 0) >= 90 ? true : false };
+      // v10: 나를 때린 공격자를 기억 → 거인이 그쪽으로 당당히 다가가 싸운다
+      const src = hit.source || '';
+      if (src === 'dino' || src === 'dinoSkill' || src === 'raptor') { const dn = this._nearestEscapedDino(dm.ai.x, dm.ai.z, 80); if (dn) dm.giantAttacker = { kind: 'dino', id: dn.id, t: this.time }; }
+      else if (UNIT_TYPES[src] || src === 'security') { let best = null, bd = 60; for (const a of this.agents) { if (a.alive && a.kind === src) { const dd = Math.hypot(a.ai.x - dm.ai.x, a.ai.z - dm.ai.z); if (dd < bd) { bd = dd; best = a; } } } if (best) dm.giantAttacker = { kind: 'agent', id: best.id, t: this.time }; }
+      else if (src && src !== 'giantSwing' && src !== 'giantSkill') dm.giantAttacker = { kind: 'player', id: -1, t: this.time };
     }
     // 강한 넉백인지 판정 (충격량 벡터 크기 · 무기 topple 플래그 · 무게 충격 hit.alwaysTopple)
     const impPow = Math.hypot(imp, up);
@@ -1673,6 +1683,7 @@ export class Sandbox {
   // ── v10: 공룡의 먹잇감·습격 대상 — 일반 더미 + 출동 병력(경찰·특수경찰·군인·특수부대·특수미군부대) + 보안요원 ──
   _isDinoPrey(d) {
     if (!d || !d.alive || d.beingEaten) return false;
+    if (d.isGiant) return false; // v10: 거인은 공룡의 먹잇감이 아니다 — 거인이 오히려 맞서 싸운다
     if (d.kind === 'civilian' || d.kind === 'security') return true;
     return !!UNIT_TYPES[d.kind];
   }
@@ -2695,6 +2706,150 @@ export class Sandbox {
     const moved = Math.hypot(res.x - dn.x, res.z - dn.z);
     dn.x = res.x; dn.z = res.z;
     return moved;
+  }
+
+  // ── v10: 거인 전투 AI — 도망 금지 · 다가가서 싸움 · 잡고 던지기 스킬(쿨타임 6초) ──────
+  _updateGiantAI(dm, dt) {
+    const ai = dm.ai, pl = this.player, sc = dm.scale || 4;
+    const fx = Math.sin(ai.facing), fz = Math.cos(ai.facing);
+    if (dm.giantCd > 0) dm.giantCd = Math.max(0, dm.giantCd - dt);
+    if (dm.attackCd > 0) dm.attackCd = Math.max(0, dm.attackCd - dt);
+    if (dm.giantT > 0) dm.giantT -= dt;
+    // ① 잡고 던지기 진행 중 — 머리 위로 들어 올렸다가 멀리 내던진다
+    if (dm.giantGrabId >= 0) {
+      const prey = this._dinoPreyById(dm.giantGrabId);
+      if (!prey || !prey.alive) { dm.giantGrabId = -1; dm.giantPhase = ''; }
+      else {
+        const dur = 0.95;
+        const k = clamp(1 - Math.max(0, dm.giantT) / dur, 0, 1);
+        const lift = Math.sin(k * Math.PI * 0.5);
+        const wob = Math.sin(this.time * 15) * 0.16 * sc;
+        const hx = ai.x + Math.sin(ai.facing) * (0.42 * sc) + Math.cos(ai.facing) * wob * 0.4, hz = ai.z + Math.cos(ai.facing) * (0.42 * sc) - Math.sin(ai.facing) * wob * 0.4;
+        const hy = (2.0 + 0.55 * lift) * sc * 0.86;
+        prey.ai.x = hx; prey.ai.z = hz;
+        writeFlailPose(prey.rd, { x: hx, y: hy, z: hz, yaw: ai.facing + Math.PI + Math.sin(this.time * 9) * 0.5, time: this.time, flail: 1, shrink: 1, headUp: 0 });
+        ai.moveAmt = 0; ai.runAmt = 0;
+        writeHumanPose(dm.rd, { x: ai.x, z: ai.z, yaw: ai.facing, phase: ai.phase, time: this.time, walk: 0, run: 0, armL: { swing: 2.0, spread: 0.3, bend: 0.3 }, armR: { swing: 2.0, spread: 0.3, bend: 0.3 } });
+        scaleKinPose(dm.rd, ai.x, ai.z, sc);
+        if (dm.giantT <= 0) {
+          // 던지기! 초강력 넉백 + 묵직한 피해
+          prey.heldByDino = 0;
+          if (prey.rd.state === 'kin' || prey.rd.state === 'stand' || prey.rd.state === 'rest') prey.rd.wake();
+          prey.wasRagdoll = true; prey.rd.autoGetUp = false;
+          prey.ai.state = 'idle'; prey.ai.moveAmt = 0; prey.ai.runAmt = 0;
+          const c = prey.rd.center();
+          const f2x = Math.sin(ai.facing), f2z = Math.cos(ai.facing);
+          prey.rd.addVelocity(f2x * 24, 11, f2z * 24);
+          prey.rd.impulseAt({ x: c.x, y: c.y, z: c.z }, f2x * 86, 30, f2z * 86, 1.6, true);
+          this._damageDirect(prey, 42, 'body', { source: 'giantSkill' });
+          prey.fleeAfterGetup = true; prey.threatX = ai.x; prey.threatZ = ai.z;
+          dm.giantPhase = ''; dm.giantT = 0; dm.giantGrabId = -1;
+          this.events.push({ type: 'giantSkill', phase: 'throw', id: dm.id, preyId: prey.id, x: ai.x, z: ai.z, yaw: ai.facing, scale: sc });
+        }
+        return;
+      }
+    }
+    // ② 근접 휘두르기 모션 중
+    if (dm.giantPhase === 'swing') {
+      const k = clamp(1 - Math.max(0, dm.giantT) / 0.55, 0, 1);
+      writeHumanPose(dm.rd, { x: ai.x, z: ai.z, yaw: ai.facing, phase: ai.phase, time: this.time, walk: 0, run: 0, armR: { swing: 1.9 - Math.min(1, k / 0.6) * 2.7, spread: 0.2, bend: 0.2 }, armL: { swing: -0.4, spread: 0.35, bend: 0.4 } });
+      scaleKinPose(dm.rd, ai.x, ai.z, sc);
+      if (dm.giantT <= 0) { dm.giantPhase = ''; this._giantStrike(dm); }
+      return;
+    }
+    // ③ 적대 대상 선택 — 때린 상대 → 탈출 공룡 → 경찰·군인·보안요원 → 다른 더미 → 플레이어
+    const px = ai.x, pz = ai.z;
+    const cand = [];
+    if (dm.giantAttacker && dm.giantAttacker.t > this.time - 5) {
+      const a = dm.giantAttacker;
+      if (a.kind === 'player') cand.push({ kind: 'player', id: -1, x: pl.x, z: pl.z, d: Math.hypot(pl.x - px, pl.z - pz), pri: 0 });
+      else if (a.kind === 'dino') { const dn = this.dinos.find((q) => q.id === a.id && q.alive && q.state !== 'pen'); if (dn) cand.push({ kind: 'dino', id: dn.id, dn, x: dn.x, z: dn.z, d: Math.hypot(dn.x - px, dn.z - pz), pri: 0 }); }
+      else { const o = this._dinoPreyById(a.id); if (o && o.alive && !o.heldByDino) cand.push({ kind: o.kind === 'civilian' ? 'dummy' : 'agent', id: o.id, o, x: o.ai.x, z: o.ai.z, d: Math.hypot(o.ai.x - px, o.ai.z - pz), pri: 0 }); }
+    }
+    for (const dn of this.dinos) { if (dn.alive && dn.state !== 'pen' && dn.state !== 'escape') { const d = Math.hypot(dn.x - px, dn.z - pz); if (d < 50) cand.push({ kind: 'dino', id: dn.id, dn, x: dn.x, z: dn.z, d, pri: 1 }); } }
+    for (const a of this.agents) { if (a.alive && (a.unitDef || a.kind === 'security') && a !== dm && !a.heldByDino) { const d = Math.hypot(a.ai.x - px, a.ai.z - pz); if (d < 42) cand.push({ kind: 'agent', id: a.id, o: a, x: a.ai.x, z: a.ai.z, d, pri: 2 }); } }
+    for (const o of this.dummies) { if (o === dm || !o.alive || o.isGiant || o.beingEaten || o.heldByDino) continue; const d = Math.hypot(o.ai.x - px, o.ai.z - pz); if (d < 26) cand.push({ kind: 'dummy', id: o.id, o, x: o.ai.x, z: o.ai.z, d, pri: 3 }); }
+    { const d = Math.hypot(pl.x - px, pl.z - pz); if (d < 40) cand.push({ kind: 'player', id: -1, x: pl.x, z: pl.z, d, pri: 4 }); }
+    let tgt = null;
+    for (const c of cand) { const score = c.d + c.pri * 6; if (!tgt || score < tgt.score) tgt = { ...c, score }; }
+    if (!tgt) {
+      // 대상이 없으면 근처를 당당히 배회
+      if (Math.hypot(ai.tx - ai.x, ai.tz - ai.z) < 1.5) { const ang = this.rng() * Math.PI * 2; const res = resolveCircle(pl.x + Math.cos(ang) * 10, pl.z + Math.sin(ang) * 10, 1.2, this.obstacles, this.stage.halfX - 2, this.stage.halfZ - 2); ai.tx = res.x; ai.tz = res.z; }
+      const wx = ai.tx - ai.x, wz = ai.tz - ai.z, wd = Math.hypot(wx, wz) || 1;
+      this._moveAI(dm, wx / wd, wz / wd, 1.8, dt);
+      ai.moveAmt = 1; ai.runAmt = 0; ai.phase += dt * 5;
+      writeHumanPose(dm.rd, { x: ai.x, z: ai.z, yaw: ai.facing, phase: ai.phase, time: this.time, walk: 1, run: 0 });
+      scaleKinPose(dm.rd, ai.x, ai.z, sc);
+      return;
+    }
+    dm.giantTargetKind = tgt.kind; dm.giantTargetId = tgt.id;
+    const dx = tgt.x - px, dz = tgt.z - pz, d = Math.hypot(dx, dz) || 1;
+    ai.facing = lerpAngle(ai.facing, Math.atan2(dx, dz), Math.min(1, dt * 6));
+    const reach = 1.1 * sc * 0.85 + 0.9; // 스케일 4 → 약 4.6m
+    if (d > reach) {
+      this._moveAI(dm, dx / d, dz / d, 2.5, dt);
+      ai.moveAmt = 1; ai.runAmt = 0.35; ai.phase += dt * 6.5;
+      writeHumanPose(dm.rd, { x: ai.x, z: ai.z, yaw: ai.facing, phase: ai.phase, time: this.time, walk: 1, run: 0.35 });
+      scaleKinPose(dm.rd, ai.x, ai.z, sc);
+      return;
+    }
+    ai.moveAmt = 0; ai.runAmt = 0;
+    // 사거리 안 — 더미·경찰·보안요원은 잡고 던지기(쿨타임), 그 외에는 근접 휘두르기
+    const grabbable = tgt.kind === 'dummy' || tgt.kind === 'agent';
+    if (grabbable && dm.giantCd <= 0) {
+      const prey = tgt.o || this._dinoPreyById(tgt.id);
+      if (prey && prey.alive) {
+        dm.giantGrabId = prey.id; prey.heldByDino = dm.id; prey.rd.setKinematic(); prey.ai.state = 'idle'; prey.ai.moveAmt = 0; prey.ai.runAmt = 0; prey.ai.fleeT = 0;
+        dm.giantT = 0.95; dm.giantCd = 6.0 * (0.9 + this.rng() * 0.2); dm.giantPhase = 'grab';
+        this.events.push({ type: 'giantSkill', phase: 'grab', id: dm.id, preyId: prey.id, x: ai.x, z: ai.z, yaw: ai.facing, scale: sc });
+        writeHumanPose(dm.rd, { x: ai.x, z: ai.z, yaw: ai.facing, phase: ai.phase, time: this.time, walk: 0, run: 0, armL: { swing: 1.6, spread: 0.3, bend: 0.3 }, armR: { swing: 1.6, spread: 0.3, bend: 0.3 } });
+        scaleKinPose(dm.rd, ai.x, ai.z, sc);
+        return;
+      }
+    }
+    if (dm.attackCd <= 0) { dm.giantPhase = 'swing'; dm.giantT = 0.55; dm.attackCd = 99; }
+    writeHumanPose(dm.rd, { x: ai.x, z: ai.z, yaw: ai.facing, phase: ai.phase, time: this.time, walk: 0, run: 0 });
+    scaleKinPose(dm.rd, ai.x, ai.z, sc);
+  }
+
+  // 거인 근접 휘두르기 — 전방 부채꼴의 모든 사람을 강하게 날린다
+  _giantStrike(dm) {
+    const sc = dm.scale || 4, fx = Math.sin(dm.ai.facing), fz = Math.cos(dm.ai.facing);
+    const range = 1.1 * sc * 0.85 + 1.3, cosArc = Math.cos(1.05);
+    let hits = 0;
+    for (const d of this.allHumans()) {
+      if (d === dm || !d.alive || d.beingEaten || d.heldByDino || d.isGiant) continue;
+      const c = d.rd.center();
+      const dx = c.x - dm.ai.x, dz = c.z - dm.ai.z, dist = Math.hypot(dx, dz);
+      if (dist > range) continue;
+      if (dist > 0.1 && (dx * fx + dz * fz) / dist < cosArc) continue;
+      const nx = dist > 0.1 ? dx / dist : fx, nz = dist > 0.1 ? dz / dist : fz;
+      this.applyHit(d, { point: { x: c.x, y: c.y, z: c.z }, dir: { x: nx, y: 0.35, z: nz }, damage: 24 + this.rng() * 6, impulse: 34, up: 11, radius: 0.8, source: 'giantSwing', fromX: dm.ai.x, fromZ: dm.ai.z, alertRadius: 10, alwaysTopple: true, noCrit: true });
+      hits++;
+    }
+    // 공룡도 거인의 휘두르기에 맞아 뒤로 밀린다
+    for (const dn of this.dinos) {
+      if (!dn.alive || dn.state === 'pen' || dn.state === 'escape') continue;
+      const dx = dn.x - dm.ai.x, dz = dn.z - dm.ai.z, dist = Math.hypot(dx, dz);
+      if (dist > range + 2.0 * (dn.scale || 1)) continue;
+      if (dist > range * 0.7 && (dx * fx + dz * fz) / Math.max(dist, 0.01) < Math.cos(1.45)) continue;
+      const nx = dist > 0.1 ? dx / dist : fx, nz = dist > 0.1 ? dz / dist : fz;
+      this.damageDino(dn, 30 + this.rng() * 8, { source: 'giantSwing', x: dn.x, y: 1.4 * (dn.scale || 1), z: dn.z });
+      const nr = resolveCircle(dn.x + nx * 2.4, dn.z + nz * 2.4, 0.8 * (dn.scale || 1), this.obstacles, this.stage.halfX - 2, this.stage.halfZ - 2);
+      dn.x = nr.x; dn.z = nr.z;
+      hits++;
+    }
+    const pl = this.player; const pdx = pl.x - dm.ai.x, pdz = pl.z - dm.ai.z, pd = Math.hypot(pdx, pdz);
+    if (pd < range && (pd < 0.1 || ((pdx * fx + pdz * fz) / pd) >= cosArc)) {
+      const nx = pd > 0.1 ? pdx / pd : fx, nz = pd > 0.1 ? pdz / pd : fz;
+      pl.vx += nx * 8.5; pl.vz += nz * 8.5; pl.vy = Math.max(pl.vy, 4.5); pl.onGround = false;
+      pl.hp = Math.max(5, (pl.hp ?? 100) - 8);
+      this.events.push({ type: 'playerHurt', source: 'giantSwing', hp: pl.hp, x: pl.x, z: pl.z });
+      hits++;
+    }
+    dm.attackCd = 1.35;
+    this.events.push({ type: 'giantSkill', phase: 'hit', id: dm.id, x: dm.ai.x, z: dm.ai.z, yaw: dm.ai.facing, scale: sc, hits, range });
+    return hits;
   }
 
   // ── v10: 공룡 고유 스킬 ──────────────────────────────────────

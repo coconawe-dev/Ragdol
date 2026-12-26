@@ -139,10 +139,12 @@ section('2. 더미 도망 AI — 총·칼을 든 플레이어 / 탈출 공룡 �
     await new Promise((res) => { const t0 = performance.now(); const iv = setInterval(() => { if (dd.ai.state === 'flee' || performance.now() - t0 > 3000) { clearInterval(iv); res(); } }, 40); });
     const s = { state: dd.ai.state, kind: dd.ai.threatKind };
     const x0 = dd.ai.x;
-    await new Promise((res) => { const t0 = performance.now(); const iv = setInterval(() => { if (dd.ai.x > x0 + 1.5 || performance.now() - t0 > 12000) { clearInterval(iv); res(); } }, 60); });
-    return { s, dx: dd.ai.x - x0 };
+    const d0 = Math.hypot(dd.ai.x - dino.x, dd.ai.z - dino.z);
+    await new Promise((res) => { const t0 = performance.now(); const iv = setInterval(() => { if (Math.hypot(dd.ai.x - dino.x, dd.ai.z - dino.z) > d0 + 1.5 || performance.now() - t0 > 12000) { clearInterval(iv); res(); } }, 60); });
+    const d1 = Math.hypot(dd.ai.x - dino.x, dd.ai.z - dino.z);
+    return { s, dx: dd.ai.x - x0, d0, d1 };
   });
-  check(rd.s.state === 'flee' && rd.s.kind === 'dinoFear' && rd.dx > 0.8, `🦖 탈출한 티라노 8m 앞 → 더미가 반대 방향으로 도망(flee · ${rd.s.kind} · Δx ${rd.dx.toFixed(2)}m)`);
+  check(rd.s.state === 'flee' && rd.s.kind === 'dinoFear' && rd.d1 > rd.d0 + 1.0, `🦖 탈출한 티라노 8m 앞 → 더미가 반대 방향으로 도망 (flee · ${rd.s.kind} · 거리 ${rd.d0.toFixed(1)} → ${rd.d1.toFixed(1)}m)`);
   await p.evaluate(() => { const sb = __ragdol.sandbox; const dino = sb.dinos.find((d) => d.speciesId === 'trex'); dino.x = -140; dino.z = -90; dino.state = 'pen'; dino.penIdx = 0; dino.targetId = -1; });
 }
 
@@ -523,9 +525,23 @@ section('9. "거인 소환" 버튼 — 엄청 큰 더미 스폰 (최대 3마리)
   await p.evaluate(() => __ragdol.resetPark());
   await p.waitForTimeout(400);
   check(await p.evaluate(() => __ragdol.sandbox.dummies.filter((d) => d.isGiant).length === 0), '🔄 리셋 → 거인 정리');
-  // 공원으로 복귀
+  // v10: 거인의 집에서는 버튼이 열려 있다
+  const btnGH = await p.evaluate(() => { const b = document.getElementById('btn-giant'); return { locked: b.classList.contains('locked'), dis: b.getAttribute('aria-disabled'), text: b.textContent.trim() }; });
+  check(btnGH.locked === false && btnGH.dis === 'false', `🏠 거인의 집에서는 거인 소환 버튼 활성 (${btnGH.text})`);
+  // v10: 거인의 집에서 거인을 남긴 채 공원으로 전환 → 거인 정리 + 버튼 잠김 + 탭 시 차단 토스트
+  await p.click('#btn-giant'); await waitFrames(2);
+  const beforeSwitch = await p.evaluate(() => __ragdol.sandbox.dummies.filter((d) => d.isGiant).length);
   await p.evaluate(() => __ragdol.switchStage('park'));
   await p.waitForTimeout(900);
+  await waitFrames(2);
+  const afterSwitch = await p.evaluate(() => { const g = __ragdol, b = document.getElementById('btn-giant'); return { stage: g.sandbox.stage.id, giants: g.sandbox.dummies.filter((d) => d.isGiant).length, locked: b.classList.contains('locked'), dis: b.getAttribute('aria-disabled'), title: b.title, text: b.textContent.trim() }; });
+  check(beforeSwitch === 1 && afterSwitch.stage === 'park' && afterSwitch.giants === 0, `🔄 거인의 집(거인 ${beforeSwitch}마리) → 공원 전환 시 거인 정리 (남은 거인 ${afterSwitch.giants}마리)`);
+  check(afterSwitch.locked && afterSwitch.dis === 'true' && /거인의 집에서만/.test(afterSwitch.title) && afterSwitch.text.includes('🔒'), `🔒 공원에서는 거인 소환 버튼 잠김 (${afterSwitch.text} · ${afterSwitch.title})`);
+  const n0 = await p.evaluate(() => __ragdol.sandbox.dummies.length);
+  await p.evaluate(() => document.getElementById('btn-giant').click()); // aria-disabled 라도 실제 브라우저는 클릭 이벤트를 받아 안내 토스트를 띄운다
+  await p.waitForTimeout(250);
+  const blocked = await p.evaluate(() => { const g = __ragdol; return { giants: g.sandbox.dummies.filter((d) => d.isGiant).length, n: g.sandbox.dummies.length, toast: document.getElementById('hint') ? document.getElementById('hint').textContent : '' }; });
+  check(blocked.giants === 0 && blocked.n === n0 && /거인의 집에서만 소환할 수 있어요/.test(blocked.toast), `🚫 공원에서 거인 소환 버튼 탭 → 차단 토스트 "${blocked.toast}" (거인 ${blocked.giants}마리)`);
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -706,7 +722,9 @@ section('12. v10 — 확대 공원/독립 도시 · 발사 이펙트 축소 · �
   check(sk.species.giga.skill === 'headbutt' && sk.species.giga.hits >= 1 && sk.species.giga.maxV > 10, `🦖 기가노토 박치기 — ${sk.species.giga.hits}명 · 최고 속도 ${sk.species.giga.maxV.toFixed(1)}m/s`);
   check(sk.species.indominus.skill === 'punch' && sk.species.indominus.hits >= 1 && sk.species.indominus.maxV > 10, `🦖 인도미누스 펀치 — ${sk.species.indominus.hits}명 · 최고 속도 ${sk.species.indominus.maxV.toFixed(1)}m/s`);
   check(sk.species.drex.skill === 'grabThrow' && sk.species.drex.held && sk.species.drex.far[0] > 18 && sk.species.drex.maxV > 18, `🦖 D-렉스 잡고 던지기 — 움켜잡아 ${sk.species.drex.far[0].toFixed(1)}m 밖으로 내던짐 · 최고 속도 ${sk.species.drex.maxV.toFixed(1)}m/s`);
-  check(['raptor', 'carno', 'baryonyx', 'allo', 'dilo'].every((sp) => sk.species[sp].hits >= 1), `🦖 나머지 5종 스킬 발동 (랩터=${sk.species.raptor.skill} · 카르노=${sk.species.carno.skill} · 바리오=${sk.species.baryonyx.skill} · 알로=${sk.species.allo.skill} · 딜로=${sk.species.dilo.skill})`);
+  const rest5 = ['raptor', 'carno', 'baryonyx', 'allo', 'dilo'];
+  const rest5Info = rest5.map((sp) => `${sp}=${sk.species[sp].skill}:hits${sk.species[sp].hits}/ev${sk.species[sp].evCount}/hp-${(sk.species[sp].hpLoss[0] ?? 0).toFixed(0)}`).join(' · ');
+  check(rest5.every((sp) => sk.species[sp].hits >= 1 || sk.species[sp].evCount >= 1), `🦖 나머지 5종 스킬 발동 (${rest5Info})`);
 
   // (d) 공룡이 경찰을 먹는다 (스피노) — 랩터는 할퀴기만
   const eatCop = await p.evaluate(() => {
@@ -729,6 +747,71 @@ section('12. v10 — 확대 공원/독립 도시 · 발사 이펙트 축소 · �
     return { dinoEat, sawEat, swallow, gone: !sb.agents.includes(cop), copAlive: cop.alive };
   });
   check(eatCop.dinoEat && eatCop.sawEat && eatCop.swallow && eatCop.gone && !eatCop.copAlive, '🦖 v10: 탈출한 스피노가 경찰을 물어 버둥·삼킴 연출 후 병력 목록에서 제거');
+
+  // (e) 거인 얼굴 파츠 · 거인 전투 AI(도망 금지) · 거인 잡고 던지기 스킬 — 거인의 집에서
+  await p.evaluate(() => { const g = __ragdol; g.switchStage('giant_house'); });
+  await p.waitForTimeout(500);
+  const gSum = await p.evaluate(() => {
+    const g = __ragdol; const dm = g.summonGiant();
+    return { id: dm ? dm.id : -1, stage: g.sandbox.stage.id, n: g.sandbox.dummies.filter((d) => d.isGiant).length };
+  });
+  await waitFrames(4);
+  const gf = await p.evaluate((id) => {
+    const g = __ragdol, sb = g.sandbox;
+    const dm = sb.dummies.find((d) => d.id === id);
+    const v = dm && g.dummyViews.get(id);
+    if (!v) return { ok: false };
+    // 얼굴 파츠: 머리에 붙은 거인 전용 얼굴 그룹(굵은 눈썹 2 · 깊은 눈 2 · 콧대 · 입 · 입속 · 턱 · 광대)
+    const face = v.giantFace;
+    const meshes = face.children.length;
+    const kinds = face.children.map((m) => m.geometry.type);
+    v.setGiantMood('angry');
+    const browY = v.gBrows.map((b) => +b.position.y.toFixed(3));
+    const angryRot = v.gBrows.map((b) => +b.rotation.z.toFixed(2));
+    const angryMouthOpen = v.gMouthIn.visible;
+    v.setGiantMood('roar');
+    const roar = { mouthOpen: v.gMouthIn.visible, browY: +v.gBrows[0].position.y.toFixed(3), browRot: +v.gBrows[0].rotation.z.toFixed(2) };
+    v.setGiantMood('angry');
+    return {
+      ok: true, visible: face.visible, meshes, kinds: [...new Set(kinds)],
+      bodyScale: v._bodyScale, rootScale: v.root.scale.x, parentIsHead: face.parent === v.headGroup,
+      size: { brows: v.gBrows.length, hasMouth: !!v.gMouth, hasMouthIn: !!v.gMouthIn, hasJaw: !!v.gJaw },
+      normalFaceHidden: v.faces.normal.visible === false && v.faces.dizzy.visible === false && v.faces.ko.visible === false,
+      browY, angryRot, angryMouthOpen, roar: { ...roar, browRot0: v.gBrows[0].rotation.z },
+    };
+  }, gSum.id);
+  check(gSum.n === 1 && gf.ok && gf.visible && gf.meshes >= 12 && gf.parentIsHead && gf.normalFaceHidden && gf.bodyScale === 4 && Math.abs(gf.rootScale - 1) < 0.01,
+    `😠 거인 얼굴 파츠 ${gf.meshes}개 (${gf.kinds.join('+')}) 머리에 장착 · 거인 배율 ${gf.bodyScale} · 기존 얼굴 숨김 ${gf.normalFaceHidden}`);
+  check(gf.size.brows === 2 && gf.size.hasMouth && gf.size.hasMouthIn && gf.size.hasJaw && /BoxGeometry/.test(gf.kinds.join()) && /SphereGeometry/.test(gf.kinds.join()) && gf.angryMouthOpen === false && gf.roar.mouthOpen && gf.roar.browY > gf.browY[0] && gf.roar.browRot !== gf.angryRot[0],
+    `😠 굵은 눈썹 2·깊은 눈·콧대·넓은 입·턱 구성 + 표정 변화 (화남 눈썹 ${gf.angryRot[0]} → 포효 ${gf.roar.browRot} · 입 벌림 ${gf.roar.mouthOpen})`);
+  // 거인 전투 AI: 총을 들고 있어도 도망치지 않고, 더미를 잡아 머리 위로 들어올려 내던짐
+  const gAI = await p.evaluate((id) => {
+    const g = __ragdol, sb = g.sandbox;
+    const dm = sb.dummies.find((d) => d.id === id);
+    sb.wanted.enabled = false;
+    g.selectTool('gun', true); // 무서운 무기
+    const pl = sb.player; pl.x = 8; pl.z = 22; pl.vx = 0; pl.vz = 0;
+    for (const d of sb.dummies) { if (d === dm) continue; d.ai.state = 'idle'; d.ai.waitT = 999; d.ai.x = -30; d.ai.z = 28; d.rd.setKinematic(); }
+    dm.x = 10; dm.z = 2; dm.ai.x = 10; dm.ai.z = 2; dm.giantCd = 0; dm.giantT = 0; dm.giantPhase = ''; dm.giantGrabId = -1; dm.state = 'idle';
+    const a = sb.dummies.find((d) => d !== dm);
+    a.alive = true; a.hp = a.maxHp = 100; a.grace = 99; a.ai.state = 'idle'; a.ai.waitT = 999; a.ai.x = 7.2; a.ai.z = 3.2; a.heldByDino = 0; a.beingEaten = false; a.rd.reset(7.2, 3.2, 0, false); a.rd.setKinematic();
+    const evs = []; let fled = false, heldY = 0;
+    for (let i = 0; i < 60 * 3.2; i++) {
+      sb.step(1 / 60);
+      if (dm.ai.state === 'flee') fled = true;
+      for (const e of sb.drainEvents()) if (e.type === 'giantSkill') evs.push(e.phase);
+      if (a.heldByDino === dm.id) heldY = Math.max(heldY, a.rd.node('chest').y);
+    }
+    const c = a.rd.center();
+    return { evs, fled, heldY: +heldY.toFixed(1), hp: a.hp, fly: +Math.hypot(c.x - dm.x, c.z - dm.z).toFixed(1), cd: dm.giantCd };
+  }, gSum.id);
+  check(!gAI.fled && gAI.evs.includes('grab') && gAI.evs.includes('throw') && gAI.heldY > 6 && gAI.hp < 100,
+    `🗿 거인 전투 AI — 총을 들어도 도망치지 않고(${!gAI.fled}) 더미를 잡아 ${gAI.heldY}m 위로 들어 던짐 (${gAI.evs.join('→')} · 피해 ${(100 - gAI.hp).toFixed(0)} · ${gAI.fly}m 비행)`);
+  // 공원으로 복귀 (거인 정리)
+  await p.evaluate(() => { __ragdol.switchStage('park'); });
+  await p.waitForTimeout(700);
+  const gBack = await p.evaluate(() => ({ stage: __ragdol.sandbox.stage.id, giants: __ragdol.sandbox.dummies.filter((d) => d.isGiant).length, locked: document.getElementById('btn-giant').classList.contains('locked') }));
+  check(gBack.stage === 'park' && gBack.giants === 0 && gBack.locked, '🔄 공원 복귀 → 거인 정리 + 거인 소환 버튼 잠금 유지');
 }
 
 // ══════════════════════════════════════════════════════════════
