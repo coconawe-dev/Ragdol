@@ -352,6 +352,7 @@ button { font-family: inherit; color: inherit; border: none; background: none; c
 .switch i { position: absolute; left: 3px; top: 3px; width: 22px; height: 22px; border-radius: 50%; background: #fff; box-shadow: 0 2px 6px rgba(0,0,0,.35); transition: transform .15s; }
 .switch.on { background: linear-gradient(160deg, #ffc247, #ff8a2a); border-color: #ffe6a8; }
 .switch.on i { transform: translateX(22px); }
+.switch.dimmed { opacity: .42; }
 
 /* ── 구매 모달 ── */
 #modal-back { position: absolute; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center; background: rgba(4, 7, 14, .62); padding: 16px; }

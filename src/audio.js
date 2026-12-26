@@ -491,6 +491,57 @@ export class AudioEngine {
   }
   landThud() { this.thud(8); }
 
+  // v11: 초거대 거인 발소리 — 묵직한 초저음 쿵 (power 0..1, 거인 ×20은 1)
+  giantStep(power = 1) {
+    if (!this._gate('giantStep', 230)) return;
+    const g = Math.max(0.35, Math.min(1, 0.5 + 0.5 * (power || 0)));
+    this._noise({ type: 'lowpass', freq: 95, freqTo: 38, dur: 0.44, gain: 0.62 * g });
+    this._tone({ type: 'sine', freq: 52, freqTo: 22, dur: 0.52, gain: 0.88 * g });
+    this._tone({ type: 'triangle', freq: 86, freqTo: 34, dur: 0.24, gain: 0.26 * g });
+  }
+
+  // ── v11: 거대 고양이 · 거대 개 — 고음 띵 금지, 묵직한 저음 계열 ──
+  // 거대 고양이의 낮은 야옹 (미-야옹~ 끝에 음이 올랐다 내려온다)
+  petMeow() {
+    if (!this._gate('petMeow', 900)) return;
+    this._tone({ type: 'sawtooth', freq: 96, freqTo: 158, dur: 0.32, gain: 0.3, lp: 520, attack: 0.05 });
+    this._tone({ type: 'triangle', freq: 158, freqTo: 78, dur: 0.5, gain: 0.42, delay: 0.3, attack: 0.04 });
+    this._noise({ type: 'bandpass', freq: 420, freqTo: 240, q: 1.4, dur: 0.55, gain: 0.12, delay: 0.08, attack: 0.06 });
+  }
+
+  // 거대 개의 낮은 멍멍 두 번 (월월!)
+  petBark() {
+    if (!this._gate('petBark', 800)) return;
+    for (const d of [0, 0.24]) {
+      this._tone({ type: 'sawtooth', freq: 92, freqTo: 54, dur: 0.2, gain: 0.42, lp: 420, delay: d, attack: 0.02 });
+      this._noise({ type: 'lowpass', freq: 300, freqTo: 110, dur: 0.18, gain: 0.34, delay: d });
+    }
+  }
+  // 발굽 소리처럼 묵직한 펫 발걸음
+  petStep() {
+    if (!this._gate('petStep', 240)) return;
+    this._noise({ type: 'lowpass', freq: 110, freqTo: 48, dur: 0.26, gain: 0.46 });
+    this._tone({ type: 'sine', freq: 62, freqTo: 30, dur: 0.3, gain: 0.62 });
+  }
+  // 더미를 물어 씹는 소리 (우적우적 · 바삭)
+  petChomp() {
+    if (!this._gate('petChomp', 180)) return;
+    this._noise({ type: 'bandpass', freq: 340, freqTo: 120, q: 1.1, dur: 0.14, gain: 0.46 });
+    this._tone({ type: 'sine', freq: 84, freqTo: 38, dur: 0.2, gain: 0.55 });
+  }
+  petChew(kind = 'dog') {
+    if (!this._gate('petChew', 150)) return;
+    this._noise({ type: 'bandpass', freq: kind === 'cat' ? 300 : 260, freqTo: 96, q: 1.3, dur: 0.12, gain: 0.36 });
+    this._tone({ type: 'triangle', freq: 72, freqTo: 34, dur: 0.14, gain: 0.34 });
+    if (kind === 'dog') this._tone({ type: 'sawtooth', freq: 58, freqTo: 40, dur: 0.28, gain: 0.16, lp: 220, attack: 0.05 }); // 으르렁
+  }
+  // 꿀꺽 — 삼키는 저음
+  petGulp() {
+    if (!this._gate('petGulp', 200)) return;
+    this._tone({ type: 'sine', freq: 98, freqTo: 34, dur: 0.34, gain: 0.62 });
+    this._noise({ type: 'lowpass', freq: 240, freqTo: 90, dur: 0.24, gain: 0.3, delay: 0.05 });
+  }
+
   ko() {
     if (!this._gate('ko', 250)) return;
     this.explosion(1.2);

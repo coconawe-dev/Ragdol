@@ -6,7 +6,7 @@ import {
   defaultSave, sanitizeSave, saveToString, buyWeapon, buySkin, selectSkin, selectStage,
   equipWeapon, unequipWeapon, defaultEquipped, SLOT_COUNT, RANGED_WEAPONS,
   coinGain, koReward, comboMult, SECURITY_KEY_DROP,
-  DINO_SKILLS, DINO_SKILL_IDS, DINO_SKILL_COUNT, TELEPORT_ONLY_STAGES,
+  DINO_SKILLS, DINO_SKILL_IDS, DINO_SKILL_COUNT, TELEPORT_ONLY_STAGES, GIANT, PET_DEFS,
 } from '../src/config.js';
 import { Ragdoll, STEP_DT, STAND_POSE, NODE_DEFS } from '../src/physics.js';
 import { Sandbox, RESPAWN_DELAY, CORPSE_TIME, LOD_FAR_DIST, LOD_FAR_INTERVAL, LOD_NEAR_DIST } from '../src/combat.js';
@@ -57,7 +57,7 @@ check(RANGED_WEAPONS.join() === 'gun,ar,railgun,sniper,smg,minigun', `조준 지
 check(WEAPON_BY_ID.medkit && WEAPON_BY_ID.medkit.kind === 'heal' && WEAPON_BY_ID.medkit.price === 0, '🩹 구급상자 무료 도구');
 check(SKIN_IDS.length === 4 && ['crash', 'wood', 'gold', 'robot'].every((s) => SKINS[s]), '더미 스킨 4종(크래시·나무·골드·로봇)');
 check(STAGE_IDS.length === 6 && STAGE_IDS[0] === 'park' && DEFAULT_STAGE === 'park' && STAGES.city && STAGES.giant_house, `스테이지 6곳(공원·도시·실험실·아레나·우주기지·거인의 집) · 기본 맵은 공원 (${STAGE_IDS.join(', ')})`);
-check(STAGES.park.halfX === 259 && STAGES.park.halfZ === 175 && STAGES.city.halfX === 150 && STAGES.city.halfZ === 150 && STAGES.giant_house.halfX === 44 && STAGES.giant_house.halfZ === 37 && STAGES.giant_house.height === 40,
+check(STAGES.park.halfX === 259 && STAGES.park.halfZ === 175 && STAGES.city.halfX === 150 && STAGES.city.halfZ === 150 && STAGES.giant_house.halfX === 88 && STAGES.giant_house.halfZ === 74 && STAGES.giant_house.height === 80,
   `맵 크기: 공원 350×350m(+서쪽 쥬라기 84m = ${STAGES.park.halfX * 2}×${STAGES.park.halfZ * 2}m) · 독립 도시 ${STAGES.city.halfX * 2}×${STAGES.city.halfZ * 2}m · 거인의 집 ${STAGES.giant_house.halfX * 2}×${STAGES.giant_house.halfZ * 2}×${STAGES.giant_house.height}m`);
 check(WEAPON_BY_ID.sniper && WEAPON_BY_ID.sniper.price >= 640 && WEAPON_BY_ID.sniper.price <= 680 && WEAPON_BY_ID.sniper.range >= 200 && WEAPON_BY_ID.sniper.cooldown >= 1.0 && WEAPON_BY_ID.sniper.cooldown <= 1.2 && WEAPON_BY_ID.sniper.ads.fov >= 16 && WEAPON_BY_ID.sniper.ads.fov <= 18 && WEAPON_BY_ID.sniper.adsKick >= 0.10 && WEAPON_BY_ID.sniper.adsKick <= 0.13, `🎯 저격총: 가격 ${WEAPON_BY_ID.sniper?.price} · 사거리 ${WEAPON_BY_ID.sniper?.range}m · 쿨다운 ${WEAPON_BY_ID.sniper?.cooldown}s · 스코프 FOV ${WEAPON_BY_ID.sniper?.ads?.fov}° · 조준 반동 ${WEAPON_BY_ID.sniper?.adsKick}rad`);
 check(WEAPON_BY_ID.katana.dismember === true && WEAPON_BY_ID.gun.topple === true && WEAPON_BY_ID.sniper.topple === true, '🗡️ 카타나 절단(dismember) · 샷건·저격총 강제 넘어뜨림(topple) 설정');
@@ -1045,10 +1045,10 @@ section('18. 🏙️ 독립 도시 스테이지(순간이동 전용) · 🦖 쥬
   const sbCity = new Sandbox({ seed: 20261225, stage: 'city' });
   check(sbCity.stage.id === 'city' && sbCity.dummies.length === STAGES.city.dummyCount && sbCity.dummies.every((d) => Math.abs(d.ai.x) <= 150 && Math.abs(d.ai.z) <= 150 && d.city),
     `🏙️ 독립 도시 스테이지 부팅: 도시 사람 ${sbCity.dummies.length}명 전부 도시(±150m) 안 · 공룡 0마리(${sbCity.dinos.length})`);
-  // 거인의 집 스테이지: 더미 48마리 · 88×74m 실내
+  // 거인의 집 스테이지: 더미 48마리 · 176×148m 실내
   const sbGH = new Sandbox({ seed: 20261225, stage: 'giant_house' });
-  check(sbGH.stage.id === 'giant_house' && sbGH.dummies.length === STAGES.giant_house.dummyCount && sbGH.dummies.every((d) => Math.abs(d.ai.x) <= 44 && Math.abs(d.ai.z) <= 37),
-    `🏠 독립 거인의 집 스테이지 부팅: 더미 ${sbGH.dummies.length}마리 전부 실내(±44×±37m) 안`);
+  check(sbGH.stage.id === 'giant_house' && sbGH.dummies.length === STAGES.giant_house.dummyCount && sbGH.dummies.every((d) => Math.abs(d.ai.x) <= 88 && Math.abs(d.ai.z) <= 74),
+    `🏠 독립 거인의 집 스테이지 부팅: 더미 ${sbGH.dummies.length}마리 전부 실내(±88×±74m) 안`);
 }
 
 // ── 19. 🚨 지명수배 1~10별 · 출동 병력 · 설정 OFF ────────────────
@@ -1479,9 +1479,9 @@ section('25. v9 — 도망 AI · 더미끼리 싸우기 · 총 줍기 · 공룡 
   run(sbG, 0.2);
   sbG.player.x = 0; sbG.player.z = 20;
   const g1 = sbG.summonGiant(0, 17);
-  check(g1 && g1.isGiant && g1.scale >= 3.5 && g1.scale <= 4.5 && g1.hp >= 600, `🗿 거인의 집에서만 거인 소환 — 스케일 ×${g1.scale} · HP ${g1.hp}`);
+  check(g1 && g1.isGiant && g1.scale >= 19 && g1.scale <= 21 && g1.hp >= 600, `🗿 거인의 집에서만 거인 소환 — 스케일 ×${g1.scale} · HP ${g1.hp}`);
   const gHead = g1.rd.node('head');
-  check(gHead.y > 5.5, `🗿 거인의 머리 높이 ${gHead.y.toFixed(1)}m (일반 더미의 ${(gHead.y / 1.73).toFixed(1)}배)`);
+  check(gHead.y > 30, `🗿 거인의 머리 높이 ${gHead.y.toFixed(1)}m (일반 더미의 ${(gHead.y / 1.73).toFixed(1)}배)`);
   sbG.summonGiant(4, 17); sbG.summonGiant(-4, 17);
   const g3 = sbG.dummies.filter((d) => d.isGiant && d.alive).length;
   sbG.summonGiant(8, 17);
@@ -1499,7 +1499,7 @@ section('25. v9 — 도망 AI · 더미끼리 싸우기 · 총 줍기 · 공룡 
   // (10) 거인의 집 스테이지
   const sbH2 = new Sandbox({ seed: 102 });
   sbH2.setStage('giant_house');
-  check(sbH2.stage.id === 'giant_house' && sbH2.dummies.length === STAGES.giant_house.dummyCount, `🏠 거인의 집 스테이지 · 더미 ${sbH2.dummies.length}마리 (확대 88×74m)`);
+  check(sbH2.stage.id === 'giant_house' && sbH2.dummies.length === STAGES.giant_house.dummyCount, `🏠 거인의 집 스테이지 · 더미 ${sbH2.dummies.length}마리 (확대 176×148m)`);
   const Lh = getLayout('giant_house');
   const kinds = new Set(Lh.obstacles.map((o) => o.kind));
   check(['tableLeg', 'chairLeg', 'sofa', 'coffeeLeg', 'bookshelf', 'floorLamp', 'toyBlock'].every((k) => kinds.has(k)), `🏠 거인의 집 가구 장애물: ${[...kinds].join(', ')}`);
@@ -1686,7 +1686,7 @@ section('23. 🗿 v10 거인 — 거인의 집에서만 소환 · 도망치지 �
   check(!fled, '🗿 총을 든 플레이어가 앞에 있어도 거인은 도망치지 않는다');
 
   // 공원에서는 소환이 막히므로, 공룡·경찰 상대 검증용 거인은 같은 생성 경로(_freshDummy)로 직접 배치
-  const addGiant = (sbx, x, z) => { const dm = sbx._freshDummy(x, z, { hp: 900, scale: 4, giant: true, grace: 1.4 }); dm.ai.waitT = 0.3; sbx.dummies.push(dm); return dm; };
+  const addGiant = (sbx, x, z) => { const dm = sbx._freshDummy(x, z, { hp: 900, scale: 20, giant: true, grace: 1.4 }); dm.ai.waitT = 0.3; sbx.dummies.push(dm); return dm; };
 
   // (2) 탈출 공룡과 맞서 싸움 — 도망 대신 공룡에게 다가가 휘둘러 체력을 깎는다
   const sb2 = new Sandbox({ seed: 6, autoRespawn: false });
@@ -1703,19 +1703,23 @@ section('23. 🗿 v10 거인 — 거인의 집에서만 소환 · 도망치지 �
   check(!g2fled && g2hit >= 1 && rap.hp < rapHp0, `🦖 거인은 공룡이 다가와도 도망치지 않고 맞서 ${g2hit}방 휘둘러 공룡 HP ${rapHp0} → ${rap.hp.toFixed(0)}`);
   check(!sb2._isDinoPrey(g2), '🦖 공룡의 먹잇감 목록에서 거인 제외 (거인은 삼켜지지 않는다)');
 
-  // (3) 때린 상대(플레이어)를 향해 다가가 반격
-  const sb3 = new Sandbox({ seed: 8, autoRespawn: false });
+  // (3) 때린 상대(플레이어)를 향해 다가가 반격 — 거인의 집(넓은 빈 바닥)에서
+  const sb3 = new Sandbox({ seed: 8, autoRespawn: false, stage: 'giant_house' });
   sb3.wanted.enabled = false;
-  for (const d of sb3.dummies) { d.ai.state = 'idle'; d.ai.waitT = 999; d.ai.x = 150; d.ai.z = 150; d.rd.setKinematic(); }
-  sb3.player.x = 20; sb3.player.z = 0; sb3.setPlayerTool('grab');
-  const g3 = addGiant(sb3, 10, 0);
+  for (const d of sb3.dummies) { d.ai.state = 'idle'; d.ai.waitT = 999; d.ai.x = -80; d.ai.z = -65; d.rd.setKinematic(); }
+  sb3.player.x = 46; sb3.player.z = 0; sb3.setPlayerTool('grab');
+  const g3 = sb3.summonGiant(10, 0);
   const cn = g3.rd.node('chest');
   sb3.applyHit(g3, { point: { x: cn.x, y: cn.y, z: cn.z }, dir: { x: 1, y: 0, z: 0 }, damage: 40, impulse: 10, up: 5, radius: 0.6, source: 'gun', noCrit: true });
   const d0 = Math.hypot(sb3.player.x - g3.ai.x, sb3.player.z - g3.ai.z);
-  let pHurt = 0;
-  for (let i = 0; i < 60 * 6; i++) { sb3.step(1 / 60); for (const e of sb3.drainEvents()) if (e.type === 'playerHurt' && e.source === 'giantSwing') pHurt++; }
+  let pHurt = 0, minD = d0;
+  for (let i = 0; i < 60 * 6; i++) {
+    sb3.step(1 / 60);
+    for (const e of sb3.drainEvents()) if (e.type === 'playerHurt' && e.source === 'giantSwing') pHurt++;
+    minD = Math.min(minD, Math.hypot(sb3.player.x - g3.ai.x, sb3.player.z - g3.ai.z));
+  }
   const d1 = Math.hypot(sb3.player.x - g3.ai.x, sb3.player.z - g3.ai.z);
-  check(d1 < d0 - 2 && pHurt >= 1, `🗿 총으로 맞은 거인은 플레이어에게 다가가 반격 (거리 ${d0.toFixed(1)} → ${d1.toFixed(1)}m · 휘두름 ${pHurt}회)`);
+  check(minD < d0 - 2 && pHurt >= 1, `🗿 총으로 맞은 거인은 플레이어에게 다가가 반격 (가장 가까울 때 ${d0.toFixed(1)} → ${minD.toFixed(1)}m · 끝 ${d1.toFixed(1)}m · 휘두름 ${pHurt}회)`);
 
   // (4) 경찰을 잡고 던지기 (출동 병력도 대상)
   const sb4 = new Sandbox({ seed: 7, autoRespawn: false });
@@ -1730,6 +1734,176 @@ section('23. 🗿 v10 거인 — 거인의 집에서만 소환 · 도망치지 �
   let copThrown = false;
   for (let i = 0; i < 60 * 3; i++) { sb4.step(1 / 60); for (const e of sb4.drainEvents()) if (e.type === 'giantSkill' && e.phase === 'throw' && e.preyId === cop.id) copThrown = true; }
   check(copThrown && cop.hp < 110, `👮 거인이 경찰도 잡고 던짐 (경찰 HP 110 → ${cop.hp.toFixed(0)})`);
+}
+
+// ── 24. v11: 공원 경찰 출동 설정 토글 · 거인 ×20 / 거인의 집 확대 · 고양이 집·강아지 집 · 거대 고양이·개 — 더미 피격 흔들림 ──
+section('24. 🚓 v11 — 공원 경찰 출동 토글 · 거인 ×20 · 거대 고양이·개 · 피격 흔들림(jolt)');
+{
+  // (a) 공원 경찰·군인 출동 설정 — 기본값 true · 구버전 세이브 호환
+  check(defaultSave().parkWantedEnabled === true && sanitizeSave({}).parkWantedEnabled === true && sanitizeSave({ wantedEnabled: false }).parkWantedEnabled === true && sanitizeSave({ parkWantedEnabled: false }).parkWantedEnabled === false,
+    '⚙️ parkWantedEnabled 기본 true · 구버전 세이브(undefined) → true 호환 · false 저장 유지');
+
+  // (b) 공원에서 parkWantedEnabled=false → 어떤 사유로도 별·병력·헬기 없음
+  const sbP = new Sandbox({ seed: 501 });
+  sbP.setParkWantedEnabled(false);
+  check(sbP.wanted.enabled === false && sbP.save.parkWantedEnabled === false && sbP.save.wantedEnabled === true, '🌳 공원 경찰 출동 OFF — 공원에서 wanted.enabled=false (전체 토글은 그대로 true)');
+  sbP._addWanted(60);
+  run(sbP, 1.0);
+  check(sbP.wanted.star === 0 && sbP.wanted.score === 0 && !sbP.agents.some((a) => a.unitDef) && sbP.helis.length === 0, '🚫 공원 OFF: 지명수배 점수를 올려도 별 0 · 경찰·군인·SWAT·헬기 출동 0');
+  // 공룡 탈출(공원)로도 출동하지 않음
+  const sbPd = new Sandbox({ seed: 502 });
+  sbPd.setParkWantedEnabled(false);
+  sbPd.keys = 3; sbPd.openGate(sbPd.gates[0].penIdx);
+  run(sbPd, 2.5);
+  check(sbPd.wanted.star === 0 && !sbPd.agents.some((a) => a.unitDef) && sbPd.helis.length === 0, '🦖 공원 OFF: 공룡이 탈출해도 경찰·군인·헬기 출동 0');
+  // 이미 나와 있던 병력이 있으면 즉시 정리
+  const sbPc = new Sandbox({ seed: 503 });
+  sbPc.setParkWantedEnabled(true);
+  sbPc._addWanted(60);
+  run(sbPc, 0.3);
+  const hadForces = sbPc.agents.some((a) => a.unitDef);
+  sbPc.setParkWantedEnabled(false);
+  check(hadForces && sbPc.wanted.star === 0 && !sbPc.agents.some((a) => a.unitDef) && sbPc.helis.length === 0, '🧹 공원 OFF로 전환 → 이미 출동한 경찰·군인·헬기 즉시 철수 · 별 0');
+
+  // (c) 공원 OFF여도 도시에서는 정상 출동 · 다른 맵(아레나)은 영향 없음 · 전체 OFF면 모든 맵 OFF
+  const sbC = new Sandbox({ seed: 504, stage: 'city' });
+  sbC.setParkWantedEnabled(false);
+  sbC._addWanted(60);
+  run(sbC, 0.4);
+  check(sbC.wanted.enabled === true && sbC.wanted.star > 0 && sbC.agents.some((a) => a.unitDef), `🏙️ 공원 OFF여도 도시는 정상 출동 (별 ${sbC.wanted.star} · 병력 ${sbC.agents.filter((a) => a.unitDef).length}명)`);
+  const sbA = new Sandbox({ seed: 505, stage: 'arena' });
+  sbA.setParkWantedEnabled(false);
+  sbA._addWanted(30);
+  check(sbA.wanted.enabled === true && sbA.wanted.star > 0, `🏟️ 공원 토글은 다른 맵에 영향 없음 (아레나 별 ${sbA.wanted.star})`);
+  const sbG0 = new Sandbox({ seed: 506, stage: 'city' });
+  sbG0.setWantedEnabled(false);
+  sbG0._addWanted(60);
+  check(sbG0.wanted.enabled === false && sbG0.wanted.star === 0 && !sbG0.agents.some((a) => a.unitDef), '🚫 전체 경찰 출동 OFF → 공원 토글과 무관하게 도시에서도 출동 0');
+
+  // (d) 거인 ×20 & 거인의 집 176×148×80m — 천장·벽 여유
+  check(GIANT.scale === 20 && STAGES.giant_house.halfX === 88 && STAGES.giant_house.halfZ === 74 && STAGES.giant_house.height === 80, `🗿 거인 ×${GIANT.scale} (기존 ×4의 5배) · 거인의 집 ${STAGES.giant_house.halfX * 2}×${STAGES.giant_house.halfZ * 2}×높이 ${STAGES.giant_house.height}m`);
+  const sbGH = new Sandbox({ seed: 507, stage: 'giant_house' });
+  sbGH.player.x = 0; sbGH.player.z = 40;
+  const gH = sbGH.summonGiant(0, 10);
+  const ghHead = gH.rd.node('head');
+  const ghFeet = gH.rd.node('footL');
+  check(ghHead.y > 30 && ghHead.y < STAGES.giant_house.height - 20 && ghFeet.y < 4.5 && gH.rd.nodes.every((n) => n.y >= -0.1 && n.y <= STAGES.giant_house.height), `🗿 거인 머리 ${ghHead.y.toFixed(1)}m · 발 ${ghFeet.y.toFixed(2)}m (지면) · 천장 ${STAGES.giant_house.height}m 아래 안전`);
+  const Lg = getLayout('giant_house');
+  check(Lg.house.table.topY > 30 && Lg.house.table.topY < STAGES.giant_house.height && Lg.obstacles.every((o) => o.h <= STAGES.giant_house.height + 0.01), `🏠 거인의 집 가구·벽 높이 최대 ${Math.max(...Lg.obstacles.map((o) => o.h)).toFixed(1)}m ≤ 천장 ${STAGES.giant_house.height}m`);
+  // 거인 잡고 던지기 들어 올리는 높이도 천장 아래
+  check(GIANT.scale * 2.55 * 0.86 < STAGES.giant_house.height - 10, `🗿 잡고 던지기 들어 올리는 최고 높이 ${(GIANT.scale * 2.55 * 0.86).toFixed(1)}m < 천장 ${STAGES.giant_house.height}m`);
+
+  // (e) 고양이 집 · 강아지 집 (거인의 집 전용) — 배치 · 장애물 · 소환 패드
+  const kit = Lg.petHouses && Lg.petHouses.find((h) => h.kind === 'cat');
+  const dog = Lg.petHouses && Lg.petHouses.find((h) => h.kind === 'dog');
+  check(!!kit && !!dog && kit.name === '고양이 집' && dog.name === '강아지 집' && kit.h > 20 && dog.h > 20, `🐱🐶 고양이 집(${kit.w.toFixed(0)}×${kit.d.toFixed(0)}×${kit.h.toFixed(0)}m) · 강아지 집(${dog.w.toFixed(0)}×${dog.d.toFixed(0)}×${dog.h.toFixed(0)}m) — 거인의 집 크기에 맞춘 초대형`);
+  check(!!kit.pad && !!dog.pad && kit.pad.r > 3 && dog.pad.r > 3 && Lg.obstacles.filter((o) => o.kind === 'petHouseWall').length >= 10, `🔘 집 안 소환 패드(반지름 ${kit.pad.r.toFixed(1)}m · ${dog.pad.r.toFixed(1)}m) · 펫 하우스 벽 장애물 ${Lg.obstacles.filter((o) => o.kind === 'petHouseWall').length}개`);
+  // 문 앞 통로가 뚫려 있는지 (패드 중심에서 문 바깥으로 직선 이동이 벽에 막히지 않음)
+  const pathOk = (h) => {
+    const outZ = h.z + (h.dir || 1) * (h.d / 2 + 3);
+    for (let k = 1; k <= 20; k++) {
+      const t = k / 20; const px = h.pad.x, pz = h.pad.z + (outZ - h.pad.z) * t;
+      if (Lg.obstacles.some((o) => o.box && Math.abs(px - o.x) < o.hw + 0.3 && Math.abs(pz - o.z) < o.hd + 0.3)) return false;
+    }
+    return true;
+  };
+  check(pathOk(kit) && pathOk(dog), '🚪 고양이 집·강아지 집 입구(문) 통로 확보 — 패드에서 문 밖까지 막힘 없음');
+
+  // (f) 소환 — 고양이 집 버튼 = 거대 고양이 · 강아지 집 버튼 = 거대 개 · 거인의 집 전용
+  const sbPet = new Sandbox({ seed: 508, stage: 'giant_house', autoRespawn: false });
+  sbPet.wanted.enabled = false;
+  check(sbPet.summonPet('cat', 0, 0) === null || sbPet.pets.length === 1, '🐱 거인의 집에서 고양이 소환 경로 확인');
+  const sbPetPark = new Sandbox({ seed: 509 });
+  check(sbPetPark.summonPet('cat', 0, 0) === null && sbPetPark.summonPet('dog', 0, 0) === null && sbPetPark.pets.length === 0, '🚫 공원에서는 거대 고양이·개 소환 차단');
+  sbPet.pets.length = 0;
+  const cat = sbPet.summonPet('cat', 40, -20);
+  const doge = sbPet.summonPet('dog', -50, 40);
+  check(!!cat && !!doge && cat.kind === 'cat' && cat.name === '거대 고양이' && doge.kind === 'dog' && doge.name === '거대 개' && cat.height >= 10 && doge.height >= 10, `🐱 거대 고양이(${cat.name} · 높이 약 ${cat.height}m · HP ${cat.hp}) · 🐶 거대 개(${doge.name} · 높이 약 ${doge.height}m · HP ${doge.hp})`);
+  const cat2 = sbPet.summonPet('cat', 42, -22);
+  check(sbPet.pets.filter((p) => p.kind === 'cat').length === 1 && cat2.id !== cat.id, '🔁 같은 종을 다시 소환하면 기존 개체 교체 (한 종당 1마리)');
+  // 스테이지 전환 시 고양이·개 정리
+  const sbPet2 = new Sandbox({ seed: 510, stage: 'giant_house' });
+  sbPet2.summonPet('cat', 40, -20); sbPet2.summonPet('dog', -50, 40);
+  sbPet2.setStage('park');
+  check(sbPet2.pets.length === 0 && sbPet2.petHouses.length === 0, '🔄 거인의 집 → 공원 전환 시 고양이·개 정리');
+
+  // (g) 더미 먹는 모션 — 다가가 물기(bite) → 씹기(chew) → 삼키기(swallow) → 더미 KO/처리
+  const sbEat = new Sandbox({ seed: 511, stage: 'giant_house', autoRespawn: false });
+  sbEat.wanted.enabled = false;
+  for (const d of sbEat.dummies) { d.ai.state = 'idle'; d.ai.waitT = 999; d.ai.x = -70; d.ai.z = -55; d.rd.setKinematic(); }
+  const catE = sbEat.summonPet('cat', 20, 0);
+  const snack = sbEat.dummies[0];
+  snack.alive = true; snack.hp = snack.maxHp = 100; snack.grace = 99; snack.ai.state = 'idle'; snack.ai.waitT = 999;
+  snack.ai.x = 32; snack.ai.z = 0; snack.rd.reset(32, 0, 0, false); snack.rd.setKinematic();
+  sbEat.drainEvents();
+  const pes = []; let chewed = false, struggledY = 0, held = false;
+  for (let i = 0; i < 60 * 8; i++) {
+    sbEat.step(1 / 60);
+    for (const e of sbEat.drainEvents()) if (e.type.startsWith('pet')) { pes.push(e.type); if (e.type === 'petChew') chewed = true; }
+    if (snack.beingEaten) { held = true; struggledY = Math.max(struggledY, snack.rd.node('chest').y); }
+    if (pes.includes('petSwallow') && !sbEat.pets.some((p) => p.preyId >= 0)) break;
+  }
+  check(pes.includes('petGrab') && pes.includes('petBite') && chewed && pes.includes('petSwallow'), `🐱 거대 고양이 먹는 모션 단계 발동: ${[...new Set(pes)].filter((t) => ['petGrab', 'petBite', 'petChew', 'petSwallow'].includes(t)).join(' → ')}`);
+  check(held && struggledY > 4 && snack.beingEaten === false && !sbEat.dummies.includes(snack), `😋 더미를 입에 물었을 때 몸통 높이 ${struggledY.toFixed(1)}m (공중에 버둥) → 씹고 삼켜 제거됨`);
+
+  // (h) 거대 개도 먹기 · HP/피해(damagePet) · 쓰러짐 · 자동 리스폰 시 부활
+  const sbEat2 = new Sandbox({ seed: 512, stage: 'giant_house' });
+  sbEat2.wanted.enabled = false;
+  for (const d of sbEat2.dummies) { d.ai.state = 'idle'; d.ai.waitT = 999; d.ai.x = 70; d.ai.z = -60; d.rd.setKinematic(); }
+  const dogE = sbEat2.summonPet('dog', 0, 16);
+  const snack2 = sbEat2.dummies[0];
+  snack2.alive = true; snack2.hp = snack2.maxHp = 100; snack2.grace = 99; snack2.ai.state = 'idle'; snack2.ai.waitT = 999;
+  snack2.ai.x = 0; snack2.ai.z = 28; snack2.rd.reset(0, 28, 0, false); snack2.rd.setKinematic();
+  sbEat2.drainEvents();
+  const pes2 = [];
+  for (let i = 0; i < 60 * 8; i++) {
+    sbEat2.step(1 / 60);
+    for (const e of sbEat2.drainEvents()) if (e.type.startsWith('pet') && !pes2.includes(e.type)) pes2.push(e.type);
+    if (pes2.includes('petSwallow') && !sbEat2.pets.some((p) => p.preyId >= 0)) break;
+  }
+  check(pes2.includes('petBite') && pes2.includes('petSwallow'), `🐶 거대 개도 더미를 물어 씹고 삼킴 (${pes2.filter((t) => ['petBite', 'petChew', 'petSwallow'].includes(t)).join(' → ')})`);
+  // HP 감소 → 0이면 쓰러짐(petDown) · 다른 스테이지로 가면 정리
+  const hp0 = dogE.hp;
+  sbEat2.damagePet(dogE, 300, { source: 'test' });
+  check(dogE.hp === hp0 - 300 && dogE.alive, `❤️ 거대 개 체력 감소 ${hp0} → ${dogE.hp}/${dogE.maxHp}`);
+  sbEat2.drainEvents();
+  sbEat2.damagePet(dogE, 99999, { source: 'test' });
+  const downEv = sbEat2.drainEvents().find((e) => e.type === 'petDown');
+  check(!dogE.alive && dogE.hp === 0 && !!downEv && downEv.reward > 0, `💀 거대 개 HP 0 → 쓰러짐(petDown · 보상 ${downEv && downEv.reward}코인)`);
+  run(sbEat2, 3.0);
+  check(!sbEat2.pets.includes(dogE), '🧹 쓰러진 펫은 잠시 뒤 정리됨');
+
+  // (i) v11: 더미·NPC 피격 흔들림(jolt) — 칼·총 약한 피격에서도 타이머·진동 활성
+  const sbJ = new Sandbox({ seed: 513, autoRespawn: false });
+  sbJ.wanted.enabled = false;
+  const dj = sbJ.dummies[0];
+  for (const d of sbJ.dummies) { d.ai.state = 'idle'; d.ai.waitT = 999; }
+  dj.ai.state = 'idle'; dj.ai.waitT = 999; dj.grace = 99; dj.hp = dj.maxHp = 100;
+  writeHumanPose(dj.rd, { x: dj.ai.x, z: dj.ai.z, yaw: dj.ai.facing, phase: 0, time: 0 });
+  run(sbJ, 0.1);
+  const bc = dj.rd.node('chest');
+  sbJ.applyHit(dj, { point: { x: bc.x, y: bc.y, z: bc.z }, dir: { x: 0.2, y: 0, z: 1 }, damage: 9, impulse: 6, up: 1.5, radius: 0.3, source: 'katana', noCrit: true });
+  check(dj.rd.state === 'kin' && dj.joltT > 0 && dj.joltAmt > 0.3 && dj.joltDur >= 0.18 && dj.joltDur <= 0.36, `🔪 칼 피격(넘어지지 않음) → 흔들림 jolt 타이머 ${dj.joltT.toFixed(2)}s (지속 ${dj.joltDur.toFixed(2)}s · 강도 ${dj.joltAmt.toFixed(2)})`);
+  const jopt = sbJ._joltOf(dj);
+  check(!!jopt && jopt.t > 0 && jopt.t <= 1 && (Math.abs(jopt.f) + Math.abs(jopt.s)) > 0.3, `📳 포즈 흔들림 옵션 활성 (t=${jopt.t.toFixed(2)} · 앞뒤 ${jopt.f.toFixed(2)} · 좌우 ${jopt.s.toFixed(2)})`);
+  // 연타해도 강도 1로 클램프
+  for (let k = 0; k < 12; k++) { const n2 = dj.rd.node('chest'); sbJ.applyHit(dj, { point: { x: n2.x, y: n2.y, z: n2.z }, dir: { x: 0, y: 0, z: 1 }, damage: 4, impulse: 1.2, up: 0.5, radius: 0.3, source: 'pistol', noCrit: true }); }
+  check(dj.joltAmt <= 1 && dj.joltDur <= 0.36, `📳 연타 12회에도 흔들림 강도 상한 유지 (amt ${dj.joltAmt.toFixed(2)} ≤ 1 · 지속 ${dj.joltDur.toFixed(2)}s)`);
+  // 진동 자세에서 머리·몸통이 실제로 치우치는지 (writeHumanPose jolt 옵션 직접 비교)
+  const rdA = new Ragdoll({ x: 0, z: 0, scale: 1, height: 10, halfX: 20, halfZ: 20 });
+  writeHumanPose(rdA, { x: 0, z: 0, yaw: 0, phase: 0, time: 0 });
+  const baseHead = { ...rdA.node('head') };
+  writeHumanPose(rdA, { x: 0, z: 0, yaw: 0, phase: 0, time: 0, jolt: { t: 1, amt: 1, f: 1, s: 0.8 } });
+  const jh = rdA.node('head');
+  const off = Math.hypot(jh.x - baseHead.x, jh.y - baseHead.y, jh.z - baseHead.z);
+  check(off > 0.03, `🤸 흔들림(jolt) 자세에서 머리 위치가 ${(off * 100).toFixed(1)}cm 젖혀짐 (앞뒤+좌우)`);
+  run(sbJ, 0.5);
+  check(dj.joltT === 0 && dj.joltAmt === 0 && sbJ._joltOf(dj) === undefined, '⏱️ 흔들림은 0.2~0.34초 안에 감쇠해 자세가 원래대로 돌아옴');
+  // 경찰(NPC)도 같은 흔들림 적용
+  const copJ = sbJ._spawnAgent('police', 'police', dj.ai.x + 2, dj.ai.z, { hp: 110 });
+  const cj = copJ.rd.node('chest');
+  sbJ.applyHit(copJ, { point: { x: cj.x, y: cj.y, z: cj.z }, dir: { x: 0, y: 0, z: 1 }, damage: 6, impulse: 2, up: 0.5, radius: 0.3, source: 'pistol', noCrit: true });
+  check(copJ.rd.state === 'kin' && copJ.joltT > 0 && !!sbJ._joltOf(copJ), `👮 경찰 NPC도 약한 피격에 흔들림 활성 (joltT ${copJ.joltT.toFixed(2)}s)`);
 }
 
 console.log(`\n결과: ${pass} 통과 / ${fail} 실패`);

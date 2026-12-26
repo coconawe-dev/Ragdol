@@ -3,7 +3,7 @@ import {
   WEAPONS, WEAPON_BY_ID, WEAPON_IDS, WEAPON_CATS, SKINS, SKIN_IDS, STAGES, STAGE_IDS,
   PART_ORDER, PART_LABEL, PART_STATE_LABEL, comboMult, SLOT_COUNT, isRangedWeapon, isGunWeapon, isDroppableWeapon,
   PLAYER_SKIN_PARTS, PLAYER_SKIN_PALETTE, HAT_STYLES, defaultPlayerSkin, sanitizePlayerSkin,
-} from './config.js?v=10';
+} from './config.js?v=11';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -26,7 +26,7 @@ export class UI {
       modalDesc: $('modal-desc'), modalPrice: $('modal-price'), modalOk: $('modal-ok'), modalCancel: $('modal-cancel'),
       slotBack: $('slot-back'), slotList: $('slot-list'), slotTitle: $('slot-title'), slotCancel: $('slot-cancel'),
       settingsBack: $('settings-back'), settings: $('settings'), btnSettings: $('btn-settings'),
-      settingsClose: $('settings-close'), setNumbers: $('set-numbers'), setWanted: $('set-wanted'), setBrawl: $('set-brawl'), setCombo: $('set-combo'),
+      settingsClose: $('settings-close'), setNumbers: $('set-numbers'), setWanted: $('set-wanted'), setParkWanted: $('set-park-wanted'), setBrawl: $('set-brawl'), setCombo: $('set-combo'),
       btnGiant: $('btn-giant'), btnDrop: $('btn-drop'), btnSkinOpen: $('btn-skin-open'),
       skinBack: $('skin-back'), skinModal: $('skin-modal'), skinBody: $('skin-body'), skinReset: $('skin-reset'), skinClose: $('skin-close'), skinDone: $('skin-done'),
       wantedWrap: $('wanted-wrap'), wantedStars: $('wanted-stars'), wantedNum: $('wanted-num'),
@@ -135,6 +135,7 @@ export class UI {
     this.el.settingsBack.addEventListener('click', () => this.closeSettings());
     this.el.setNumbers.addEventListener('click', () => { g.audio.ensure(); this.toggleNumbers(); });
     if (this.el.setWanted) this.el.setWanted.addEventListener('click', () => { g.audio.ensure(); g.setWantedEnabled(!(g.save.wantedEnabled !== false)); });
+    if (this.el.setParkWanted) this.el.setParkWanted.addEventListener('click', () => { g.audio.ensure(); g.setParkWantedEnabled(!(g.save.parkWantedEnabled !== false)); });
     if (this.el.setBrawl) this.el.setBrawl.addEventListener('click', () => { g.audio.ensure(); g.setDummyBrawl(!(g.save.dummyBrawl === true)); });
     if (this.el.setCombo) this.el.setCombo.addEventListener('click', () => { g.audio.ensure(); g.audio.click(); g.setShowCombo(!(g.save.showCombo !== false)); });
     // v9: 거인 소환 · 총 버리기
@@ -282,6 +283,13 @@ export class UI {
       this.el.setWanted.setAttribute('aria-checked', on ? 'true' : 'false');
       this.el.setWanted.classList.toggle('on', on);
     }
+    if (this.el.setParkWanted) {
+      const parkOn = this.game.save.parkWantedEnabled !== false;
+      this.el.setParkWanted.setAttribute('aria-checked', parkOn ? 'true' : 'false');
+      this.el.setParkWanted.classList.toggle('on', parkOn);
+      // 전체 출동 OFF면 공원 토글도 흐리게 안내 (그래도 상태값은 따로 유지)
+      this.el.setParkWanted.classList.toggle('dimmed', !on);
+    }
   }
 
   // 상단 지명수배 별 HUD (별 0이면 숨김)
@@ -301,17 +309,28 @@ export class UI {
     this.applyWanted();
   }
 
-  // 우리 문 앞 상호작용 버튼 (문 열기 / 열쇠로 해금 / 문 닫기)
+  // 우리 문·펫 하우스 소환 패드 앞 상호작용 버튼 (문 열기/닫기 · 거대 고양이·개 소환)
   refreshInteract() {
     const btn = this.el.interactBtn, g = this.game;
     if (!btn) return;
-    const ng = g._nearGate;
-    if (!ng) {
+    const np = g._nearPet, ng = g._nearGate;
+    if (!ng && !np) {
       if (!btn.classList.contains('hidden')) btn.classList.add('hidden');
       this._lastInteract = '';
       return;
     }
     let label;
+    if (np && !ng) {
+      // v11: 펫 하우스 안 빛나는 소환 패드
+      label = np.kind === 'cat' ? '🐱 거대 고양이 소환' : '🐶 거대 개 소환';
+      if (this._lastInteract !== label) {
+        this._lastInteract = label;
+        if (this.el.interactLabel) this.el.interactLabel.textContent = label;
+      }
+      btn.classList.remove('locked');
+      btn.classList.remove('hidden');
+      return;
+    }
     if (ng.open) label = '🚪 문 닫기';
     else if (ng.locked) label = g.sandbox.keys > 0 ? `🔑 열쇠로 해금 (보유 ${g.sandbox.keys})` : '🔒 보안 열쇠 필요';
     else label = '🚪 문 열기';

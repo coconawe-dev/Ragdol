@@ -84,7 +84,7 @@ section('1. 인벤토리 7칸 확장 — 핫바 · 키 1~7 · 상점/슬롯 교�
   // v10: 재접속(새 페이지 로드) 대신 같은 부팅 경로인 sanitizeSave 를 직접 호출해 구 세이브 마이그레이션 확인 (SwiftShader 재로딩 시간 절약)
   const migrated = await p.evaluate(async () => {
     const old = { v: 2, coins: 300, unlocked: ['grab', 'punch', 'hammer', 'bat', 'medkit', 'gun'], equipped: ['grab', 'punch', 'hammer', 'bat'], slot: 1 };
-    const m = await import('./src/config.js?v=10');
+    const m = await import('./src/config.js?v=11');
     const s = m.sanitizeSave(JSON.stringify(old));
     return { eq: s.equipped.slice(), slot: s.slot, tool: s.equipped[s.slot] };
   });
@@ -174,7 +174,7 @@ section('3. 설정(⚙️) — "더미끼리 싸우기" 토글 · 저장/복원 
   // 저장 유지 확인 (localStorage → 부팅 시 sanitizeSave 로 복원 · v10: 새 페이지 로드 대신 저장값과 복원 경로를 검증)
   const persisted = await p.evaluate(async () => {
     const ls = JSON.parse(localStorage.getItem('ragdol_save_v1') || '{}');
-    const m = await import('./src/config.js?v=10');
+    const m = await import('./src/config.js?v=11');
     return { saved: __ragdol.save.dummyBrawl, sb: __ragdol.sandbox.dummyBrawl, ls: ls.dummyBrawl, restored: m.sanitizeSave(ls).dummyBrawl };
   });
   check(persisted.saved === true && persisted.sb === true && persisted.ls === true && persisted.restored === true, 'localStorage 에 더미끼리 싸우기 ON 저장 → sanitizeSave 복원 시 유지');
@@ -475,7 +475,7 @@ section('8. 새 맵 「거인의 집 (Giant\'s House)」');
     };
   });
   check(st.stage === 'giant_house' && st.name === '거인의 집' && st.hudStage === '거인의 집', `🏠 거인의 집으로 이동 (${st.halfX * 2}m × ${st.halfZ * 2}m × 높이 ${st.height}m)`);
-  check(st.n === 48 && st.alive === st.n, `🧍 더미 ${st.n}마리 스폰 (확대 88×74m)`);
+  check(st.n === 48 && st.alive === st.n, `🧍 더미 ${st.n}마리 스폰 (확대 176×148m)`);
   check(st.obstacles >= 25 && ['tableLeg', 'chairLeg', 'sofa', 'coffeeLeg', 'bookshelf', 'floorLamp', 'toyBlock'].every((k) => st.kinds.includes(k)), `🪑 거대 가구 장애물 ${st.obstacles}개 (${st.kinds.join(',')})`);
   check(st.breakables >= 3 && st.meshes >= 120, `🧱 장난감 블록 파괴물 ${st.breakables}개 · 실내 메시 ${st.meshes}개 (원목 마루·벽지·창문·식탁·의자·소파·책장·조명·시계·액자)`);
   // 카메라가 실내 벽 밖으로 나가지 않는지 (경계 클램프)
@@ -503,8 +503,8 @@ section('9. "거인 소환" 버튼 — 엄청 큰 더미 스폰 (최대 3마리)
     const head = dm.rd.node('head');
     return { n: giants.length, scale: dm.scale, hp: dm.hp, maxHp: dm.maxHp, headY: head.y, viewScale: v ? v.root.scale.x : 0, bodyScale: v ? v._bodyScale : 0, near: Math.hypot(dm.ai.x - sb.player.x, dm.ai.z - sb.player.z), toast: document.getElementById('hint').textContent };
   });
-  check(g1.n === 1 && g1.scale === 4 && g1.hp === 900 && g1.headY > 6 && Math.abs(g1.bodyScale - 4) < 0.01 && Math.abs(g1.viewScale - 1) < 0.01, `🗿 거인 소환 성공 — 스케일 ×${g1.scale} · HP ${g1.hp} · 머리 높이 ${g1.headY.toFixed(1)}m · 몸체 배율 ${g1.bodyScale} (루트는 그대로 → 팔다리 흩어짐 수정)`);
-  check(g1.near >= 2 && g1.near <= 10, `📍 플레이어 앞 안전한 위치에 스폰 (${g1.near.toFixed(1)}m)`);
+  check(g1.n === 1 && g1.scale === 20 && g1.hp === 900 && g1.headY > 30 && Math.abs(g1.bodyScale - 20) < 0.01 && Math.abs(g1.viewScale - 1) < 0.01, `🗿 거인 소환 성공 — 스케일 ×${g1.scale} · HP ${g1.hp} · 머리 높이 ${g1.headY.toFixed(1)}m · 몸체 배율 ${g1.bodyScale} (루트는 그대로 → 팔다리 흩어짐 수정)`);
+  check(g1.near >= 15 && g1.near <= 60, `📍 플레이어 앞 안전한 위치에 스폰 (${g1.near.toFixed(1)}m)`);
   await p.click('#btn-giant'); await waitFrames(2);
   await p.click('#btn-giant'); await waitFrames(2);
   await p.click('#btn-giant'); await waitFrames(2);
@@ -600,7 +600,7 @@ section('10. 플레이어 커스텀 스킨 — 부위별 색상·모자 스타�
   // 저장 복원 확인 (v10: 새 페이지 로드 대신 localStorage 값 → sanitizeSave 복원 결과로 검증)
   const restored = await p.evaluate(async () => {
     const ls = JSON.parse(localStorage.getItem('ragdol_save_v1') || '{}');
-    const m = await import('./src/config.js?v=10');
+    const m = await import('./src/config.js?v=11');
     const sk = m.sanitizeSave(ls).playerSkin;
     return { sk };
   });
@@ -620,7 +620,7 @@ section('10. 플레이어 커스텀 스킨 — 부위별 색상·모자 스타�
 // ══════════════════════════════════════════════════════════════
 section('12. v10 — 확대 공원/독립 도시 · 발사 이펙트 축소 · 공룡 고유 스킬 · 공룡의 경찰 포식');
 {
-  // (a) 확대 공원(±175m + 서쪽 쥬라기 84m) · 도시 독립 맵(±150m) · 거인의 집(88×74×40)
+  // (a) 확대 공원(±175m + 서쪽 쥬라기 84m) · 도시 독립 맵(±150m) · 거인의 집(176×148×80)
   const geo = await p.evaluate(() => {
     const g = __ragdol, sb = g.sandbox, L = sb.layout;
     return {
@@ -634,7 +634,7 @@ section('12. v10 — 확대 공원/독립 도시 · 발사 이펙트 축소 · �
   });
   check(geo.id === 'park' && geo.halfX === 259 && geo.halfZ === 175 && geo.dummies === 82 && geo.gates === 10 && geo.gate0 === -224 && geo.penX === -259 && Math.abs(geo.fnt - 5.5125) < 0.01 && geo.treeOut === 0,
     `🌳 확대 공원 부팅: 518×350m(공원 350×350 + 서쪽 쥬라기 84m) · 더미 ${geo.dummies} · 우리 10개(게이트 x ${geo.gate0}) · 분수 반경 ${geo.fnt}m · 공원 밖 나무 ${geo.treeOut}그루`);
-  check(geo.stages.length === 6 && geo.city && geo.city.halfX === 150 && geo.city.dummyCount === 78 && geo.gh && geo.gh.dummyCount === 48 && geo.gh.h === 40,
+  check(geo.stages.length === 6 && geo.city && geo.city.halfX === 150 && geo.city.dummyCount === 78 && geo.gh && geo.gh.dummyCount === 48 && geo.gh.h === 80 && geo.gh.halfX === 88 && geo.gh.halfZ === 74,
     `🗺️ 스테이지 6곳(${geo.stages.join(', ')}) · 도시 ${geo.city && geo.city.halfX * 2}m·${geo.city && geo.city.dummyCount}명 · 거인의 집 ${geo.gh && geo.gh.halfX * 2}×${geo.gh && geo.gh.halfZ * 2}×${geo.gh && geo.gh.h}m·${geo.gh && geo.gh.dummyCount}마리`);
 
   // (b) 미니건 연사 이펙트 축소 — 4발당 1회 트레이서/불꽃, 총구 섬광 축소, 풀 상한 유지
@@ -780,7 +780,7 @@ section('12. v10 — 확대 공원/독립 도시 · 발사 이펙트 축소 · �
       browY, angryRot, angryMouthOpen, roar: { ...roar, browRot0: v.gBrows[0].rotation.z },
     };
   }, gSum.id);
-  check(gSum.n === 1 && gf.ok && gf.visible && gf.meshes >= 12 && gf.parentIsHead && gf.normalFaceHidden && gf.bodyScale === 4 && Math.abs(gf.rootScale - 1) < 0.01,
+  check(gSum.n === 1 && gf.ok && gf.visible && gf.meshes >= 12 && gf.parentIsHead && gf.normalFaceHidden && gf.bodyScale === 20 && Math.abs(gf.rootScale - 1) < 0.01,
     `😠 거인 얼굴 파츠 ${gf.meshes}개 (${gf.kinds.join('+')}) 머리에 장착 · 거인 배율 ${gf.bodyScale} · 기존 얼굴 숨김 ${gf.normalFaceHidden}`);
   check(gf.size.brows === 2 && gf.size.hasMouth && gf.size.hasMouthIn && gf.size.hasJaw && /BoxGeometry/.test(gf.kinds.join()) && /SphereGeometry/.test(gf.kinds.join()) && gf.angryMouthOpen === false && gf.roar.mouthOpen && gf.roar.browY > gf.browY[0] && gf.roar.browRot !== gf.angryRot[0],
     `😠 굵은 눈썹 2·깊은 눈·콧대·넓은 입·턱 구성 + 표정 변화 (화남 눈썹 ${gf.angryRot[0]} → 포효 ${gf.roar.browRot} · 입 벌림 ${gf.roar.mouthOpen})`);

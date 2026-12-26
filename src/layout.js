@@ -1,6 +1,6 @@
 // layout.js — 스테이지별 순수 데이터(장애물·웨이포인트·스폰·파괴 가능 오브젝트). three.js 의존 없음
-import { STAGES } from './config.js?v=10';
-import { mulberry32, clamp } from './physics.js?v=10';
+import { STAGES } from './config.js?v=11';
+import { mulberry32, clamp } from './physics.js?v=11';
 
 // 장애물의 대략 반경 — 원기둥은 o.r, 상자(o.box)는 외접 반지름
 function obsRadius(o) { return o.box ? Math.hypot(o.hw, o.hd) : o.r; }
@@ -537,6 +537,27 @@ function buildGiantHouse() {
   addBreakable('blocks', 20.0, 11.5, 0.8);
   addBreakable('blocks', -19.5, -15.5, 0.2);
 
+  // ── v11: 고양이 집 · 강아지 집 (거인의 집마다 맞는 거대 펫 하우스 — 문으로 걸어 들어가 안의 소환 패드를 누른다) ──
+  //   dir: +1 = 문이 +z(남쪽) 벽, -1 = 문이 -z(북쪽) 벽. pad = 집 안 소환 패드 위치.
+  const petHouses = [
+    { kind: 'cat', name: '고양이 집', x: 17.2, z: -13.8, w: 9.0, d: 7.2, h: 11.0, wall: 0.5, doorW: 3.2, doorH: 4.4, dir: 1, pad: { x: 17.2, z: -12.8, r: 1.45 } },
+    { kind: 'dog', name: '강아지 집', x: -18.6, z: 16.4, w: 10.0, d: 7.6, h: 8.0, wall: 0.5, doorW: 3.4, doorH: 4.2, dir: -1, pad: { x: -18.6, z: 15.2, r: 1.45 } },
+  ];
+  for (const ph of petHouses) {
+    const hw = ph.w / 2, hd = ph.d / 2, wk = ph.wall;
+    const backZ = ph.z - ph.dir * (hd - wk / 2);
+    const frontZ = ph.z + ph.dir * (hd - wk / 2);
+    addBox(ph.x, backZ, hw, wk / 2, ph.h, 'petHouseWall');
+    addBox(ph.x - (hw - wk / 2), ph.z, wk / 2, hd, ph.h, 'petHouseWall');
+    addBox(ph.x + (hw - wk / 2), ph.z, wk / 2, hd, ph.h, 'petHouseWall');
+    const seg = hw - ph.doorW / 2;
+    if (seg > 0.05) {
+      addBox(ph.x - (ph.doorW / 2 + seg / 2), frontZ, seg / 2, wk / 2, ph.h, 'petHouseWall');
+      addBox(ph.x + (ph.doorW / 2 + seg / 2), frontZ, seg / 2, wk / 2, ph.h, 'petHouseWall');
+    }
+    // 문 위 상인방은 시각 전용(장애물은 2D라 문간을 막지 않게 장애물로 넣지 않는다)
+  }
+
   // 웨이포인트 (가구 사이 빈 바닥)
   for (let k = 0; k < 20; k++) {
     const a = (k / 20) * Math.PI * 2;
@@ -545,7 +566,7 @@ function buildGiantHouse() {
     const r = resolveCircle(x, z, 0.8, obstacles, HX - 2, HZ - 2);
     if (Math.hypot(r.x - x, r.z - z) < 1.2) waypoints.push({ x: r.x, z: r.z });
   }
-  for (const [x, z] of [[-11, -1.5], [-11, -15.5], [-4, 3], [-18, 10], [2, 0], [10, -10], [20, 0], [-20, 16], [6, 17], [-6, 12], [13, 16], [-2, -17]]) {
+  for (const [x, z] of [[-11, -1.5], [-11, -15.5], [-4, 3], [-18, 10], [2, 0], [10, -10], [20, 0], [-11, 15], [6, 17], [-6, 12], [13, 16], [-2, -17]]) {
     const r = resolveCircle(x, z, 0.8, obstacles, HX - 2, HZ - 2);
     if (Math.hypot(r.x - x, r.z - z) < 1.4) waypoints.push({ x: r.x, z: r.z });
   }
@@ -556,11 +577,11 @@ function buildGiantHouse() {
   };
   for (let k = 0; k < 12; k++) { const a = (k / 12) * Math.PI * 2; trySpawn(Math.cos(a) * 8.5, Math.sin(a) * 8.5); }
   for (let k = 0; k < 14; k++) { const a = (k / 14) * Math.PI * 2 + 0.2; trySpawn(Math.cos(a) * 17.5, Math.sin(a) * 12.5); }
-  for (const [x, z] of [[-10.5, -7.5], [-11.5, -9.2], [-8.5, -6.4], [-13.0, -10.6], [-15.5, 3.4], [-12.6, 2.2], [4.5, 4], [12, 0], [16, 15], [3, -8], [-3, 16], [20, -14], [8, -13], [-20, 12]]) trySpawn(x, z);
+  for (const [x, z] of [[-10.5, -7.5], [-11.5, -9.2], [-8.5, -6.4], [-13.0, -10.6], [-15.5, 3.4], [-12.6, 2.2], [4.5, 4], [12, 0], [16, 15], [3, -8], [-3, 16], [21, -8], [8, -13], [-22, 11]]) trySpawn(x, z);
 
   return {
     id: 'giant_house', half: Math.min(HX, HZ), halfX: HX, halfZ: HZ, obstacles, waypoints, spawns,
-    playerStart: { x: 0, z: 13.4 },
+    playerStart: { x: 0, z: 13.4 }, petHouses,
     trees: [], lamps: [], benches: [], bins: [], flowerBeds: [], gazebo: null, arch: null, breakables, hazards: [],
     cityBuildings: [], cityLamps: [], signals: [], citySpawns: [], cityWaypoints: [],
     pens: [], gates: [], guardSpawns: [], guardWaypoints: [], dinoHomes: [],
@@ -593,11 +614,12 @@ function buildArenaLike(stageId) {
   };
 }
 
-// ── v9.1: 거인의 집 1.7배 확대 (88m × 74m × 40m) ────────────────
+// ── v11: 거인의 집 3.4배 확대 (176m × 148m × 80m) — 거인 ×20(약 36m)에도 천장·벽 여유 ──
 function scaleGiantLayout(L, K) {
   const s = (v) => v * K;
   for (const o of L.obstacles) { o.x = s(o.x); o.z = s(o.z); if (o.box) { o.hw = s(o.hw); o.hd = s(o.hd); } else o.r = s(o.r); o.h = s(o.h); }
-  for (const arr of [L.waypoints, L.spawns, L.breakables]) for (const o of arr) { o.x = s(o.x); o.z = s(o.z); }
+  for (const arr of [L.waypoints, L.spawns]) for (const o of arr) { o.x = s(o.x); o.z = s(o.z); }
+  for (const o of L.breakables) { o.x = s(o.x); o.z = s(o.z); o.radius = s(o.radius); o.height = s(o.height); }
   const h = L.house;
   const sc = (o, keys) => { o.x = s(o.x); o.z = s(o.z); for (const k of keys) if (o[k] !== undefined) o[k] = s(o[k]); };
   sc(h.table, ['hw', 'hd', 'topY', 'leg']); sc(h.table.plate, ['r']); sc(h.table.mug, ['r', 'h']);
@@ -605,7 +627,12 @@ function scaleGiantLayout(L, K) {
   sc(h.sofa, ['hw', 'hd', 'seatY', 'backY']); sc(h.coffee, ['hw', 'hd', 'topY']); sc(h.coffee.mug, ['r', 'h']); sc(h.coffee.book, ['w', 'd', 'h']);
   sc(h.shelf, ['hw', 'hd', 'h']); sc(h.lamp, ['baseR', 'poleR', 'h', 'shadeR', 'shadeH']);
   for (const b of h.blockPiles) { b.x = s(b.x); b.z = s(b.z); b.size = s(b.size); }
-  L.playerStart = { x: 0, z: 22.8 };
+  for (const ph of (L.petHouses || [])) {
+    ph.x = s(ph.x); ph.z = s(ph.z); ph.w = s(ph.w); ph.d = s(ph.d); ph.h = s(ph.h);
+    ph.wall = s(ph.wall); ph.doorW = s(ph.doorW); ph.doorH = s(ph.doorH);
+    ph.pad.x = s(ph.pad.x); ph.pad.z = s(ph.pad.z); ph.pad.r = s(ph.pad.r);
+  }
+  L.playerStart = { x: 0, z: 13.4 * K };
   return L;
 }
 
@@ -690,7 +717,7 @@ const cache = new Map();
 export function getLayout(stageId) {
   const id = STAGES[stageId] ? stageId : 'park';
   if (cache.has(id)) return cache.get(id);
-  const L = id === 'park' ? buildPark() : id === 'city' ? buildCity() : id === 'giant_house' ? scaleGiantLayout(buildGiantHouse(), 1.7) : buildArenaLike(id);
+  const L = id === 'park' ? buildPark() : id === 'city' ? buildCity() : id === 'giant_house' ? scaleGiantLayout(buildGiantHouse(), 3.4) : buildArenaLike(id);
   cache.set(id, L);
   return L;
 }

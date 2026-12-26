@@ -291,13 +291,27 @@ export const STAGES = {
     desc: '저중력! 더미가 둥둥 떠다녀요 · 더미 28마리 (36m × 36m)',
   },
   giant_house: {
-    id: 'giant_house', name: '거인의 집', emoji: '🏠', gravity: 18, halfX: 44, halfZ: 37, height: 40,
+    id: 'giant_house', name: '거인의 집', emoji: '🏠', gravity: 18, halfX: 88, halfZ: 74, height: 80,
     bounce: 0.3, friction: 0.46, sky: 0xffe9c4, fog: 0xf6e2c2, dummyCount: 48,
-    desc: '공원과 분리된 독립 맵 · 거인의 집 안! 초거대 식탁·소파·책장·장난감 블록 사이에서 개미처럼 작아진 더미 48마리 (88m × 74m)',
+    desc: '공원과 분리된 독립 맵 · 거인의 집 안! 초거대 식탁·소파·책장·장난감 블록 사이에서 개미처럼 작아진 더미 48마리 · 거인 ×20 소환 (176m × 148m · 높이 80m)',
   },
 };
-// v9: 거인 소환 — 엄청 큰 더미 (최대 동시 3마리)
-export const GIANT = { max: 3, scale: 4.0, hp: 900, speedMul: 0.5, damageTaken: 0.32, knockbackResist: 0.14 };
+// v11: 거인 소환 — 엄청 큰 더미 (최대 동시 3마리) — ×20 (약 36m, 약 7.2m의 5배)
+export const GIANT = { max: 3, scale: 20.0, hp: 900, speedMul: 0.5, damageTaken: 0.32, knockbackResist: 0.14 };
+// v11: 거대 고양이 · 거대 개 — 거인의 집 전용 (고양이 집 · 강아지 집 안 소환 패드에서 소환)
+//   height(약 14m)는 1.8m 더미의 7~8배 · 거인(×20, 약 36m)보다는 작고 거인의 집 가구와 어울리는 규모
+export const PET_DEFS = {
+  cat: {
+    kind: 'cat', name: '거대 고양이', hp: 1500, speed: 7.6, walk: 3.4, senseR: 140, eatReach: 15,
+    bodyR: 5.4, height: 14, viewScale: 7.0, biteDur: 0.55, chewDur: 1.7, swallowDur: 0.45,
+    mouthFwd: 9.6, mouthY: 9.7, mouthLowY: 3.0, mouthSway: 1.5,
+  },
+  dog: {
+    kind: 'dog', name: '거대 개', hp: 1700, speed: 8.6, walk: 3.9, senseR: 140, eatReach: 15,
+    bodyR: 5.7, height: 13.2, viewScale: 6.6, biteDur: 0.5, chewDur: 1.5, swallowDur: 0.4,
+    mouthFwd: 9.2, mouthY: 9.0, mouthLowY: 2.8, mouthSway: 1.8,
+  },
+};
 export const STAGE_IDS = Object.keys(STAGES);
 export const DEFAULT_STAGE = 'park';
 // v9: 맵별 독립 구성 — 공원(+쥬라기) · 도시 · 거인의 집은 서로 연결되지 않고 맵 선택/순간이동으로만 이동한다
@@ -463,6 +477,7 @@ export function defaultSave() {
     showNumbers: true,
     showCombo: true,
     wantedEnabled: true,
+    parkWantedEnabled: true, // v11: 설정 — 공원에서도 경찰·군인 출동 (기본 true = 기존 동작 유지)
     dummyBrawl: false, // v9: 설정 — 더미들끼리 서로 싸우기
     playerSkin: defaultPlayerSkin(), // v9: 플레이어 부위별 커스텀 스킨
     seenHint: false,
@@ -562,6 +577,8 @@ export function sanitizeSave(raw) {
   out.showCombo = src.showCombo === undefined ? true : !!src.showCombo;
   // 경찰·군인 출동 (지명수배) ON/OFF — 기본 true
   out.wantedEnabled = src.wantedEnabled === undefined ? true : !!src.wantedEnabled;
+  // v11: 공원 경찰·군인 출동 ON/OFF — 기본 true (구버전 세이브는 undefined → true로 호환)
+  out.parkWantedEnabled = src.parkWantedEnabled === undefined ? true : !!src.parkWantedEnabled;
   // v9: 더미끼리 싸우기 (기본 false) · 플레이어 커스텀 스킨
   out.dummyBrawl = !!src.dummyBrawl;
   out.playerSkin = sanitizePlayerSkin(src.playerSkin);

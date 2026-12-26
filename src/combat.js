@@ -3,13 +3,13 @@
 import {
   SKINS, SKIN_LOOKS, STAGES, WEAPON_BY_ID, WEAPONS, PART_HP, INJURY, ZONE_MULT, COMBO_WINDOW,
   PLAYER, DISASTERS, DISASTER_LOCK, SAY_LINES,
-  WANTED, UNIT_TYPES, UNIT_ORDER, HELI_TIERS, DINO_SPECIES, SECURITY_KEY_DROP, DINO_WANTED, GIANT,
+  WANTED, UNIT_TYPES, UNIT_ORDER, HELI_TIERS, DINO_SPECIES, SECURITY_KEY_DROP, DINO_WANTED, GIANT, PET_DEFS,
   isScaryWeapon, isGunWeapon, isDroppableWeapon, isMeleeWeapon,
   coinGain, koReward, comboMult, defaultSave, sanitizeSave, wantedStarForScore, unitCountForStar,
-} from './config.js?v=10';
-import { Ragdoll, STEP_DT, clamp, mulberry32, lerp } from './physics.js?v=10';
-import { getLayout, resolveCircle, isCityZone } from './layout.js?v=10';
-import { writeHumanPose, writeCrawlPose, writeKneelPose, writeFlailPose, lerpAngle } from './humanoid.js?v=10';
+} from './config.js?v=11';
+import { Ragdoll, STEP_DT, clamp, mulberry32, lerp } from './physics.js?v=11';
+import { getLayout, resolveCircle, isCityZone } from './layout.js?v=11';
+import { writeHumanPose, writeCrawlPose, writeKneelPose, writeFlailPose, lerpAngle } from './humanoid.js?v=11';
 
 export const RESPAWN_DELAY = 2.6;  // KO 후 같은 자리에 새 더미가 나타나기까지(초)
 export const CORPSE_TIME = 6.0;    // KO 시체가 남아 있는 시간(초)
@@ -51,6 +51,7 @@ export class Sandbox {
     this.stage = STAGES[opts.stage ?? this.save.stage] || STAGES.park;
     this.layout = getLayout(this.stage.id);
     this.obstacles = this.layout.obstacles;
+    this.petHouses = this.layout.petHouses || []; // v11: 거인의 집 고양이 집 · 강아지 집 (소환 패드 포함)
     this.skin = SKINS[opts.skin ?? this.save.skin] || SKINS.crash;
     this.autoRespawn = opts.autoRespawn !== false;
     this.autoGetUp = true;
@@ -79,10 +80,12 @@ export class Sandbox {
     // ── v6: 특수 인물(경찰·군인·의사·보안요원) · 공룡 · 우리/게이트 · 열쇠 · 헬기 · 지명수배 ──
     this.agents = [];        // kind: 'police'|'swat'|'soldier'|'special'|'usforce'|'doctor'|'security'
     this.dinos = [];
+    this.pets = [];          // v11: 거대 고양이 · 거대 개 (거인의 집 전용)
+    this._petId = 0;
     this.gates = [];
     this.helis = [];
     this.keyDrops = []; this.keys = 0; this._keyId = 1;
-    this.wanted = { enabled: this.save.wantedEnabled !== false, score: 0, star: 0, quietT: 0, culprit: { kind: 'player', id: -1, t: -99 } };
+    this.wanted = { enabled: this._wantedEffective(), score: 0, star: 0, quietT: 0, culprit: { kind: 'player', id: -1, t: -99 } };
     this._docCd = 0;
     this._guardQueue = [];
     this._dinoScanT = 0;
@@ -134,7 +137,7 @@ export class Sandbox {
       partDmg: { head: 0, body: 0, armL: 0, armR: 0, legL: 0, legR: 0 },
       partState: { head: 'normal', body: 'normal', armL: 'normal', armR: 'normal', legL: 'normal', legR: 'normal' },
       freeze: 0, freezeHold: 0, frozen: false, frozenTime: 0, burning: 0, convulse: 0, shake: 0,
-      faint: 0, flinch: 0, flinchDir: { x: 0, z: 0 }, koTimer: 0, corpseT: 0, hitFlash: 0, spawnAnim: opts.drop ? 1 : 0, grace: opts.grace ?? 0.9,
+      faint: 0, flinch: 0, flinchDir: { x: 0, z: 0 }, joltT: 0, joltDur: 0.28, joltAmt: 0, joltF: 1, joltS: 0, koTimer: 0, corpseT: 0, hitFlash: 0, spawnAnim: opts.drop ? 1 : 0, grace: opts.grace ?? 0.9,
       hurtTimer: 0, dropIn: !!opts.drop, wasRagdoll: false, fleeAfterGetup: false, threatX: 0, threatZ: 0,
       lodFar: false, lodAcc: 0, lodSkip: false,
       hz: null, hzTick: 0, iceT: 0, onIce: false, slideVx: 0, slideVz: 0,
@@ -217,10 +220,11 @@ export class Sandbox {
 
   // ── v6: 공룡 우리 / 게이트 / 공룡 / 보안요원 초기화 (park 스테이지 전용) ──
   _initSpecial() {
-    this.agents.length = 0; this.dinos.length = 0; this.gates.length = 0; this.helis.length = 0;
+    for (const p of this.pets) this.events.push({ type: 'petGone', id: p.id, kind: p.kind, stage: true });
+    this.agents.length = 0; this.dinos.length = 0; this.gates.length = 0; this.helis.length = 0; this.pets.length = 0;
     this.keyDrops.length = 0; this.keys = 0; this._guardQueue.length = 0;
     this.wanted.score = 0; this.wanted.star = 0; this.wanted.quietT = 0;
-    this.wanted.enabled = this.save.wantedEnabled !== false;
+    this.wanted.enabled = this._wantedEffective();
     this.dinoThreat = 0; this._dinoWantedAcc = 0;
     const L = this.layout;
     if (!L.pens || !L.pens.length) return;
@@ -340,6 +344,7 @@ export class Sandbox {
     this.stage = STAGES[stageId];
     this.layout = getLayout(stageId);
     this.obstacles = this.layout.obstacles;
+    this.petHouses = this.layout.petHouses || [];
     this.resetAll({ drop: true });
     this.events.push({ type: 'stage', stage: stageId });
     return true;
@@ -876,6 +881,260 @@ export class Sandbox {
     return dm;
   }
 
+  // ══════════════════════ v11: 거대 고양이 · 거대 개 (거인의 집 전용) ══════════════════════
+  // 고양이 집 · 강아지 집 안 소환 패드에서 소환된다. 같은 종은 한 마리만 (다시 소환하면 교체).
+  summonPet(kind, x, z) {
+    if (this.stage.id !== 'giant_house') return null;
+    const def = PET_DEFS[kind];
+    if (!def) return null;
+    for (let i = this.pets.length - 1; i >= 0; i--) {
+      if (this.pets[i].kind === kind) { this.events.push({ type: 'petGone', id: this.pets[i].id, kind, replaced: true }); this.pets.splice(i, 1); }
+    }
+    const lim = def.bodyR + 2;
+    const res = resolveCircle(x, z, def.bodyR, this.obstacles, this.stage.halfX - lim, this.stage.halfZ - lim);
+    const p = {
+      id: (this._petId = (this._petId || 0) + 1), kind, name: def.name, x: res.x, z: res.z, yaw: Math.atan2(this.player.x - res.x, this.player.z - res.z),
+      hp: def.hp, maxHp: def.hp, alive: true, hurtT: 0, dieT: 0,
+      state: 'idle', anim: 'idle', phase: 0, tx: res.x, tz: res.z, waitT: 0.5 + this.rng() * 0.8,
+      attackCd: 0.6, preyId: -1, preyKind: '', stateT: 0, biteT: 0, chewT: 0, swallowT: 0,
+      biteFrom: null, stepIdx: 0, chewTick: 0, bodyR: def.bodyR, height: def.height, viewScale: def.viewScale,
+    };
+    this.pets.push(p);
+    this.events.push({ type: 'petSpawn', id: p.id, kind, name: def.name, x: p.x, z: p.z });
+    return p;
+  }
+
+  _petPreyById(id) {
+    if (id < 0) return null;
+    return this.dummies.find((d) => d.id === id) || this.agents.find((d) => d.id === id) || null;
+  }
+
+  // 입(먹이를 문 자리)의 월드 좌표 — 상태(물기·씹기·삼키기)에 따라 머리가 숙거나 좌우로 흔들린다
+  _petMouth(p) {
+    const def = PET_DEFS[p.kind] || PET_DEFS.cat;
+    const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw);
+    let fwd = def.mouthFwd, y = def.mouthY, sway = 0;
+    if (p.state === 'bite') {
+      const k = clamp(p.biteT / def.biteDur, 0, 1);
+      fwd = lerp(def.mouthFwd * 0.74, def.mouthFwd, k);
+      y = lerp(def.mouthLowY, def.mouthY, Math.sin(k * Math.PI * 0.5));
+    } else if (p.state === 'chew') {
+      sway = Math.sin(this.time * 11) * def.mouthSway;
+      y = def.mouthY + Math.sin(this.time * 12) * 0.45;
+    } else if (p.state === 'swallow') {
+      fwd = def.mouthFwd * 0.92; y = def.mouthY + 0.5;
+    }
+    return { x: p.x + fx * fwd + fz * sway, y, z: p.z + fz * fwd - fx * sway };
+  }
+
+  _startPetEating(p, prey) {
+    if (!prey || !prey.alive || p.preyId >= 0) return false;
+    const def = PET_DEFS[p.kind] || PET_DEFS.cat;
+    const c = prey.rd.center();
+    prey._lastByDummy = -1;
+    this._kill(prey, { x: c.x, y: c.y, z: c.z }, 'dino'); // 공룡 포식과 같은 처리 (보상·지명수배 없음, 자동 리스폰은 연출 끝에)
+    prey.koTimer = 0;
+    prey.beingEaten = true; prey.eatShrink = 1;
+    prey.rd.setKinematic(); prey.ai.state = 'idle'; prey.ai.moveAmt = 0; prey.ai.runAmt = 0; prey.ai.fleeT = 0;
+    p.preyId = prey.id; p.preyKind = prey.kind || 'civilian';
+    p.state = 'bite'; p.stateT = 0; p.biteT = 0; p.chewT = 0; p.chewTick = 0; p.swallowT = 0; p.attackCd = def.biteDur + def.chewDur + def.swallowDur + 1.4;
+    p.biteFrom = { x: c.x, y: c.y, z: c.z };
+    p.anim = 'eat';
+    this.events.push({ type: 'petGrab', id: p.id, kind: p.kind, preyId: prey.id, x: p.x, z: p.z });
+    return true;
+  }
+
+  _petHoldPrey(p, prey) {
+    const m = this._petMouth(p);
+    const def = PET_DEFS[p.kind] || PET_DEFS.cat;
+    let x = m.x, y = m.y, z = m.z, shrink = 1, flail = 1;
+    if (p.state === 'bite' && p.biteFrom) {
+      const k = clamp(p.biteT / def.biteDur, 0, 1);
+      const e = k * k * (3 - 2 * k);
+      x = lerp(p.biteFrom.x, m.x, e); y = lerp(p.biteFrom.y, m.y, e); z = lerp(p.biteFrom.z, m.z, e);
+      flail = 1 - 0.4 * k;
+    } else if (p.state === 'chew') {
+      const k = clamp(p.chewT / def.chewDur, 0, 1);
+      shrink = k < 0.55 ? 1 : lerp(1, 0.62, (k - 0.55) / 0.45);
+      flail = Math.max(0.25, 1 - k * 0.9);
+    } else if (p.state === 'swallow') {
+      const k = clamp(1 - p.swallowT / def.swallowDur, 0, 1);
+      shrink = lerp(0.62, 0.05, k); flail = 0.12;
+    }
+    prey.eatShrink = shrink;
+    prey.ai.x = x; prey.ai.z = z;
+    writeFlailPose(prey.rd, {
+      x, y, z, yaw: p.yaw + Math.PI + Math.sin(this.time * 9) * 0.5, time: this.time,
+      flail, shrink, headUp: 0,
+    });
+  }
+
+  _updatePets(dt) {
+    if (!this.pets.length) return;
+    const pl = this.player;
+    for (let i = this.pets.length - 1; i >= 0; i--) {
+      const p = this.pets[i];
+      if (!p.alive) {
+        p.dieT -= dt;
+        if (p.dieT <= 0) { this.events.push({ type: 'petGone', id: p.id, kind: p.kind }); this.pets.splice(i, 1); }
+        continue;
+      }
+      const def = PET_DEFS[p.kind];
+      if (p.hurtT > 0) p.hurtT = Math.max(0, p.hurtT - dt);
+      if (p.attackCd > 0) p.attackCd = Math.max(0, p.attackCd - dt);
+      if (p.stateT >= 0) p.stateT += dt;
+      // ① 먹이를 물고 있는 중 — 물기 → 씹기 → 삼키기
+      if (p.preyId >= 0) {
+        const prey = this._petPreyById(p.preyId);
+        if (!prey || !prey.beingEaten) { p.preyId = -1; p.preyKind = ''; p.state = 'idle'; p.anim = 'idle'; p.biteFrom = null; }
+        else {
+          if (p.state === 'bite') {
+            p.biteT += dt;
+            this._petHoldPrey(p, prey);
+            if (p.biteT >= def.biteDur) {
+              p.state = 'chew'; p.chewT = 0; p.chewTick = 0;
+              this.events.push({ type: 'petBite', id: p.id, kind: p.kind, preyId: prey.id, x: p.x, z: p.z });
+            }
+          } else if (p.state === 'chew') {
+            p.chewT += dt; p.chewTick += dt;
+            this._petHoldPrey(p, prey);
+            if (p.chewTick >= 0.36) { p.chewTick -= 0.36; this.events.push({ type: 'petChew', id: p.id, kind: p.kind, x: p.x, z: p.z }); }
+            if (p.chewT >= def.chewDur) {
+              p.state = 'swallow'; p.swallowT = def.swallowDur;
+              this.events.push({ type: 'petSwallow', id: p.id, kind: p.kind, preyId: prey.id, x: p.x, y: def.mouthY, z: p.z });
+            }
+          } else if (p.state === 'swallow') {
+            p.swallowT -= dt;
+            this._petHoldPrey(p, prey);
+            if (p.swallowT <= 0) {
+              prey.beingEaten = false; prey.eatShrink = 1;
+              this._releasePrey(prey); // 더미는 부활(자동 리스폰) · 경찰 등 병력은 목록에서 제거
+              p.preyId = -1; p.preyKind = ''; p.biteFrom = null; p.state = 'idle'; p.anim = 'idle';
+              p.waitT = 0.5 + this.rng() * 0.9;
+            }
+          }
+          p.phase += dt * (p.state === 'chew' ? 6 : 2.5);
+          continue;
+        }
+      }
+      // ② 다음 먹잇감 탐색 — 가까운 더미 · 경찰·군인·보안요원 등 NPC
+      let tgt = null, bd = def.senseR;
+      for (const dm of this.dummies) {
+        if (!dm.alive || dm.isGiant || dm.beingEaten || dm.heldByDino) continue;
+        const d = Math.hypot(dm.ai.x - p.x, dm.ai.z - p.z);
+        if (d < bd) { bd = d; tgt = { kind: 'dummy', id: dm.id, o: dm }; }
+      }
+      for (const a of this.agents) {
+        if (!a.alive || a.beingEaten || a.heldByDino) continue;
+        const d = Math.hypot(a.ai.x - p.x, a.ai.z - p.z);
+        if (d < bd) { bd = d; tgt = { kind: 'agent', id: a.id, o: a }; }
+      }
+      const lim = def.bodyR + 1;
+      if (tgt) {
+        const tx = tgt.o.ai.x, tz = tgt.o.ai.z;
+        const dx = tx - p.x, dz = tz - p.z, d = Math.hypot(dx, dz) || 1;
+        p.yaw = lerpAngle(p.yaw, Math.atan2(dx, dz), Math.min(1, dt * 4.5));
+        if (d > def.eatReach) {
+          const sp = d > 14 ? def.speed : def.walk * 1.6;
+          const res = resolveCircle(p.x + (dx / d) * sp * dt, p.z + (dz / d) * sp * dt, def.bodyR, this.obstacles, this.stage.halfX - lim, this.stage.halfZ - lim);
+          const moved = Math.hypot(res.x - p.x, res.z - p.z);
+          p.x = res.x; p.z = res.z;
+          p.anim = d > 16 ? 'run' : 'walk';
+          p.stuckT = moved < sp * dt * 0.25 ? (p.stuckT || 0) + dt : 0;
+        } else {
+          p.anim = 'idle';
+          p.stuckT = 0;
+          if (p.attackCd <= 0) this._startPetEating(p, tgt.o);
+        }
+        // 오래 진압되지 않으면 다른 먹잇감으로
+        if ((p.stuckT || 0) > 2.2) { p.stuckT = 0; p.attackCd = Math.max(p.attackCd, 0.4); p.waitT = 0; }
+      } else {
+        // 먹잇감이 없으면 집 근처를 느긋하게 배회
+        p.waitT -= dt;
+        if (p.waitT <= 0 || Math.hypot(p.tx - p.x, p.tz - p.z) < 2.0) {
+          p.waitT = 1.6 + this.rng() * 2.6;
+          const ang = this.rng() * Math.PI * 2, rr = 10 + this.rng() * 22;
+          const res = resolveCircle(clamp(p.x + Math.cos(ang) * rr, -this.stage.halfX + lim, this.stage.halfX - lim), clamp(p.z + Math.sin(ang) * rr, -this.stage.halfZ + lim, this.stage.halfZ - lim), def.bodyR, this.obstacles, this.stage.halfX - lim, this.stage.halfZ - lim);
+          p.tx = res.x; p.tz = res.z;
+        }
+        const dx = p.tx - p.x, dz = p.tz - p.z, d = Math.hypot(dx, dz);
+        if (d > 1.2) {
+          p.yaw = lerpAngle(p.yaw, Math.atan2(dx, dz), Math.min(1, dt * 2.6));
+          const res = resolveCircle(p.x + (dx / d) * def.walk * dt, p.z + (dz / d) * def.walk * dt, def.bodyR, this.obstacles, this.stage.halfX - lim, this.stage.halfZ - lim);
+          p.x = res.x; p.z = res.z; p.anim = 'walk';
+        } else p.anim = 'idle';
+      }
+      // 걸음 주기 — 무거운 걸음마다 발소리 이벤트
+      const rate = p.anim === 'run' ? 6.2 : p.anim === 'walk' ? 3.4 : 1.3;
+      p.phase += dt * rate;
+      const sIdx = Math.floor(p.phase / Math.PI);
+      if (sIdx !== p.stepIdx) { p.stepIdx = sIdx; if (p.anim !== 'idle') this.events.push({ type: 'petStep', id: p.id, kind: p.kind, x: p.x, z: p.z }); }
+      // 가끔 울음소리 (고양이 = 낮은 야옹 · 개 = 낮은 멍멍)
+      p.voiceT = (p.voiceT ?? (2 + this.rng() * 3)) - dt;
+      if (p.voiceT <= 0) { p.voiceT = 4.5 + this.rng() * 5; this.events.push({ type: 'petVoice', id: p.id, kind: p.kind, x: p.x, z: p.z, mode: p.state === 'chew' ? 'chew' : (p.anim === 'run' ? 'angry' : 'idle') }); }
+    }
+  }
+
+  _petBody(p) {
+    return { x: p.x, z: p.z, y0: 0.2 * p.height, y1: p.height, r: (p.bodyR || 5.4) * 0.92 };
+  }
+
+  // 광선 vs 거대 고양이·개 몸통(수직 원통) — 명중 목록을 t 순으로 반환
+  raycastPets(origin, dir, maxDist = 60, expandR = 0) {
+    const out = [];
+    for (const p of this.pets) {
+      if (!p.alive) continue;
+      const b = this._petBody(p);
+      const R = b.r + expandR;
+      const ox = origin.x - b.x, oz = origin.z - b.z;
+      const a = dir.x * dir.x + dir.z * dir.z;
+      let hitT = -1;
+      if (a > 1e-7) {
+        const hb = ox * dir.x + oz * dir.z;
+        const cc = ox * ox + oz * oz - R * R;
+        const disc = hb * hb - a * cc;
+        if (disc >= 0) {
+          const sq = Math.sqrt(disc);
+          const t1 = (-hb - sq) / a, t2 = (-hb + sq) / a;
+          for (const t of [t1, t2]) {
+            if (t < 0.05 || t > maxDist) continue;
+            const y = origin.y + dir.y * t;
+            if (y >= b.y0 && y <= b.y1) { hitT = t; break; }
+          }
+        }
+      }
+      if (hitT < 0 && Math.abs(dir.y) > 1e-4) {
+        for (const yp of [b.y0, b.y1]) {
+          const t = (yp - origin.y) / dir.y;
+          if (t < 0.05 || t > maxDist) continue;
+          const px = origin.x + dir.x * t - b.x, pz = origin.z + dir.z * t - b.z;
+          if (px * px + pz * pz <= R * R) { hitT = t; break; }
+        }
+      }
+      if (hitT < 0) continue;
+      out.push({ pet: p, t: hitT, point: { x: origin.x + dir.x * hitT, y: Math.min(b.y1, Math.max(b.y0, origin.y + dir.y * hitT)), z: origin.z + dir.z * hitT } });
+    }
+    out.sort((x, y) => x.t - y.t);
+    return out;
+  }
+
+  damagePet(pet, amount, opts = {}) {
+    if (!pet || !pet.alive || !(amount > 0)) return 0;
+    const dmg = Math.max(1, Math.round(amount));
+    pet.hp = Math.max(0, pet.hp - dmg);
+    pet.hurtT = 0.28;
+    this.events.push({ type: 'petHurt', id: pet.id, kind: pet.kind, x: pet.x, z: pet.z, hp: pet.hp, amount: dmg, source: opts.source || 'hit' });
+    if (pet.hp <= 0) {
+      pet.alive = false; pet.dieT = 2.6; pet.state = 'dead'; pet.anim = 'dead';
+      if (pet.preyId >= 0) { const prey = this._petPreyById(pet.preyId); if (prey) this._releasePrey(prey); pet.preyId = -1; }
+      const reward = 180 + (pet.kind === 'cat' ? 40 : 0);
+      this.save.kills = (this.save.kills || 0) + 1; this.kills = this.save.kills;
+      this._gainCoins(reward, pet.x, pet.height * 0.6, pet.z);
+      this.events.push({ type: 'petDown', id: pet.id, kind: pet.kind, name: pet.name, x: pet.x, z: pet.z, reward, source: opts.source || 'hit' });
+    }
+    return dmg;
+  }
+
   _updateAI(dt) {
     const pl = this.player;
     for (const dm of this.dummies) {
@@ -1149,6 +1408,7 @@ export class Sandbox {
           armL: poseArmL,
           armR: poseArmR,
           flinch: fl, flinchBack: flBack,
+          jolt: this._joltOf(dm),
         });
       }
       scaleKinPose(rd, ai.x, ai.z, dm.scale || 1);
@@ -1335,6 +1595,17 @@ export class Sandbox {
       } else {
         dm.flinch = Math.max(dm.flinch, FLINCH_TIME * (0.7 + Math.min(0.6, dmg / 40)));
         dm.flinchDir.x = d.x; dm.flinchDir.z = d.z;
+        // v11: 칼·총 등 넘어지지 않는 약한 피격에도 몸이 분명하게 흔들리도록 스프링 진동(jolt) 부여
+        //   맞은 방향을 더미의 몸통 기준 앞뒤(f)·좌우(s) 성분으로 나눠 상체·머리가 그 방향으로 젖혀졌다가 진동하며 감쇠
+        //   연타 시에는 기존 진동 위에 중첩하툘 강도는 1로 클램프 (과도하게 쪼그러지는 것 방지)
+        const jYaw = dm.ai.facing, jcy = Math.cos(jYaw), jsy = Math.sin(jYaw);
+        const jNew = Math.min(1, 0.55 + (dmg + Math.abs(imp) * 0.4) / 60);
+        const jOld = dm.joltT > 0 ? dm.joltAmt * (dm.joltT / (dm.joltDur || 0.28)) : 0;
+        dm.joltAmt = Math.min(1, Math.max(jNew, jOld + 0.1));
+        dm.joltDur = 0.2 + 0.14 * dm.joltAmt; // 0.2~0.34초 감쇠 진동
+        dm.joltT = dm.joltDur;
+        dm.joltF = d.x * jsy + d.z * jcy;
+        dm.joltS = d.x * jcy - d.z * jsy;
         this.flee(dm, hit.fromX ?? this.player.x, hit.fromZ ?? this.player.z, { silent: true });
       }
     }
@@ -1510,6 +1781,16 @@ export class Sandbox {
       const dealt = this.damageDino(dn, dmg, { source: opts.source || 'explosion', x: dn.x, y: 1.2 * dn.scale, z: dn.z });
       totalDealt += dealt; hits++;
     }
+    // v11: 폭발 범위 안의 거대 고양이·개도 피해
+    for (const pet of this.pets) {
+      if (!pet.alive) continue;
+      const dd = Math.hypot(pet.x - c.x, pet.z - c.z) - (pet.bodyR || 5.4) * 0.8;
+      const falloff = clamp(1 - dd / (radius * 1.12), 0, 1);
+      if (falloff <= 0.02) continue;
+      const f = Math.pow(falloff, 0.8);
+      const dmg = Math.max(3, (opts.damage || 40) * (0.25 + 0.75 * f));
+      totalDealt += this.damagePet(pet, dmg, { source: opts.source || 'explosion' }); hits++;
+    }
     // 파괴 가능 오브젝트
     for (const b of this.breakables) {
       if (!b.alive) continue;
@@ -1569,6 +1850,18 @@ export class Sandbox {
         const py = clamp(origin.y || 1.1, b.y0, b.y1);
         const res = this.damageDino(dn, w.damage * (w.slash ? 1.15 : 1), { source: w.source || w.id, x: origin.x + dx0 * Math.min(hl, range), y: py, z: origin.z + dz0 * Math.min(hl, range) });
         results.push({ dino: dn, res: { dealt: res, dino: dn, ko: dn.hp <= 0 }, point: { x: dn.x, y: py, z: dn.z } });
+      }
+      // v11: 거대 고양이·개도 근접 무기 사거리·부채꼴 안에 있으면 맞는다
+      for (const pet of this.pets) {
+        if (!pet.alive) continue;
+        const b = this._petBody(pet);
+        const nx = pet.x - origin.x, nz = pet.z - origin.z;
+        const hl = Math.hypot(nx, nz) || 1;
+        const dot = (nx * dx0 + nz * dz0) / hl;
+        if (hl - b.r > range + 0.6 || dot < cosCone) continue;
+        const py = clamp(origin.y || 1.1, b.y0, b.y1);
+        const res = this.damagePet(pet, w.damage * 0.5, { source: w.source || w.id });
+        results.push({ pet, res: { dealt: res, pet, ko: !pet.alive }, point: { x: pet.x, y: py, z: pet.z } });
       }
     }
     // 파괴 가능 오브젝트
@@ -1780,10 +2073,22 @@ export class Sandbox {
       const d = spread > 0 ? this._spreadDir(dir, spread) : dir;
       const list = this.raycastDummies(origin, d, range, expand);
       const dlist = this.raycastDinos(origin, d, range, 0.12);
+      const plist = this.raycastPets(origin, d, range, 0.3);
       let end = { x: origin.x + d.x * missDist, y: origin.y + d.y * missDist, z: origin.z + d.z * missDist };
       const h0 = list[0];
       const d0 = dlist[0];
-      if (d0 && (!h0 || d0.t < h0.t)) {
+      const p0 = plist[0];
+      const bestT = Math.min(h0 ? h0.t : Infinity, d0 ? d0.t : Infinity, p0 ? p0.t : Infinity);
+      if (p0 && p0.t === bestT) {
+        // v11: 거대 고양이·개가 앞에 있으면 명중
+        let dmg = w.damage;
+        if (w.falloff) dmg = Math.max(w.damage * 0.2, w.damage * (1 - w.falloff * (p0.t / range)));
+        const dealt = this.damagePet(p0.pet, dmg, { source: w.id });
+        const res = { dealt, pet: p0.pet, ko: !p0.pet.alive };
+        hits.push({ pet: p0.pet, t: p0.t, point: p0.point, res, pellet: i });
+        if (!firstRes) firstRes = res;
+        end = p0.point;
+      } else if (d0 && d0.t === bestT) {
         // v9: 공룡이 더미보다 앞에 있으면 공룡 명중
         let dmg = w.damage;
         if (w.falloff) dmg = Math.max(w.damage * 0.2, w.damage * (1 - w.falloff * (d0.t / range)));
@@ -2061,7 +2366,7 @@ export class Sandbox {
       dm.rd.setKinematic();
       this.resetPartDmg(dm);
       Object.assign(dm.ai, { x: res.x, z: res.z, facing: 0, state: 'idle', waitT: 0.5 + this.rng() * 0.5, moveAmt: 0, runAmt: 0, fleeT: 0, stuckT: 0 });
-      Object.assign(dm, { faint: 0, flinch: 0, burning: 0, frozen: false, freeze: 0, freezeHold: 0, frozenTime: 0, convulse: 0, wasRagdoll: false, fleeAfterGetup: false, grace: 1.1, hitFlash: 0.8, shake: 0 });
+      Object.assign(dm, { faint: 0, flinch: 0, joltT: 0, joltAmt: 0, burning: 0, frozen: false, freeze: 0, freezeHold: 0, frozenTime: 0, convulse: 0, wasRagdoll: false, fleeAfterGetup: false, grace: 1.1, hitFlash: 0.8, shake: 0 });
       dm.lastImpact.fill(-10); dm.lastAnyImpact = -10;
       writeHumanPose(dm.rd, { x: res.x, z: res.z, yaw: dm.ai.facing, phase: 0, time: this.time });
       if (this._bh) dm.rd.attractors.push(this._bh.at);
@@ -2197,17 +2502,37 @@ export class Sandbox {
   }
 
   // ══════════════════════ v6: 지명수배 · 출동 병력 · 헬리콥터 ══════════════════════
-  setWantedEnabled(on) {
-    const en = !!on;
+  // v11: 현재 스테이지에서 지명수배·출동이 허용되는지 — 전체 토글(wantedEnabled) AND 공원 토글(parkWantedEnabled)
+  _wantedEffective() {
+    if (this.save.wantedEnabled === false) return false;
+    if (this.stage && this.stage.id === 'park' && this.save.parkWantedEnabled === false) return false;
+    return true;
+  }
+
+  _applyWantedEffective() {
+    const en = this._wantedEffective();
+    const was = this.wanted.enabled;
     this.wanted.enabled = en;
-    this.save.wantedEnabled = en;
-    if (!en) {
+    if (!en && (was || this.wanted.star > 0 || this.wanted.score > 0)) {
       const prev = this.wanted.star;
       this.wanted.score = 0; this.wanted.quietT = 0; this.wanted.star = 0;
       this._dinoWantedAcc = 0;
       this._clearWantedForces();
       this.events.push({ type: 'wanted', star: 0, prev, off: true, x: this.player.x, z: this.player.z });
     }
+  }
+
+  setWantedEnabled(on) {
+    const en = !!on;
+    this.save.wantedEnabled = en;
+    this._applyWantedEffective();
+  }
+
+  // v11: 공원에서도 경찰·군인 출동 ON/OFF — 도시 등 다른 맵은 전체 토글(wantedEnabled)을 따른다
+  setParkWantedEnabled(on) {
+    const en = !!on;
+    this.save.parkWantedEnabled = en;
+    this._applyWantedEffective();
   }
 
   _clearWantedForces() {
@@ -2376,7 +2701,7 @@ export class Sandbox {
     if (!cul) {
       // 범인이 제압됨 → 대기
       ai.moveAmt = 0; ai.runAmt = 0; ai.look = Math.sin(this.time * 1.5 + ai.seed) * 0.4;
-      writeHumanPose(a.rd, { x: ai.x, z: ai.z, yaw: ai.facing, phase: ai.phase, time: this.time, walk: 0, run: 0, look: ai.look });
+      writeHumanPose(a.rd, { x: ai.x, z: ai.z, yaw: ai.facing, phase: ai.phase, time: this.time, walk: 0, run: 0, look: ai.look , jolt: this._joltOf(a) });
       return;
     }
     if (cul.kind === 'dummy' && cul.dummy) {
@@ -2391,7 +2716,7 @@ export class Sandbox {
       if (moving > 0) ai.phase += dt * lerp(7.5, 11, moving); else ai.phase += dt * 1.6;
       ai.moveAmt = moving; ai.runAmt = moving > 0.9 ? 0.7 : 0;
       const aiming = a.shootT > 0.001;
-      writeHumanPose(a.rd, { x: ai.x, z: ai.z, yaw: ai.facing, phase: ai.phase, time: this.time, walk: moving > 0 ? 1 : 0, run: moving > 0.9 ? 0.6 : 0, look: aiming ? 0 : ai.look, armR: aiming ? { swing: 1.38, spread: 0.14, bend: 0.34 } : undefined, armL: aiming ? { swing: 1.42, spread: 0.22, bend: 0.5 } : undefined });
+      writeHumanPose(a.rd, { x: ai.x, z: ai.z, yaw: ai.facing, phase: ai.phase, time: this.time, walk: moving > 0 ? 1 : 0, run: moving > 0.9 ? 0.6 : 0, look: aiming ? 0 : ai.look, armR: aiming ? { swing: 1.38, spread: 0.14, bend: 0.34 } : undefined, armL: aiming ? { swing: 1.42, spread: 0.22, bend: 0.5 } : undefined , jolt: this._joltOf(a) });
       return;
     }
     const dn = cul.kind === 'dino' ? cul.dino : null;
@@ -2410,7 +2735,7 @@ export class Sandbox {
       if (moving > 0) ai.phase += dt * lerp(7.5, 11, moving); else ai.phase += dt * 1.6;
       ai.moveAmt = moving; ai.runAmt = moving > 0.9 ? 0.7 : 0;
       const aiming = a.shootT > 0.001;
-      writeHumanPose(a.rd, {
+      writeHumanPose(a.rd, { jolt: this._joltOf(a),
         x: ai.x, z: ai.z, yaw: ai.facing, phase: ai.phase, time: this.time,
         walk: moving > 0 ? 1 : 0, run: moving > 0.9 ? 0.6 : 0, look: aiming ? 0 : ai.look,
         armR: aiming ? { swing: 1.38, spread: 0.14, bend: 0.34 } : undefined,
@@ -2432,7 +2757,7 @@ export class Sandbox {
     else ai.phase += dt * 1.6;
     ai.moveAmt = moving; ai.runAmt = moving > 0.9 ? 0.7 : 0;
     const aiming = a.shootT > 0.001;
-    writeHumanPose(a.rd, {
+    writeHumanPose(a.rd, { jolt: this._joltOf(a),
       x: ai.x, z: ai.z, yaw: ai.facing, phase: ai.phase, time: this.time,
       walk: moving > 0 ? 1 : 0, run: moving > 0.9 ? 0.6 : 0, look: aiming ? 0 : ai.look,
       armR: aiming ? { swing: 1.38, spread: 0.14, bend: 0.34 } : undefined,
@@ -2488,7 +2813,7 @@ export class Sandbox {
     }
     ai.moveAmt = moving; ai.runAmt = 0;
     ai.phase += dt * (moving ? 6.2 : 1.4);
-    writeHumanPose(a.rd, { x: ai.x, z: ai.z, yaw: ai.facing, phase: ai.phase, time: this.time, walk: moving, run: 0, look: moving ? 0 : ai.look });
+    writeHumanPose(a.rd, { x: ai.x, z: ai.z, yaw: ai.facing, phase: ai.phase, time: this.time, walk: moving, run: 0, look: moving ? 0 : ai.look , jolt: this._joltOf(a) });
   }
 
   _updateDoctorAI(a, dt) {
@@ -2515,7 +2840,7 @@ export class Sandbox {
       let moving = 0;
       if (d > 0.8 && a.leaveT > 0.5) { moving = 1; this._moveAI(a, dx / d, dz / d, 3.6, dt); }
       ai.phase += dt * (moving ? 8.5 : 1.5);
-      writeHumanPose(a.rd, { x: ai.x, z: ai.z, yaw: ai.facing, phase: ai.phase, time: this.time, walk: moving, run: moving ? 0.5 : 0 });
+      writeHumanPose(a.rd, { x: ai.x, z: ai.z, yaw: ai.facing, phase: ai.phase, time: this.time, walk: moving, run: moving ? 0.5 : 0 , jolt: this._joltOf(a) });
       if (a.leaveT <= 0) this._removeAgent(a);
       return;
     }
@@ -2538,7 +2863,7 @@ export class Sandbox {
     if (d > 1.75) {
       this._moveAI(a, dx / d, dz / d, 4.3, dt);
       ai.moveAmt = 1; ai.runAmt = 0.8; ai.phase += dt * 10;
-      writeHumanPose(a.rd, { x: ai.x, z: ai.z, yaw: ai.facing, phase: ai.phase, time: this.time, walk: 1, run: 0.8 });
+      writeHumanPose(a.rd, { x: ai.x, z: ai.z, yaw: ai.facing, phase: ai.phase, time: this.time, walk: 1, run: 0.8 , jolt: this._joltOf(a) });
     } else {
       a.docState = 'treat'; a.treatT = 1.8; ai.facing = Math.atan2(dx, dz);
       writeKneelPose(a.rd, { x: ai.x, z: ai.z, yaw: ai.facing, time: this.time });
@@ -2711,6 +3036,10 @@ export class Sandbox {
   // ── v10: 거인 전투 AI — 도망 금지 · 다가가서 싸움 · 잡고 던지기 스킬(쿨타임 6초) ──────
   _updateGiantAI(dm, dt) {
     const ai = dm.ai, pl = this.player, sc = dm.scale || 4;
+    // v11: 몸집 비례 배율 — 이동 속도(×4 → 0.99, ×20 → 2.75) · 던지기 위력(×4 → 1, ×20 → 1.96) · 탐지 반경(×4 → 1, ×20 → 5)
+    const spdK = 0.55 + 0.11 * sc;
+    const gk = 1 + (sc - 4) * 0.045;
+    const rangeK = sc / 4;
     const fx = Math.sin(ai.facing), fz = Math.cos(ai.facing);
     if (dm.giantCd > 0) dm.giantCd = Math.max(0, dm.giantCd - dt);
     if (dm.attackCd > 0) dm.attackCd = Math.max(0, dm.attackCd - dt);
@@ -2739,8 +3068,8 @@ export class Sandbox {
           prey.ai.state = 'idle'; prey.ai.moveAmt = 0; prey.ai.runAmt = 0;
           const c = prey.rd.center();
           const f2x = Math.sin(ai.facing), f2z = Math.cos(ai.facing);
-          prey.rd.addVelocity(f2x * 24, 11, f2z * 24);
-          prey.rd.impulseAt({ x: c.x, y: c.y, z: c.z }, f2x * 86, 30, f2z * 86, 1.6, true);
+          prey.rd.addVelocity(f2x * 24 * gk, 11 * Math.sqrt(gk), f2z * 24 * gk);
+          prey.rd.impulseAt({ x: c.x, y: c.y, z: c.z }, f2x * 86 * gk, 30 * gk, f2z * 86 * gk, 1.6, true);
           this._damageDirect(prey, 42, 'body', { source: 'giantSkill' });
           prey.fleeAfterGetup = true; prey.threatX = ai.x; prey.threatZ = ai.z;
           dm.giantPhase = ''; dm.giantT = 0; dm.giantGrabId = -1;
@@ -2766,17 +3095,17 @@ export class Sandbox {
       else if (a.kind === 'dino') { const dn = this.dinos.find((q) => q.id === a.id && q.alive && q.state !== 'pen'); if (dn) cand.push({ kind: 'dino', id: dn.id, dn, x: dn.x, z: dn.z, d: Math.hypot(dn.x - px, dn.z - pz), pri: 0 }); }
       else { const o = this._dinoPreyById(a.id); if (o && o.alive && !o.heldByDino) cand.push({ kind: o.kind === 'civilian' ? 'dummy' : 'agent', id: o.id, o, x: o.ai.x, z: o.ai.z, d: Math.hypot(o.ai.x - px, o.ai.z - pz), pri: 0 }); }
     }
-    for (const dn of this.dinos) { if (dn.alive && dn.state !== 'pen' && dn.state !== 'escape') { const d = Math.hypot(dn.x - px, dn.z - pz); if (d < 50) cand.push({ kind: 'dino', id: dn.id, dn, x: dn.x, z: dn.z, d, pri: 1 }); } }
-    for (const a of this.agents) { if (a.alive && (a.unitDef || a.kind === 'security') && a !== dm && !a.heldByDino) { const d = Math.hypot(a.ai.x - px, a.ai.z - pz); if (d < 42) cand.push({ kind: 'agent', id: a.id, o: a, x: a.ai.x, z: a.ai.z, d, pri: 2 }); } }
-    for (const o of this.dummies) { if (o === dm || !o.alive || o.isGiant || o.beingEaten || o.heldByDino) continue; const d = Math.hypot(o.ai.x - px, o.ai.z - pz); if (d < 26) cand.push({ kind: 'dummy', id: o.id, o, x: o.ai.x, z: o.ai.z, d, pri: 3 }); }
-    { const d = Math.hypot(pl.x - px, pl.z - pz); if (d < 40) cand.push({ kind: 'player', id: -1, x: pl.x, z: pl.z, d, pri: 4 }); }
+    for (const dn of this.dinos) { if (dn.alive && dn.state !== 'pen' && dn.state !== 'escape') { const d = Math.hypot(dn.x - px, dn.z - pz); if (d < 50 * rangeK) cand.push({ kind: 'dino', id: dn.id, dn, x: dn.x, z: dn.z, d, pri: 1 }); } }
+    for (const a of this.agents) { if (a.alive && (a.unitDef || a.kind === 'security') && a !== dm && !a.heldByDino) { const d = Math.hypot(a.ai.x - px, a.ai.z - pz); if (d < 42 * rangeK) cand.push({ kind: 'agent', id: a.id, o: a, x: a.ai.x, z: a.ai.z, d, pri: 2 }); } }
+    for (const o of this.dummies) { if (o === dm || !o.alive || o.isGiant || o.beingEaten || o.heldByDino) continue; const d = Math.hypot(o.ai.x - px, o.ai.z - pz); if (d < 26 * rangeK) cand.push({ kind: 'dummy', id: o.id, o, x: o.ai.x, z: o.ai.z, d, pri: 3 }); }
+    { const d = Math.hypot(pl.x - px, pl.z - pz); if (d < 40 * rangeK) cand.push({ kind: 'player', id: -1, x: pl.x, z: pl.z, d, pri: 4 }); }
     let tgt = null;
     for (const c of cand) { const score = c.d + c.pri * 6; if (!tgt || score < tgt.score) tgt = { ...c, score }; }
     if (!tgt) {
       // 대상이 없으면 근처를 당당히 배회
-      if (Math.hypot(ai.tx - ai.x, ai.tz - ai.z) < 1.5) { const ang = this.rng() * Math.PI * 2; const res = resolveCircle(pl.x + Math.cos(ang) * 10, pl.z + Math.sin(ang) * 10, 1.2, this.obstacles, this.stage.halfX - 2, this.stage.halfZ - 2); ai.tx = res.x; ai.tz = res.z; }
+      if (Math.hypot(ai.tx - ai.x, ai.tz - ai.z) < 1.5 * sc / 4) { const ang = this.rng() * Math.PI * 2; const res = resolveCircle(pl.x + Math.cos(ang) * 2.5 * sc, pl.z + Math.sin(ang) * 2.5 * sc, 0.3 * sc, this.obstacles, this.stage.halfX - 2, this.stage.halfZ - 2); ai.tx = res.x; ai.tz = res.z; }
       const wx = ai.tx - ai.x, wz = ai.tz - ai.z, wd = Math.hypot(wx, wz) || 1;
-      this._moveAI(dm, wx / wd, wz / wd, 1.8, dt);
+      this._moveAI(dm, wx / wd, wz / wd, 1.8 * spdK, dt);
       ai.moveAmt = 1; ai.runAmt = 0; ai.phase += dt * 5;
       writeHumanPose(dm.rd, { x: ai.x, z: ai.z, yaw: ai.facing, phase: ai.phase, time: this.time, walk: 1, run: 0 });
       scaleKinPose(dm.rd, ai.x, ai.z, sc);
@@ -2785,9 +3114,9 @@ export class Sandbox {
     dm.giantTargetKind = tgt.kind; dm.giantTargetId = tgt.id;
     const dx = tgt.x - px, dz = tgt.z - pz, d = Math.hypot(dx, dz) || 1;
     ai.facing = lerpAngle(ai.facing, Math.atan2(dx, dz), Math.min(1, dt * 6));
-    const reach = 1.1 * sc * 0.85 + 0.9; // 스케일 4 → 약 4.6m
+    const reach = 1.1 * sc * 0.85 + 0.9; // 스케일 비례 — ×4 약 4.6m · ×20 약 19.6m
     if (d > reach) {
-      this._moveAI(dm, dx / d, dz / d, 2.5, dt);
+      this._moveAI(dm, dx / d, dz / d, 2.5 * spdK, dt);
       ai.moveAmt = 1; ai.runAmt = 0.35; ai.phase += dt * 6.5;
       writeHumanPose(dm.rd, { x: ai.x, z: ai.z, yaw: ai.facing, phase: ai.phase, time: this.time, walk: 1, run: 0.35 });
       scaleKinPose(dm.rd, ai.x, ai.z, sc);
@@ -2815,6 +3144,7 @@ export class Sandbox {
   // 거인 근접 휘두르기 — 전방 부채꼴의 모든 사람을 강하게 날린다
   _giantStrike(dm) {
     const sc = dm.scale || 4, fx = Math.sin(dm.ai.facing), fz = Math.cos(dm.ai.facing);
+    const swk = 1 + (sc - 4) * 0.08; // v11: 몸집 비례 위력 (×4 → 1 · ×20 → 2.28)
     const range = 1.1 * sc * 0.85 + 1.3, cosArc = Math.cos(1.05);
     let hits = 0;
     for (const d of this.allHumans()) {
@@ -2824,7 +3154,7 @@ export class Sandbox {
       if (dist > range) continue;
       if (dist > 0.1 && (dx * fx + dz * fz) / dist < cosArc) continue;
       const nx = dist > 0.1 ? dx / dist : fx, nz = dist > 0.1 ? dz / dist : fz;
-      this.applyHit(d, { point: { x: c.x, y: c.y, z: c.z }, dir: { x: nx, y: 0.35, z: nz }, damage: 24 + this.rng() * 6, impulse: 34, up: 11, radius: 0.8, source: 'giantSwing', fromX: dm.ai.x, fromZ: dm.ai.z, alertRadius: 10, alwaysTopple: true, noCrit: true });
+      this.applyHit(d, { point: { x: c.x, y: c.y, z: c.z }, dir: { x: nx, y: 0.35, z: nz }, damage: 24 + this.rng() * 6, impulse: 34 * swk, up: 11 * Math.sqrt(swk), radius: 0.8, source: 'giantSwing', fromX: dm.ai.x, fromZ: dm.ai.z, alertRadius: 10 * swk, alwaysTopple: true, noCrit: true });
       hits++;
     }
     // 공룡도 거인의 휘두르기에 맞아 뒤로 밀린다
@@ -2835,14 +3165,14 @@ export class Sandbox {
       if (dist > range * 0.7 && (dx * fx + dz * fz) / Math.max(dist, 0.01) < Math.cos(1.45)) continue;
       const nx = dist > 0.1 ? dx / dist : fx, nz = dist > 0.1 ? dz / dist : fz;
       this.damageDino(dn, 30 + this.rng() * 8, { source: 'giantSwing', x: dn.x, y: 1.4 * (dn.scale || 1), z: dn.z });
-      const nr = resolveCircle(dn.x + nx * 2.4, dn.z + nz * 2.4, 0.8 * (dn.scale || 1), this.obstacles, this.stage.halfX - 2, this.stage.halfZ - 2);
+      const nr = resolveCircle(dn.x + nx * 2.4 * swk, dn.z + nz * 2.4 * swk, 0.8 * (dn.scale || 1), this.obstacles, this.stage.halfX - 2, this.stage.halfZ - 2);
       dn.x = nr.x; dn.z = nr.z;
       hits++;
     }
     const pl = this.player; const pdx = pl.x - dm.ai.x, pdz = pl.z - dm.ai.z, pd = Math.hypot(pdx, pdz);
     if (pd < range && (pd < 0.1 || ((pdx * fx + pdz * fz) / pd) >= cosArc)) {
       const nx = pd > 0.1 ? pdx / pd : fx, nz = pd > 0.1 ? pdz / pd : fz;
-      pl.vx += nx * 8.5; pl.vz += nz * 8.5; pl.vy = Math.max(pl.vy, 4.5); pl.onGround = false;
+      pl.vx += nx * 8.5 * swk; pl.vz += nz * 8.5 * swk; pl.vy = Math.max(pl.vy, 4.5 * Math.sqrt(swk)); pl.onGround = false;
       pl.hp = Math.max(5, (pl.hp ?? 100) - 8);
       this.events.push({ type: 'playerHurt', source: 'giantSwing', hp: pl.hp, x: pl.x, z: pl.z });
       hits++;
@@ -3355,6 +3685,7 @@ export class Sandbox {
       if (dm.convulse > 0) dm.convulse = Math.max(0, dm.convulse - dt);
       if (dm.hurtTimer > 0) dm.hurtTimer = Math.max(0, dm.hurtTimer - dt);
       if (dm.flinch > 0) dm.flinch = Math.max(0, dm.flinch - dt);
+      if (dm.joltT > 0) { dm.joltT = Math.max(0, dm.joltT - dt); if (dm.joltT <= 0) dm.joltAmt = 0; }
       if (dm.grace > 0) dm.grace = Math.max(0, dm.grace - dt);
       // 래그돌 상태면 AI 위치를 몸통 중심으로 추적 (거리 계산·도망 방향용)
       if (dm.alive && dm.rd.state !== 'kin') {
@@ -3429,6 +3760,7 @@ export class Sandbox {
     this._updateHelis(dt);
     this._updateWanted(dt);
     this._updateDinos(dt);
+    this._updatePets(dt);
     this._updateKeys(dt);
     this._updateGuardQueue(dt);
     // v9: 버린 총 물리·줍기 · 총 줍기 배정
@@ -3468,6 +3800,12 @@ export class Sandbox {
   }
 
   // ── 프레임 스텝 ──────────────────────────────────────────────
+  // v11: 피격 흔들림(jolt) 포즈 옵션 — 남은 시간이 있을 때만 넘긴다
+  _joltOf(dm) {
+    if (!(dm.joltT > 0) || !(dm.joltAmt > 0.01)) return undefined;
+    return { t: dm.joltT / (dm.joltDur || 0.28), amt: dm.joltAmt, f: dm.joltF || 1, s: dm.joltS || 0 };
+  }
+
   step(dt) {
     dt = Math.min(dt, 0.05);
     this.time += dt;

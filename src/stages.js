@@ -1,7 +1,7 @@
 // stages.js — 스테이지 절차 생성 (🌳 공원 기본 + 테스트 실험실 · 철골 아레나 · 우주기지)
 import * as THREE from '../vendor/three.module.js';
-import { STAGES, DINO_SPECIES } from './config.js?v=10';
-import { getLayout, PARK_SCALE } from './layout.js?v=10';
+import { STAGES, DINO_SPECIES } from './config.js?v=11';
+import { getLayout, PARK_SCALE } from './layout.js?v=11';
 // 우리 이름판용 간단 표기(긴 이름은 짧은 제목으로)
 const DINO_SPECIES_UI = Object.fromEntries(DINO_SPECIES.map((s) => [s.id, {
   name: s.name, locked: !!s.locked,
@@ -1572,13 +1572,40 @@ function buildPark(group, st, layout) {
 // ── 🏠 v9: 거인의 집 (Giant's House) — 초대형 사람 집 실내 ─────────────────
 // 따뜻한 원목 마루 · 벽지 · 걸레받이 · 거대한 창문과 햇살 · 카펫 · 식탁/의자 · 소파/쿠션 ·
 // 거실 테이블(머그컵/책) · 책장(알록달록 책) · 스탠드 조명 · 벽시계/액자 · 장난감 블록
+// v11: layout.house(월드 좌표)를 로컬 좌표로 축소 복사 — 각도(yaw)·개수(shelves/n)는 그대로 둔다
+function scaleHouseLocal(h, K) {
+  const n = (v) => v * K;
+  const o = {};
+  if (h.table) {
+    o.table = { ...h.table, x: n(h.table.x), z: n(h.table.z), hw: n(h.table.hw), hd: n(h.table.hd), topY: n(h.table.topY), leg: n(h.table.leg) };
+    if (h.table.plate) o.table.plate = { ...h.table.plate, x: n(h.table.plate.x), z: n(h.table.plate.z), r: n(h.table.plate.r) };
+    if (h.table.mug) o.table.mug = { ...h.table.mug, x: n(h.table.mug.x), z: n(h.table.mug.z), r: n(h.table.mug.r), h: n(h.table.mug.h) };
+  }
+  if (h.chairs) o.chairs = h.chairs.map((c) => ({ ...c, x: n(c.x), z: n(c.z), seatY: n(c.seatY), seatW: n(c.seatW), seatD: n(c.seatD), backH: n(c.backH) }));
+  if (h.sofa) o.sofa = { ...h.sofa, x: n(h.sofa.x), z: n(h.sofa.z), hw: n(h.sofa.hw), hd: n(h.sofa.hd), seatY: n(h.sofa.seatY), backY: n(h.sofa.backY) };
+  if (h.coffee) {
+    o.coffee = { ...h.coffee, x: n(h.coffee.x), z: n(h.coffee.z), hw: n(h.coffee.hw), hd: n(h.coffee.hd), topY: n(h.coffee.topY) };
+    if (h.coffee.mug) o.coffee.mug = { ...h.coffee.mug, x: n(h.coffee.mug.x), z: n(h.coffee.mug.z), r: n(h.coffee.mug.r), h: n(h.coffee.mug.h) };
+    if (h.coffee.book) o.coffee.book = { ...h.coffee.book, x: n(h.coffee.book.x), z: n(h.coffee.book.z), w: n(h.coffee.book.w), d: n(h.coffee.book.d), h: n(h.coffee.book.h) };
+  }
+  if (h.shelf) o.shelf = { ...h.shelf, x: n(h.shelf.x), z: n(h.shelf.z), hw: n(h.shelf.hw), hd: n(h.shelf.hd), h: n(h.shelf.h) };
+  if (h.lamp) o.lamp = { ...h.lamp, x: n(h.lamp.x), z: n(h.lamp.z), baseR: n(h.lamp.baseR), poleR: n(h.lamp.poleR), h: n(h.lamp.h), shadeR: n(h.lamp.shadeR), shadeH: n(h.lamp.shadeH) };
+  if (h.blockPiles) o.blockPiles = h.blockPiles.map((b) => ({ ...b, x: n(b.x), z: n(b.z), size: n(b.size) }));
+  return o;
+}
+
 function buildGiantHouse(group, st, layout) {
-  const { halfX: hx, halfZ: hz, height: H } = st;
+  // v11: 거인의 집 2배 확대(176×148×80m) — 내부 연출·가구는 기존 비율(44×37×40 로컬) 그대로 만들고
+  //      내부 그룹(inner)을 2배 스케일해 월드 좌표로 펼친다. (가구·문·창문·시계·액자·조명까지 한 번에 비례 확대)
+  const HS = 2;
+  const inner = new THREE.Group(); inner.scale.setScalar(HS); group.add(inner);
+  const hx = st.halfX / HS, hz = st.halfZ / HS, H = st.height / HS;
   const W = hx * 2, D = hz * 2;
-  const house = layout.house || {};
+  // layout.house 는 월드 좌표(×3.4) → 로컬 좌표로 ÷HS 해서 가구를 만든다
+  const house = scaleHouseLocal(layout.house || {}, 1 / HS);
   const rng = mulberry32Local(20261226);
   const cast = (m) => { m.castShadow = true; m.receiveShadow = true; return m; };
-  const add = (geo, mat, x, y, z, rx = 0, ry = 0, rz = 0) => { const m = cast(new THREE.Mesh(geo, mat)); m.position.set(x, y, z); m.rotation.set(rx, ry, rz); group.add(m); return m; };
+  const add = (geo, mat, x, y, z, rx = 0, ry = 0, rz = 0) => { const m = cast(new THREE.Mesh(geo, mat)); m.position.set(x, y, z); m.rotation.set(rx, ry, rz); inner.add(m); return m; };
 
   // ── 바닥: 따뜻한 원목 마루 (마루 널 줄눈 + 나뭇결) ──
   const floorTex = texRect(1024, 1024, (g, S) => {
@@ -1609,7 +1636,7 @@ function buildGiantHouse(group, st, layout) {
     for (let i = 0; i < 5000; i++) { g.fillStyle = rng() < 0.5 ? 'rgba(255,230,190,0.05)' : 'rgba(40,20,8,0.07)'; g.fillRect(rng() * S, rng() * S, 2 + rng() * 5, 1 + rng() * 2); }
   }, [3, 2.6]);
   const floorMat = new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.42, metalness: 0.04, envMapIntensity: 0.7, bumpMap: floorTex, bumpScale: 0.012 });
-  const floor = plane(W, D, floorMat, [0, 0, 0], [-Math.PI / 2, 0, 0]); floor.receiveShadow = true; group.add(floor);
+  const floor = plane(W, D, floorMat, [0, 0, 0], [-Math.PI / 2, 0, 0]); floor.receiveShadow = true; inner.add(floor);
 
   // ── 벽지 (세로 줄무늬 + 아래쪽 걸레받이/몰딩) ──
   const wallTex = tex(512, (g, S) => {
@@ -1625,11 +1652,11 @@ function buildGiantHouse(group, st, layout) {
   }, [3, 1]);
   const wallMat = new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.86, metalness: 0.0 });
   const ceilMat = new THREE.MeshStandardMaterial({ color: 0xf5efe3, roughness: 0.92 });
-  group.add(plane(W, H, wallMat, [0, H / 2, -hz], [0, 0, 0]));
-  group.add(plane(W, H, wallMat, [0, H / 2, hz], [0, Math.PI, 0]));
-  group.add(plane(D, H, wallMat, [-hx, H / 2, 0], [0, Math.PI / 2, 0]));
-  group.add(plane(D, H, wallMat, [hx, H / 2, 0], [0, -Math.PI / 2, 0]));
-  group.add(plane(W, D, ceilMat, [0, H, 0], [Math.PI / 2, 0, 0]));
+  inner.add(plane(W, H, wallMat, [0, H / 2, -hz], [0, 0, 0]));
+  inner.add(plane(W, H, wallMat, [0, H / 2, hz], [0, Math.PI, 0]));
+  inner.add(plane(D, H, wallMat, [-hx, H / 2, 0], [0, Math.PI / 2, 0]));
+  inner.add(plane(D, H, wallMat, [hx, H / 2, 0], [0, -Math.PI / 2, 0]));
+  inner.add(plane(W, D, ceilMat, [0, H, 0], [Math.PI / 2, 0, 0]));
 
   // 벽 모서리 · 걸레받이 입체 몰딩 (2.6m 높이의 거대한 나무 판자)
   const baseMat = new THREE.MeshStandardMaterial({ color: 0x6b4526, roughness: 0.62 });
@@ -1653,7 +1680,7 @@ function buildGiantHouse(group, st, layout) {
   add(new THREE.CylinderGeometry(0.3, 0.3, 0.5, 12), knobMat, 5.6, 10.9, hz - 0.95, Math.PI / 2, 0, 0);
   // 문 옆 거대한 문패
   const doorSign = boardTexFor(3.4, 1.3, { bg: '#2c4a3a', border: '#f0dcae', fg: '#fff6dc', title: 'WELCOME', sub: '거인의 집', style: 'wood' });
-  const ds = makeBoardMesh(doorSign, 3.4, 1.3, { frameColor: 0x4a2f16, edge: 0.08 }); ds.position.set(0, 36.5, hz - 0.42); ds.rotation.y = Math.PI; group.add(ds);
+  const ds = makeBoardMesh(doorSign, 3.4, 1.3, { frameColor: 0x4a2f16, edge: 0.08 }); ds.position.set(0, 36.5, hz - 0.42); ds.rotation.y = Math.PI; inner.add(ds);
 
   // ── 거대한 창문과 햇살 (동쪽 벽 x=+hx) ──
   const winMat = new THREE.MeshBasicMaterial({ color: 0xfff7e0, toneMapped: false });
@@ -1661,7 +1688,7 @@ function buildGiantHouse(group, st, layout) {
   const shaftMat = new THREE.MeshBasicMaterial({ color: 0xffedc4, transparent: true, opacity: 0.10, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
   const windows = [{ z: 18.7, w: 15.3, h: 23.8, y: 23.8 }, { z: -23.8, w: 18.7, h: 25.5, y: 24.7 }];
   for (const w of windows) {
-    group.add(plane(w.h, w.w, winMat, [hx - 0.05, w.y, w.z], [0, -Math.PI / 2, 0]));
+    inner.add(plane(w.h, w.w, winMat, [hx - 0.05, w.y, w.z], [0, -Math.PI / 2, 0]));
     // 창틀 (이중 창살)
     add(new THREE.BoxGeometry(0.5, w.h + 0.8, 0.7), frameMat, hx - 0.3, w.y, w.z - w.w / 2 - 0.35);
     add(new THREE.BoxGeometry(0.5, w.h + 0.8, 0.7), frameMat, hx - 0.3, w.y, w.z + w.w / 2 + 0.35);
@@ -1673,12 +1700,12 @@ function buildGiantHouse(group, st, layout) {
     for (let k = -1; k <= 1; k++) {
       const shaft = new THREE.Mesh(new THREE.PlaneGeometry(w.w * 0.7, 20), shaftMat);
       shaft.position.set(hx - 6.2, 7.5, w.z + k * 2.4); shaft.rotation.set(0.25, Math.PI / 2 + 0.42, 0.55);
-      group.add(shaft);
+      inner.add(shaft);
     }
   }
   // 창문 빛 반사 (바닥 밝은 패치)
   const patchMat = new THREE.MeshBasicMaterial({ color: 0xfff0cc, transparent: true, opacity: 0.16, depthWrite: false, blending: THREE.AdditiveBlending });
-  for (const w of windows) { const p = new THREE.Mesh(new THREE.PlaneGeometry(w.h * 0.62, w.w * 0.8), patchMat); p.rotation.x = -Math.PI / 2; p.rotation.z = 0.5; p.position.set(hx - 7.5, 0.03, w.z - 0.5); group.add(p); }
+  for (const w of windows) { const p = new THREE.Mesh(new THREE.PlaneGeometry(w.h * 0.62, w.w * 0.8), patchMat); p.rotation.x = -Math.PI / 2; p.rotation.z = 0.5; p.position.set(hx - 7.5, 0.03, w.z - 0.5); inner.add(p); }
 
   // ── 카펫 (거실 한가운데 — 보송보송한 무늬 양탄자) ──
   const rugTex = tex(512, (g, S) => {
@@ -1688,7 +1715,7 @@ function buildGiantHouse(group, st, layout) {
     g.save(); g.translate(S / 2, S / 2); g.rotate(Math.PI / 4); g.strokeStyle = 'rgba(240,217,168,0.85)'; g.lineWidth = 10; g.strokeRect(-S * 0.22, -S * 0.22, S * 0.44, S * 0.44); g.restore();
     for (let i = 0; i < 3000; i++) { g.fillStyle = rng() < 0.5 ? 'rgba(255,220,180,0.06)' : 'rgba(60,14,10,0.10)'; g.fillRect(rng() * S, rng() * S, 2 + rng() * 4, 1 + rng() * 2); }
   }, [1, 1]);
-  const rug = plane(28.9, 22.1, new THREE.MeshStandardMaterial({ map: rugTex, roughness: 0.95, metalness: 0.0 }), [-19.5, 0.035, 4.4], [-Math.PI / 2, 0, 0.06]); group.add(rug);
+  const rug = plane(28.9, 22.1, new THREE.MeshStandardMaterial({ map: rugTex, roughness: 0.95, metalness: 0.0 }), [-19.5, 0.035, 4.4], [-Math.PI / 2, 0, 0.06]); inner.add(rug);
   // 카펫 가장자리 털실 술
   for (let k = 0; k < 14; k++) { add(new THREE.BoxGeometry(0.9, 0.06, 0.5), new THREE.MeshStandardMaterial({ color: 0xf0d9a8, roughness: 0.9 }), -19.9 + 0.05, 0.06, 9.6 - k * 0.95, 0, 0.06, 0); }
 
@@ -1720,7 +1747,7 @@ function buildGiantHouse(group, st, layout) {
   if (house.chairs) {
     const cushionMat = new THREE.MeshStandardMaterial({ color: 0xc9705a, roughness: 0.9 });
     for (const c of house.chairs) {
-      const g2 = new THREE.Group(); g2.position.set(c.x, 0, c.z); g2.rotation.y = c.yaw; group.add(g2);
+      const g2 = new THREE.Group(); g2.position.set(c.x, 0, c.z); g2.rotation.y = c.yaw; inner.add(g2);
       const seat = cast(new THREE.Mesh(new THREE.BoxGeometry(c.seatW, 0.55, c.seatD), woodMat)); seat.position.y = c.seatY; g2.add(seat);
       const pad = cast(new THREE.Mesh(new THREE.BoxGeometry(c.seatW - 0.5, 0.32, c.seatD - 0.5), cushionMat)); pad.position.y = c.seatY + 0.42; g2.add(pad);
       const back = cast(new THREE.Mesh(new THREE.BoxGeometry(c.seatW, c.backH, 0.5), woodMat)); back.position.set(0, c.seatY + c.backH / 2 + 0.2, -c.seatD / 2 + 0.25); g2.add(back);
@@ -1741,12 +1768,12 @@ function buildGiantHouse(group, st, layout) {
     add(new THREE.BoxGeometry(0.7, s.backY - 1.2, s.hd * 2 - 1.4), fabric, s.x - s.hw + 1.15, (s.backY + 1.2) / 2 + 0.2, s.z);
     for (const sz of [-1, 1]) add(new THREE.BoxGeometry(s.hw * 2, s.seatY + 1.6, 1.2), fabricDark, s.x, (s.seatY + 1.6) / 2, s.z + sz * (s.hd - 0.6)); // 팔걸이
     for (let k = -1; k <= 1; k++) {
-      const cu = cast(new THREE.Mesh(new THREE.BoxGeometry(s.hw * 2 - 1.9, 0.75, 2.9), cushion)); cu.position.set(s.x + 0.5, s.seatY + s.seatY * 0.62 + 0.32, s.z + k * 3.05); cu.rotation.x = 0.04 * k; group.add(cu);
-      const bk = cast(new THREE.Mesh(new THREE.BoxGeometry(0.8, 2.5, 2.8), cushion)); bk.position.set(s.x - s.hw + 1.65, s.backY - 1.4, s.z + k * 3.05); bk.rotation.z = -0.14; group.add(bk);
+      const cu = cast(new THREE.Mesh(new THREE.BoxGeometry(s.hw * 2 - 1.9, 0.75, 2.9), cushion)); cu.position.set(s.x + 0.5, s.seatY + s.seatY * 0.62 + 0.32, s.z + k * 3.05); cu.rotation.x = 0.04 * k; inner.add(cu);
+      const bk = cast(new THREE.Mesh(new THREE.BoxGeometry(0.8, 2.5, 2.8), cushion)); bk.position.set(s.x - s.hw + 1.65, s.backY - 1.4, s.z + k * 3.05); bk.rotation.z = -0.14; inner.add(bk);
     }
     // 소파 위 장식 쿠션 2개 (노랑·분홍)
     const pc = [0xffd23f, 0xff8fab];
-    for (let k = 0; k < 2; k++) { const p = cast(new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.6, 0.55), new THREE.MeshStandardMaterial({ color: pc[k], roughness: 0.95 }))); p.position.set(s.x - 0.4 + k * 0.5, s.seatY + s.seatY * 0.62 + 1.25, s.z + (k ? 3.4 : -2.6)); p.rotation.set(-0.25, k ? 0.5 : -0.4, -0.4); group.add(p); }
+    for (let k = 0; k < 2; k++) { const p = cast(new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.6, 0.55), new THREE.MeshStandardMaterial({ color: pc[k], roughness: 0.95 }))); p.position.set(s.x - 0.4 + k * 0.5, s.seatY + s.seatY * 0.62 + 1.25, s.z + (k ? 3.4 : -2.6)); p.rotation.set(-0.25, k ? 0.5 : -0.4, -0.4); inner.add(p); }
   }
 
   // ══════════════════ 거실 테이블 + 머그컵·책 ══════════════════
@@ -1794,7 +1821,7 @@ function buildGiantHouse(group, st, layout) {
         x += bw + 0.06;
       }
     }
-    for (const b of books) { const m = cast(new THREE.Mesh(bookGeo, bookMats[b.m])); m.position.set(b.x, b.y, b.z); m.scale.set(b.w, b.h, b.d); m.rotation.z = b.ry; group.add(m); }
+    for (const b of books) { const m = cast(new THREE.Mesh(bookGeo, bookMats[b.m])); m.position.set(b.x, b.y, b.z); m.scale.set(b.w, b.h, b.d); m.rotation.z = b.ry; inner.add(m); }
   }
 
   // ══════════════════ 스탠드 조명 ══════════════════
@@ -1806,7 +1833,7 @@ function buildGiantHouse(group, st, layout) {
     add(new THREE.CylinderGeometry(l.poleR, l.poleR, l.h, 14), metal, l.x, l.h / 2 + 0.5, l.z);
     add(new THREE.CylinderGeometry(l.shadeR * 0.72, l.shadeR, l.shadeH, 28, 1, true), shadeMat, l.x, l.h + 1.2, l.z);
     add(new THREE.SphereGeometry(0.7, 18, 14), new THREE.MeshBasicMaterial({ color: 0xfff4d0, toneMapped: false }), l.x, l.h + 0.9, l.z);
-    const lampLight = new THREE.PointLight(0xffc070, 68, 34, 1.5); lampLight.position.set(l.x, l.h + 0.6, l.z); group.add(lampLight);
+    const lampLight = new THREE.PointLight(0xffc070, 68, 34 * HS, 1.5); lampLight.position.set(l.x, l.h + 0.6, l.z); inner.add(lampLight);
     house._lampLight = lampLight;
   }
 
@@ -1818,9 +1845,9 @@ function buildGiantHouse(group, st, layout) {
     add(new THREE.CylinderGeometry(3.55, 3.55, 0.55, 40), clockMat, 13.6, 29.6, -hz + 0.42, Math.PI / 2, 0, 0);
     for (let k = 0; k < 12; k++) { const a = (k / 12) * Math.PI * 2; const tick = add(new THREE.BoxGeometry(k % 3 === 0 ? 0.26 : 0.14, k % 3 === 0 ? 0.7 : 0.4, 0.08), new THREE.MeshStandardMaterial({ color: 0x2b2118, roughness: 0.6 }), 13.6 + Math.cos(a) * 3.0, 29.6 + Math.sin(a) * 3.0, -hz + 0.76); tick.rotation.z = a + Math.PI / 2; }
     const handMat = new THREE.MeshStandardMaterial({ color: 0x1e1710, roughness: 0.5 });
-    const hourHand = new THREE.Group(); hourHand.position.set(13.6, 29.6, -hz + 0.82); group.add(hourHand);
+    const hourHand = new THREE.Group(); hourHand.position.set(13.6, 29.6, -hz + 0.82); inner.add(hourHand);
     const hh = add(new THREE.BoxGeometry(0.26, 1.9, 0.08), handMat, 0, 0.95, 0); hourHand.remove(hh); hourHand.add(hh);
-    const minHand = new THREE.Group(); minHand.position.set(13.6, 29.6, -hz + 0.86); group.add(minHand);
+    const minHand = new THREE.Group(); minHand.position.set(13.6, 29.6, -hz + 0.86); inner.add(minHand);
     const mh = add(new THREE.BoxGeometry(0.18, 2.7, 0.08), handMat, 0, 1.35, 0); minHand.remove(mh); minHand.add(mh);
     add(new THREE.CylinderGeometry(0.22, 0.22, 0.2, 16), rimMat, 13.6, 29.6, -hz + 0.9, Math.PI / 2, 0, 0);
     house._clockHands = { hourHand, minHand };
@@ -1837,7 +1864,7 @@ function buildGiantHouse(group, st, layout) {
       });
       const fm = new THREE.MeshStandardMaterial({ color: 0x4a2f16, roughness: 0.5 });
       add(new THREE.BoxGeometry(0.4, 8.4, 10.4), fm, hx - 0.35, artPos[k].y, artPos[k].z);
-      const art = plane(9.2, 7.2, new THREE.MeshStandardMaterial({ map: artTex, roughness: 0.65 }), [hx - 0.6, artPos[k].y, artPos[k].z], [0, -Math.PI / 2, 0]); group.add(art);
+      const art = plane(9.2, 7.2, new THREE.MeshStandardMaterial({ map: artTex, roughness: 0.65 }), [hx - 0.6, artPos[k].y, artPos[k].z], [0, -Math.PI / 2, 0]); inner.add(art);
     }
   }
 
@@ -1850,16 +1877,107 @@ function buildGiantHouse(group, st, layout) {
       for (let k = 0; k < b.n; k++) {
         const m = cast(new THREE.Mesh(new THREE.BoxGeometry(b.size, b.size, b.size), mat));
         m.position.set(b.x + (k % 2 ? 0.15 : -0.1) * b.size * 0.12, b.size * (k + 0.5), b.z + (k ? (rng() - 0.5) * b.size * 0.22 : 0));
-        m.rotation.y = (rng() - 0.5) * 0.4 + k * 0.2; group.add(m);
+        m.rotation.y = (rng() - 0.5) * 0.4 + k * 0.2; inner.add(m);
         // 블록 위 알파벳 글자
         const lc = document.createElement('canvas'); lc.width = lc.height = 64;
         const lg = lc.getContext('2d'); lg.fillStyle = 'rgba(255,255,255,0.9)'; lg.font = '900 46px system-ui, sans-serif'; lg.textAlign = 'center'; lg.textBaseline = 'middle'; lg.fillText('ABCD'[(bi + k) % 4], 32, 35);
         const lt = new THREE.CanvasTexture(lc); lt.colorSpace = THREE.SRGBColorSpace;
         const letter = new THREE.Mesh(new THREE.PlaneGeometry(b.size * 0.62, b.size * 0.62), new THREE.MeshBasicMaterial({ map: lt, transparent: true, toneMapped: false }));
         letter.position.set(b.x + (k % 2 ? 0.15 : -0.1) * b.size * 0.12, b.size * (k + 0.5), b.z + b.size * 0.5 + 0.01);
-        letter.rotation.y = m.rotation.y; group.add(letter);
+        letter.rotation.y = m.rotation.y; inner.add(letter);
       }
     }
+  }
+
+  // ══════════════════ v11: 고양이 집 · 강아지 집 — 거인의 집마다 맞는 초대형 펫 하우스 ══════════════════
+  //   (좌표는 로컬 = 월드/HS · layout.petHouses 를 HS 로 나눠 사용) 입구로 들어가 빛나는 소환 패드를 밟으면 소환 버튼이 뜼다
+  const padFx = [];
+  for (const ph0 of (layout.petHouses || [])) {
+    const cat = ph0.kind === 'cat';
+    const x = ph0.x / HS, z = ph0.z / HS, W2 = ph0.w / HS, D2 = ph0.d / HS, Hh = ph0.h / HS;
+    const wall = ph0.wall / HS, doorW = ph0.doorW / HS, doorH = ph0.doorH / HS, dir = ph0.dir || 1;
+    const padX = ph0.pad.x / HS, padZ = ph0.pad.z / HS, padR = ph0.pad.r / HS;
+    const hw = W2 / 2, hd = D2 / 2;
+    const frontZ = z + dir * (hd - wall / 2), backZ = z - dir * (hd - wall / 2);
+    const wallH = cat ? Hh * 0.66 : Hh * 0.7;
+    const floorM = new THREE.MeshStandardMaterial({ color: cat ? 0xffd9e6 : 0xc98a4a, roughness: 0.85 });
+    const wallM = new THREE.MeshStandardMaterial({ color: cat ? 0xfff0f5 : 0xb5632f, roughness: 0.82 });
+    const trimM = new THREE.MeshStandardMaterial({ color: cat ? 0xff9ec4 : 0x7a4520, roughness: 0.7 });
+    const darkM = new THREE.MeshStandardMaterial({ color: cat ? 0x6a4760 : 0x3a2413, roughness: 0.85, side: THREE.DoubleSide });
+    // 바닥 + 벽 4면(앞벽은 문 간격) + 문 위 상인방
+    add(new THREE.BoxGeometry(W2 - wall * 0.5, 0.16, D2 - wall * 0.5), floorM, x, 0.08, z);
+    add(new THREE.BoxGeometry(W2, wallH, wall), wallM, x, wallH / 2, backZ);
+    add(new THREE.BoxGeometry(wall, wallH, D2), wallM, x - (hw - wall / 2), wallH / 2, z);
+    add(new THREE.BoxGeometry(wall, wallH, D2), wallM, x + (hw - wall / 2), wallH / 2, z);
+    const segW = hw - doorW / 2;
+    if (segW > 0.05) {
+      add(new THREE.BoxGeometry(segW, wallH, wall), wallM, x + (doorW / 2 + segW / 2), wallH / 2, frontZ);
+      add(new THREE.BoxGeometry(segW, wallH, wall), wallM, x - (doorW / 2 + segW / 2), wallH / 2, frontZ);
+    }
+    if (wallH - doorH > 0.1) add(new THREE.BoxGeometry(doorW, wallH - doorH, wall), wallM, x, doorH + (wallH - doorH) / 2, frontZ);
+    // 문 테두리 몰딩 (양쪽 기둥 + 상인방)
+    add(new THREE.BoxGeometry(0.34, doorH, wall + 0.24), trimM, x - doorW / 2 - 0.16, doorH / 2, frontZ);
+    add(new THREE.BoxGeometry(0.34, doorH, wall + 0.24), trimM, x + doorW / 2 + 0.16, doorH / 2, frontZ);
+    add(new THREE.BoxGeometry(doorW + 0.7, 0.34, wall + 0.24), trimM, x, doorH + 0.16, frontZ);
+    if (cat) {
+      // 캣타워 돔 지붕 + 고양이 귀 + 꼭대기 장난감 공
+      const domeR = Math.max(hw, hd) * 1.0;
+      const dome = new THREE.Mesh(new THREE.SphereGeometry(domeR, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xffc9de, roughness: 0.7 }));
+      dome.position.set(x, wallH, z); dome.scale.y = (Hh - wallH) / domeR; dome.castShadow = true; inner.add(dome);
+      const brim = new THREE.Mesh(new THREE.TorusGeometry(domeR * 0.985, 0.18, 10, 40), trimM); brim.rotation.x = Math.PI / 2; brim.position.set(x, wallH + 0.05, z); inner.add(brim);
+      for (const sx of [-1, 1]) {
+        const ear = new THREE.Mesh(new THREE.ConeGeometry(domeR * 0.24, Hh * 0.28, 4), new THREE.MeshStandardMaterial({ color: 0xff9ec4, roughness: 0.7 }));
+        ear.position.set(x + sx * domeR * 0.42, Hh * 0.9, z - dir * domeR * 0.12); ear.rotation.y = Math.PI / 4; ear.castShadow = true; inner.add(ear);
+      }
+      const ball = new THREE.Mesh(new THREE.SphereGeometry(0.62, 16, 12), new THREE.MeshStandardMaterial({ color: 0xffd23f, roughness: 0.4 })); ball.position.set(x, Hh + 0.55, z); inner.add(ball);
+      // 앞발 모양 장식(분홍 발바닥 패드) — 입구 위 간판 옆
+      add(new THREE.CylinderGeometry(0.9, 0.9, 0.12, 20), trimM, x - hw + 1.6, wallH * 0.78, frontZ + dir * (wall / 2 + 0.08), Math.PI / 2, 0, 0);
+    } else {
+      // 강아지 집 — 박공(삼각) 지붕 : 양쪽 경사 판 + 삼각 박공벽
+      const over = 0.7, rise = Hh - wallH, span = hw + over;
+      const slope = Math.hypot(span, rise), ang = Math.atan2(rise, span);
+      const roofM = new THREE.MeshStandardMaterial({ color: 0x8b3a2a, roughness: 0.75 });
+      for (const sx of [-1, 1]) {
+        const panel = new THREE.Mesh(new THREE.BoxGeometry(slope, 0.36, D2 + over * 2), roofM);
+        panel.position.set(x + sx * span / 2, wallH + rise / 2, z); panel.rotation.z = -sx * ang; panel.castShadow = true; inner.add(panel);
+      }
+      const ridge = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.36, D2 + over * 2 + 0.3), trimM); ridge.position.set(x, Hh + 0.02, z); inner.add(ridge);
+      const tri = new THREE.Shape(); tri.moveTo(-hw, 0); tri.lineTo(hw, 0); tri.lineTo(0, rise); tri.closePath();
+      const gableGeo = new THREE.ShapeGeometry(tri);
+      for (const sz of [frontZ - dir * 0.02, backZ]) {
+        const gm = new THREE.Mesh(gableGeo, new THREE.MeshStandardMaterial({ color: 0xd9b38a, roughness: 0.85, side: THREE.DoubleSide }));
+        gm.position.set(x, wallH, sz); inner.add(gm);
+      }
+      // 지붕 위 장식 뼤 (뼈대 모양 표지판 대신 밝은 장식)
+      const knob = new THREE.Mesh(new THREE.SphereGeometry(0.45, 14, 10), new THREE.MeshStandardMaterial({ color: 0xfff0d0, roughness: 0.5 })); knob.position.set(x, Hh + 0.5, z); inner.add(knob);
+    }
+    // 문 위 이름 간판 (고양이 집 / 강아지 집)
+    const signW = Math.min(doorW * 1.05, W2 * 0.7), signH = signW * 0.36;
+    const signTex = boardTexFor(signW, signH, { bg: cat ? '#ff7fb0' : '#c06a2e', bg2: cat ? '#ff9ac4' : '#d07a3a', border: '#fff3dc', fg: '#fffaf0', title: cat ? '🐱 고양이 집' : '🐶 강아지 집', sub: cat ? '패드를 밟으면 거대 고양이 소환' : '패드를 밟으면 거대 개 소환', subFg: '#fff3dc', style: 'wood' }, 300);
+    const sign = makeBoardMesh(signTex, signW, signH, { frameColor: cat ? 0xb0507a : 0x6a4020, edge: 0.09 });
+    sign.position.set(x, Math.min(Hh - signH * 0.5 - 0.1, doorH + signH * 0.72), frontZ + dir * (wall / 2 + 0.16));
+    sign.rotation.y = dir > 0 ? 0 : Math.PI;
+    inner.add(sign);
+    // 안쪽 침대(쿠션) + 밥그릇 + 빛나는 소환 패드
+    const cushM = new THREE.MeshStandardMaterial({ color: cat ? 0xffb6d0 : 0x7fb0e0, roughness: 0.95 });
+    const cushZ = z - dir * hd * 0.42;
+    add(new THREE.CylinderGeometry(Math.min(hw * 0.55, 2.2), Math.min(hw * 0.55, 2.2) * 0.92, 0.36, 24), cushM, x + (cat ? hw * 0.28 : -hw * 0.28), 0.28, cushZ);
+    add(new THREE.CylinderGeometry(0.62, 0.5, 0.3, 18), trimM, x - (cat ? hw * 0.36 : hw * 0.36), 0.24, z - dir * hd * 0.78);
+    const padM = new THREE.MeshBasicMaterial({ color: cat ? 0xff8fc0 : 0xffc44d, transparent: true, opacity: 0.5, toneMapped: false, depthWrite: false, side: THREE.DoubleSide });
+    const padDisc = new THREE.Mesh(new THREE.CircleGeometry(padR, 40), padM);
+    padDisc.rotation.x = -Math.PI / 2; padDisc.position.set(padX, 0.2, padZ); inner.add(padDisc);
+    const ringM = new THREE.MeshBasicMaterial({ color: cat ? 0xff4f9e : 0xff9d1e, transparent: true, opacity: 0.95, toneMapped: false, depthWrite: false, side: THREE.DoubleSide });
+    const padRing = new THREE.Mesh(new THREE.RingGeometry(padR * 0.8, padR, 48), ringM);
+    padRing.rotation.x = -Math.PI / 2; padRing.position.set(padX, 0.23, padZ); inner.add(padRing);
+    const beamM = new THREE.MeshBasicMaterial({ color: cat ? 0xffb6d6 : 0xffd88a, transparent: true, opacity: 0.14, toneMapped: false, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(padR * 0.5, padR * 0.85, wallH * 0.55, 20, 1, true), beamM);
+    beam.position.set(padX, wallH * 0.28 + 0.2, padZ); inner.add(beam);
+    // 패드 위에 떠오르는 발바닥 모양 아이콘 링(작은 원 4개 = 발가락 + 큰 원 = 발바닥)
+    const toeMat = new THREE.MeshBasicMaterial({ color: cat ? 0xffffff : 0xfff3d0, transparent: true, opacity: 0.85, toneMapped: false, depthWrite: false });
+    for (const [tx, tz, tr] of [[0, -padR * 0.34, padR * 0.22], [-padR * 0.3, -padR * 0.08, padR * 0.16], [padR * 0.3, -padR * 0.08, padR * 0.16], [0, padR * 0.06, padR * 0.32]]) {
+      const toe = new THREE.Mesh(new THREE.CircleGeometry(tr, 18), toeMat); toe.rotation.x = -Math.PI / 2; toe.position.set(padX + tx, 0.245, padZ + tz); inner.add(toe);
+    }
+    padFx.push({ disc: padDisc, ring: padRing, beam });
   }
 
   // 파괴 가능한 장난감 블록 탑
@@ -1872,13 +1990,13 @@ function buildGiantHouse(group, st, layout) {
     const d = new THREE.Mesh(new THREE.SphereGeometry(0.06 + rng() * 0.05, 6, 5), dustMat);
     d.position.set(hx - 3 - rng() * 16, 3 + rng() * 14, -18 + rng() * 34);
     d.userData = { ph: rng() * 6.28, sx: 0.2 + rng() * 0.3, sy: 0.15 + rng() * 0.25, sp: 0.3 + rng() * 0.5 };
-    group.add(d); dust.push(d);
+    inner.add(d); dust.push(d);
   }
 
   return {
     ambient: 0.86, hemiSky: 0xfff3df, hemiGround: 0x8a5a34, sunColor: 0xffe7c2, sunIntensity: 2.3, sunPos: [18, 26, 14],
-    fill: [0xffc98a, 46, [6.5, 17, -17.5]],
-    bg: 0xf3e2c6, fog: [0xf6e2c2, 58, 120], shadowSize: 20, envIntensity: 0.42, rimColor: 0xffd9b0, rimIntensity: 0.32,
+    fill: [0xffc98a, 46, [6.5 * HS, 17 * HS, -17.5 * HS]],
+    bg: 0xf3e2c6, fog: [0xf6e2c2, 58 * HS, 120 * HS], shadowSize: 20 * HS, envIntensity: 0.42, rimColor: 0xffd9b0, rimIntensity: 0.32,
     breakables,
     retexture() { try { floorTex.needsUpdate = true; wallTex.needsUpdate = true; } catch { /* ignore */ } },
     setBreakable(id, broken) {
@@ -1891,6 +2009,13 @@ function buildGiantHouse(group, st, layout) {
         house._clockHands.hourHand.rotation.z = -t * 0.01 - 1.2;
       }
       if (house._lampLight) house._lampLight.intensity = 68 + Math.sin(t * 3.1) * 4 + Math.sin(t * 7.7) * 2;
+      // v11: 고양이 집·강아지 집 소환 패드 발광 펄스
+      for (const pf of padFx) {
+        const k = 0.5 + 0.5 * Math.sin(t * 3.2);
+        if (pf.ring) { pf.ring.scale.setScalar(0.9 + 0.14 * k); pf.ring.material.opacity = 0.62 + 0.36 * k; }
+        if (pf.disc) pf.disc.material.opacity = 0.32 + 0.26 * k;
+        if (pf.beam) pf.beam.material.opacity = 0.09 + 0.1 * k;
+      }
       for (const d of dust) {
         const u = d.userData;
         d.position.x += Math.sin(t * u.sp + u.ph) * u.sx * dt;

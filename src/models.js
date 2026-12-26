@@ -1,6 +1,6 @@
 // models.js — 3D 휴먼 모델(스킨·히어로·표정·재질 틴트) + 손에 든 무기 모델(3인칭) + 1인칭 뷰모델
 import * as THREE from '../vendor/three.module.js';
-import { SKINS, SKIN_LOOKS, sanitizePlayerSkin } from './config.js?v=10';
+import { SKINS, SKIN_LOOKS, sanitizePlayerSkin, PET_DEFS } from './config.js?v=11';
 
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
 const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3();
@@ -105,9 +105,9 @@ function dummyTemplate(skinId) {
   if (id === 'crash') {
     // 깔끔한 크래시 테스트 타깃 마크 (가슴 중앙)
     const ring = mk(new THREE.CylinderGeometry(0.086 * R, 0.086 * R, 0.016, 24), 'white'); ring.castShadow = false;
-    ring.rotation.x = Math.PI / 2; ring.position.set(0, 0.08, torsoZ(0.08) + 0.002); deco.add(ring);
+    ring.rotation.x = Math.PI / 2; ring.position.set(0, 0.08, torsoZ(0.08) + 0.002); ring.userData.chestTarget = true; deco.add(ring);
     const dot = mk(new THREE.CylinderGeometry(0.042 * R, 0.042 * R, 0.02, 20), 'red'); dot.castShadow = false;
-    dot.rotation.x = Math.PI / 2; dot.position.set(0, 0.08, torsoZ(0.08) + 0.006); deco.add(dot);
+    dot.rotation.x = Math.PI / 2; dot.position.set(0, 0.08, torsoZ(0.08) + 0.006); dot.userData.chestTarget = true; deco.add(dot);
   } else if (id === 'hero') {
     // 파란 후드티: 목 둘레 후드 + 가슴 배지
     const collar = mk(new THREE.TorusGeometry(0.108 * R, 0.026 * R, 8, 22), 'pad', 'collar'); collar.castShadow = false;
@@ -372,6 +372,9 @@ export class DummyView {
       if (o.isMesh && o.userData.matKey && this.mats[o.userData.matKey]) o.material = this.mats[o.userData.matKey];
     });
     this.refs = refs;
+    // v11: 가슴 과녁(크래시 테스트 타깃) 메시 — 거인에게는 표시하지 않는다 ("거인 과녁 없애줘")
+    this._chestTarget = [];
+    this.root.traverse((o) => { if (o.isMesh && o.userData && o.userData.chestTarget) this._chestTarget.push(o); });
     this.torso = refs.torso; this.pelvis = refs.pelvis; this.neck = refs.neck; this.headGroup = refs.headGroup;
     this.coreMesh = refs.coreMesh || null;
     this.limbs = {};
@@ -452,6 +455,8 @@ export class DummyView {
     for (const m of this._meshScales) m.o.scale.set(m.s.x * v, m.s.y * v, m.s.z * v);
     const giant = v >= 1.5;
     if (this.giantFace) this.giantFace.visible = giant;
+    // v11: 거인의 가슴 과녁(빨간/흰 타깃) 숨김
+    if (this._chestTarget) for (const m of this._chestTarget) m.visible = !giant;
     this.face = null;
     this.setFace(this._faceWanted || 'normal');
     if (giant) this.setGiantMood(this._giantMood || 'angry');
@@ -1385,6 +1390,206 @@ export class LionView {
     this.tail.rotation.y = Math.sin(ph * 0.8 + 1) * 0.5;
     this.tail.rotation.x = Math.sin(ph * 0.5) * 0.12;
   }
+}
+
+// ══════════════════════════════════════════════════════════════════════════
+// 🐱🐶 v11: 거대 고양이 · 거대 개 (거인의 집 전용) — 네 발 보행 · 먹이 물고 씹고 삼키는 모션
+//   단위 모델(등판 y≈1.05 · 머리 위 y≈2.2)을 viewScale 배로 키운다 (고양이 ×7 ≈ 14m · 개 ×6.6 ≈ 13m)
+// ══════════════════════════════════════════════════════════════════════════
+export class PetView {
+  constructor(scene, kind = 'cat') {
+    this.kind = kind;
+    this.scene = scene;
+    const def = PET_DEFS[kind] || PET_DEFS.cat;
+    this.S = def.viewScale || 7;
+    this.t = 0; this.deadT = 0;
+    this.root = new THREE.Group();
+    const inner = new THREE.Group(); inner.scale.setScalar(this.S); this.root.add(inner);
+    this.inner = inner;
+    const cat = kind === 'cat';
+    const fur = new THREE.MeshStandardMaterial({ color: cat ? 0xe59a42 : 0xd9a44e, roughness: 0.88 });
+    const fur2 = new THREE.MeshStandardMaterial({ color: cat ? 0xf9dcae : 0xf0cf94, roughness: 0.9 });
+    const dark = new THREE.MeshStandardMaterial({ color: cat ? 0xb0641f : 0xa06a2c, roughness: 0.9 });
+    const noseM = new THREE.MeshStandardMaterial({ color: cat ? 0xff9aa8 : 0x241b14, roughness: 0.5 });
+    const black = new THREE.MeshStandardMaterial({ color: 0x1d1610, roughness: 0.6 });
+    const white = new THREE.MeshStandardMaterial({ color: 0xfffaf0, roughness: 0.4 });
+    const pink = new THREE.MeshStandardMaterial({ color: 0xff8fae, roughness: 0.7 });
+    const mouthMat = new THREE.MeshStandardMaterial({ color: 0x7a2230, roughness: 0.6 });
+
+    // ── 몸통 (앞 = +Z) ──
+    this.body = new THREE.Group(); this.body.position.y = 1.05; inner.add(this.body);
+    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.42, 0.95, 6, 14), fur); torso.rotation.x = Math.PI / 2; torso.position.set(0, 0.02, -0.05); torso.castShadow = true; this.body.add(torso);
+    const chest = new THREE.Mesh(new THREE.SphereGeometry(0.45, 16, 12), fur); chest.position.set(0, 0.05, 0.52); chest.castShadow = true; this.body.add(chest);
+    const belly = new THREE.Mesh(new THREE.SphereGeometry(0.34, 14, 10), fur2); belly.position.set(0, -0.2, 0.05); belly.scale.set(0.95, 0.62, 1.5); this.body.add(belly);
+    if (cat) {
+      // 치즈 태비 — 등 위 진한 줄무늬 4줄 + 하얀 앞가슴 털
+      for (let i = 0; i < 4; i++) { const st = new THREE.Mesh(new THREE.BoxGeometry(0.82 - (i % 2) * 0.08, 0.05, 0.13), dark); st.position.set(0, 0.42, -0.5 + i * 0.3); this.body.add(st); }
+      for (const sx of [-1, 1]) { const st = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.3, 0.12), dark); st.position.set(sx * 0.41, 0.1, -0.2); this.body.add(st); }
+      const bib = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 10), white); bib.position.set(0, -0.06, 0.82); bib.scale.set(0.9, 1.05, 0.55); this.body.add(bib);
+    } else {
+      // 골든 리트리버 — 목둘레 갈기 털 술 + 밝은 가슴 털
+      for (let i = 0; i < 5; i++) { const a = -0.8 + i * 0.4; const tuft = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.32, 6), fur2); tuft.position.set(Math.sin(a) * 0.36, 0.14, 0.72 + Math.cos(a) * 0.06); tuft.rotation.x = 1.15; tuft.rotation.z = -a * 0.6; this.body.add(tuft); }
+      const bib = new THREE.Mesh(new THREE.SphereGeometry(0.32, 12, 10), fur2); bib.position.set(0, -0.08, 0.8); bib.scale.set(0.95, 1.0, 0.5); this.body.add(bib);
+    }
+
+    // ── 머리 ──
+    this.head = new THREE.Group(); this.head.position.set(0, 0.46, 0.98); this.body.add(this.head);
+    const skull = new THREE.Mesh(new THREE.SphereGeometry(0.38, 18, 14), fur); skull.scale.set(1.05, 0.95, 1.0); skull.castShadow = true; this.head.add(skull);
+    for (const sx of [-1, 1]) { const ch = new THREE.Mesh(new THREE.SphereGeometry(0.19, 12, 10), fur2); ch.position.set(sx * 0.22, -0.12, 0.22); this.head.add(ch); }
+    const muzzle = new THREE.Mesh(new THREE.SphereGeometry(cat ? 0.17 : 0.23, 14, 10), fur2); muzzle.position.set(0, -0.1, 0.34); muzzle.scale.set(cat ? 1.15 : 1.0, 0.8, cat ? 0.75 : 1.2); this.head.add(muzzle);
+    const nose = new THREE.Mesh(new THREE.SphereGeometry(cat ? 0.055 : 0.08, 10, 8), noseM); nose.position.set(0, -0.05, cat ? 0.48 : 0.6); this.head.add(nose);
+    // 입·어금니·턱
+    this.jaw = new THREE.Group(); this.jaw.position.set(0, -0.2, 0.2); this.head.add(this.jaw);
+    const jawM = new THREE.Mesh(new THREE.BoxGeometry(cat ? 0.2 : 0.26, 0.07, cat ? 0.24 : 0.34), fur2); jawM.position.set(0, -0.02, 0.2); this.jaw.add(jawM);
+    const mIn = new THREE.Mesh(new THREE.BoxGeometry(cat ? 0.15 : 0.2, 0.05, 0.2), mouthMat); mIn.position.set(0, 0.015, 0.2); this.jaw.add(mIn);
+    for (const sx of [-1, 1]) {
+      const fang = new THREE.Mesh(new THREE.ConeGeometry(cat ? 0.026 : 0.034, cat ? 0.11 : 0.14, 6), white); fang.position.set(sx * (cat ? 0.07 : 0.09), -0.03, cat ? 0.3 : 0.36); fang.rotation.x = Math.PI; this.jaw.add(fang);
+    }
+    if (!cat) { const tongue = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.03, 0.26), pink); tongue.position.set(0, 0.01, 0.24); this.jaw.add(tongue); }
+    // 큰 눈 (흰자 + 홍채 + 동공 + 반짝임)
+    for (const sx of [-1, 1]) {
+      const eye = new THREE.Group(); eye.position.set(sx * 0.18, 0.09, 0.27); eye.rotation.y = sx * 0.28; this.head.add(eye);
+      const sclera = new THREE.Mesh(new THREE.SphereGeometry(0.13, 14, 12), white); sclera.scale.set(0.92, 1.05, 0.62); eye.add(sclera);
+      const iris = new THREE.Mesh(new THREE.SphereGeometry(0.082, 12, 10), new THREE.MeshStandardMaterial({ color: cat ? 0xa7d13c : 0x6b4419, roughness: 0.35 })); iris.position.z = 0.055; iris.scale.set(0.95, 1.1, 0.5); eye.add(iris);
+      const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 8), black); pupil.position.z = 0.085; pupil.scale.set(cat ? 0.55 : 0.85, 1.1, 0.4); eye.add(pupil);
+      const glint = new THREE.Mesh(new THREE.SphereGeometry(0.02, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffffff })); glint.position.set(0.035, 0.045, 0.112); eye.add(glint);
+    }
+    // 귀 — 고양이: 뾰족한 삼각귀 / 개: 쫑긋 선 오각 귀
+    for (const sx of [-1, 1]) {
+      const ear = new THREE.Group();
+      if (cat) {
+        ear.position.set(sx * 0.22, 0.34, -0.04); ear.rotation.z = -sx * 0.18; this.head.add(ear);
+        const outer = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.38, 4), fur); outer.rotation.y = Math.PI / 4; outer.position.y = 0.16; outer.castShadow = true; ear.add(outer);
+        const inn = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.26, 4), pink); inn.rotation.y = Math.PI / 4; inn.position.set(0, 0.13, 0.055); ear.add(inn);
+      } else {
+        ear.position.set(sx * 0.25, 0.26, -0.02); ear.rotation.z = -sx * 0.42; ear.rotation.x = -0.12; this.head.add(ear);
+        const outer = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.3, 5), dark); outer.position.y = 0.13; outer.scale.set(1, 1, 0.55); outer.castShadow = true; ear.add(outer);
+        const inn = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.2, 5), pink); inn.position.set(0, 0.11, 0.05); inn.scale.set(1, 1, 0.5); ear.add(inn);
+      }
+    }
+    if (cat) {
+      // 이마 태비 'M' 무늬 + 수염 3쌍
+      for (let i = -1; i <= 1; i++) { const s = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.2, 0.03), dark); s.position.set(i * 0.09, 0.26, 0.26 - Math.abs(i) * 0.02); s.rotation.x = -0.5; this.head.add(s); }
+      for (const sx of [-1, 1]) for (let k = -1; k <= 1; k++) {
+        const wk = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.016, 0.016), white); wk.position.set(sx * 0.43, -0.1 + k * 0.05, 0.32); wk.rotation.z = sx * (0.24 + k * 0.16); wk.rotation.y = sx * -0.28; this.head.add(wk);
+      }
+    } else {
+      // 눈썹 점 (시바·리트리버 느낌)
+      for (const sx of [-1, 1]) { const brow = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 6), fur2); brow.position.set(sx * 0.17, 0.25, 0.26); brow.scale.set(1.2, 0.7, 0.5); this.head.add(brow); }
+    }
+
+    // ── 네 다리 ──
+    this.legs = [];
+    const legR = cat ? 0.14 : 0.17;
+    for (const [lx, lz] of [[-0.27, 0.56], [0.27, 0.56], [-0.27, -0.52], [0.27, -0.52]]) {
+      const g = new THREE.Group(); g.position.set(lx, -0.1, lz); this.body.add(g);
+      const upper = new THREE.Mesh(new THREE.CapsuleGeometry(legR, 0.3, 4, 10), fur); upper.position.y = -0.2; upper.castShadow = true; g.add(upper);
+      const lowG = new THREE.Group(); lowG.position.y = -0.46; g.add(lowG);
+      const lower = new THREE.Mesh(new THREE.CapsuleGeometry(legR * 0.82, 0.24, 4, 10), cat ? fur : fur2); lower.position.y = -0.2; lowG.add(lower);
+      const paw = new THREE.Mesh(new THREE.SphereGeometry(cat ? 0.15 : 0.17, 12, 8), cat ? white : fur2); paw.position.set(0, -0.4, 0.06); paw.scale.set(1, 0.72, 1.25); lowG.add(paw);
+      this.legs.push({ g, lowG });
+    }
+
+    // ── 꼬리 (여러 마디 체인) ── 오래 흔들리는 고양이 꼬리 / 통통 흔드는 개 꼬리
+    this.tail = new THREE.Group(); this.tail.position.set(0, 0.22, -0.68); this.body.add(this.tail);
+    {
+      let seg = this.tail;
+      const nSeg = cat ? 8 : 4;
+      for (let i = 0; i < nSeg; i++) {
+        const g2 = new THREE.Group(); g2.position.y = i === 0 ? 0 : (cat ? 0.17 : 0.22); seg.add(g2);
+        const r0 = cat ? 0.078 - i * 0.005 : 0.1 - i * 0.012;
+        const m = new THREE.Mesh(new THREE.CylinderGeometry(r0, r0 * 1.1, cat ? 0.21 : 0.28, 8), i % 2 === 0 ? fur : (cat ? dark : fur2));
+        m.position.y = cat ? 0.1 : 0.14; m.castShadow = true; g2.add(m);
+        if (cat) g2.rotation.x = i === 0 ? -0.55 : 0.3; else g2.rotation.x = i === 0 ? -0.95 : 0.08;
+        seg = g2;
+      }
+      if (cat) { const tip = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 6), white); tip.position.y = 0.22; seg.add(tip); }
+    }
+
+    // ── 이름표 · 체력바 ── (inner 는 이미 S 배 스케일된 월드 좌표 박스)
+    inner.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(inner);
+    const topY = box.max.y;
+    this.heightH = topY;
+    const nameS = makeDinoNameplate({ id: 'pet_' + kind, name: def.name, locked: false });
+    const k = Math.max(1.5, this.S * 0.3) / 0.64;
+    nameS.scale.set(nameS.scale.x * k, nameS.scale.y * k, 1);
+    nameS.position.set(0, topY + 1.0 + nameS.scale.y / 2, 0);
+    nameS.renderOrder = 4;
+    this.root.add(nameS);
+    this.nameSprite = nameS; this.nameTopY = nameS.position.y + nameS.scale.y / 2;
+    attachPetHpBar(this);
+    scene.add(this.root);
+  }
+
+  update(dt, pet) {
+    this.t += dt;
+    const t = this.t;
+    this.root.position.set(pet.x, 0, pet.z);
+    this.root.rotation.y = pet.yaw;
+    const ph = pet.phase || 0;
+    const run = pet.anim === 'run' ? 1 : pet.anim === 'walk' ? 0.45 : 0;
+    const sw = run * 0.72;
+    // 네 발 보행 — 대각선 쌍이 번갈아
+    this.legs[0].g.rotation.x = Math.sin(ph) * sw;
+    this.legs[3].g.rotation.x = Math.sin(ph) * sw;
+    this.legs[1].g.rotation.x = Math.sin(ph + Math.PI) * sw;
+    this.legs[2].g.rotation.x = Math.sin(ph + Math.PI) * sw;
+    for (const l of this.legs) l.lowG.rotation.x = -Math.max(0, l.g.rotation.x) * 0.9 - run * 0.2;
+    let bodyY = 1.05 + Math.abs(Math.sin(ph)) * 0.07 * run + Math.sin(t * 1.8) * 0.012;
+    let pitch = Math.sin(ph * 2) * 0.03 * run;
+    let headX = Math.sin(ph * 0.5) * 0.05, headZ = 0, jawX = 0.04;
+    if (pet.alive) {
+      if (pet.state === 'bite') {
+        const k = Math.max(0, Math.min(1, (pet.biteT || 0) / 0.55));
+        const dip = Math.sin(Math.min(1, k * 1.2) * Math.PI * 0.5);
+        pitch = 0.34 * dip; headX = 0.62 * dip; jawX = 0.62 * Math.sin(Math.min(1, k * 1.1) * Math.PI); bodyY -= 0.12 * dip;
+      } else if (pet.state === 'chew') {
+        pitch = 0.12; headX = 0.42; headZ = Math.sin(t * 12) * 0.55; jawX = 0.22 + 0.3 * Math.abs(Math.sin(t * 17)); bodyY += Math.sin(t * 12) * 0.035;
+      } else if (pet.state === 'swallow') {
+        pitch = -0.05; headX = -0.5; headZ = 0; jawX = 0.03; bodyY += 0.06;
+      }
+      if (pet.hurtT > 0) headZ += Math.sin(t * 60) * 0.1 * pet.hurtT;
+    } else {
+      this.deadT += dt;
+      const k = Math.min(1, this.deadT / 0.7);
+      this.root.rotation.z = -Math.PI / 2 * k;
+      pitch = 0; headX = 0.2; jawX = 0.35;
+    }
+    this.body.position.y = bodyY;
+    this.body.rotation.x = pitch;
+    this.head.rotation.set(headX, 0, headZ);
+    this.jaw.rotation.x = jawX;
+    // 꼬리: 고양이는 천천히 우아하게 · 개는 신나게 흔들기
+    if (this.kind === 'cat') { this.tail.rotation.y = Math.sin(t * 2.1) * 0.5 + Math.sin(t * 0.6) * 0.2; this.tail.rotation.x = Math.sin(t * 1.3) * 0.08; }
+    else { this.tail.rotation.y = Math.sin(t * 13) * 0.7; this.tail.rotation.x = Math.sin(t * 6) * 0.1; }
+  }
+
+  dispose() {
+    try { this.scene.remove(this.root); } catch (e) { /* ignore */ }
+    const seen = new Set();
+    this.root.traverse((o) => {
+      if (o.geometry) o.geometry.dispose();
+      if (!o.material) return;
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      for (const m of mats) { if (!m || seen.has(m)) continue; seen.add(m); if (m.map && m.map.dispose) m.map.dispose(); if (m.dispose) m.dispose(); }
+    });
+  }
+}
+
+function attachPetHpBar(view) {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 44;
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8; tex.needsUpdate = true;
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, toneMapped: false, fog: false });
+  const sprite = new THREE.Sprite(mat);
+  const w = Math.max(2.8, (view.heightH || 10) * 0.34), h = w * (44 / 256);
+  sprite.scale.set(w, h, 1);
+  sprite.position.set(0, (view.nameTopY ?? 10) + 0.2 + h / 2, 0);
+  sprite.renderOrder = 5;
+  sprite.userData.hpBar = true;
+  view.root.add(sprite);
+  view.hpSprite = sprite; view.hpCanvas = c; view.hpTex = tex; view._hpKey = '';
+  drawDinoHpBar(view, 1, 1, true);
 }
 
 // ══════════════════════════════════════════════════════════════════════════

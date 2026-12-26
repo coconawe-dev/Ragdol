@@ -4,16 +4,16 @@ import {
   WEAPON_BY_ID, WEAPON_IDS, SKINS, STAGES, SAVE_KEY, sanitizeSave, saveToString,
   buyWeapon, buySkin, selectSkin, selectStage, comboMult, PART_LABEL, PLAYER, DISASTERS,
   equipWeapon, unequipWeapon, isRangedWeapon, SLOT_COUNT, CAMERA_PITCH, DINO_SPECIES,
-  isGunWeapon, isScaryWeapon, isDroppableWeapon, GIANT, sanitizePlayerSkin, defaultPlayerSkin,
-} from './config.js?v=10';
-import { Sandbox } from './combat.js?v=10';
-import { Ragdoll, clamp, lerp } from './physics.js?v=10';
-import { AudioEngine } from './audio.js?v=10';
-import { Vfx, makeLightningPoints } from './effects.js?v=10';
-import { DummyView, ViewModel, HandTool, LionView, DinoView, HeliView, applyHeroLook, buildSingleToolModel, setDinoHp } from './models.js?v=10';
-import { buildStage, buildStageEnvironment } from './stages.js?v=10';
-import { writeHumanPose, lerpAngle } from './humanoid.js?v=10';
-import { Party, normalizeRoomCode, isValidRoomCode } from './party.js?v=10';
+  isGunWeapon, isScaryWeapon, isDroppableWeapon, GIANT, PET_DEFS, sanitizePlayerSkin, defaultPlayerSkin,
+} from './config.js?v=11';
+import { Sandbox } from './combat.js?v=11';
+import { Ragdoll, clamp, lerp } from './physics.js?v=11';
+import { AudioEngine } from './audio.js?v=11';
+import { Vfx, makeLightningPoints } from './effects.js?v=11';
+import { DummyView, ViewModel, HandTool, LionView, DinoView, HeliView, PetView, applyHeroLook, buildSingleToolModel, setDinoHp } from './models.js?v=11';
+import { buildStage, buildStageEnvironment } from './stages.js?v=11';
+import { writeHumanPose, lerpAngle } from './humanoid.js?v=11';
+import { Party, normalizeRoomCode, isValidRoomCode } from './party.js?v=11';
 
 const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3();
 const _camEuler = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -147,6 +147,7 @@ export class Game {
     this.pitchRecoil = 0;             // 조준 중 반동으로 아직 시선(pitch)에 얹히는 중인 양(rad)
     this.party = null; this.partyStatus = ''; this.remoteAvatars = new Map(); this.lionViews = [];
     this.dinoViews = []; this.heliViews = new Map(); this.keyViews = new Map(); this._nearGate = null;
+    this.petViews = new Map(); this._nearPet = null; // v11: 거대 고양이·개 뷰 · 근처 펫 하우스 소환 패드
     // v9: 바닥에 버린 총 뷰 · 총을 든 더미의 손 무기 뷰
     this.droppedViews = new Map(); this.dummyGunViews = new Map();
 
@@ -274,6 +275,8 @@ export class Game {
 
   // 공룡·헬기·열쇠 드롭 3D 뷰를 시뮬레이션 상태에 맞춘다 (스테이지 전환·리셋 때 호출)
   syncStageExtras() {
+    for (const v of this.petViews.values()) v.dispose();
+    this.petViews.clear();
     for (const v of this.dinoViews) v.dispose();
     this.dinoViews = [];
     const spById = Object.fromEntries(DINO_SPECIES.map((s) => [s.id, s]));
@@ -501,8 +504,14 @@ export class Game {
     this.cam.yaw += dYaw * s;
     this.cam.pitch = clamp(this.cam.pitch + dPitch * s, CAMERA_PITCH.min, CAMERA_PITCH.max);
   }
+  // v11: 거인의 집은 초거대 거인(×20)을 한눈에 보도록 더 멀리 당길 수 있다
+  _zoomBounds() {
+    const st = this.sandbox && this.sandbox.stage;
+    return st && st.id === 'giant_house' ? { min: 0.55, max: 4.4, distMax: 28 } : { min: 0.55, max: 1.8, distMax: 11 };
+  }
   zoomBy(dz) {
-    this.cam.zoomMul = clamp(this.cam.zoomMul + dz / 6, 0.55, 1.8);
+    const zb = this._zoomBounds();
+    this.cam.zoomMul = clamp(this.cam.zoomMul + dz / 6, zb.min, zb.max);
   }
   camFaceYaw() { return this.cam.yaw + Math.PI; }
 
@@ -513,7 +522,7 @@ export class Game {
     c.target.y += (pl.y + 1.42 - c.target.y) * (1 - Math.exp(-12 * realDt));
     c.target.z += (pl.z - c.target.z) * kT;
     const adsE = this.adsT * this.adsT * (3 - 2 * this.adsT); // smoothstep — 조준 진입/복귀가 매끈하게
-    c.dist = clamp(this.baseDist * c.zoomMul, 2.4, 11) * (1 - 0.34 * adsE);
+    c.dist = clamp(this.baseDist * c.zoomMul, 2.4, st.id === 'giant_house' ? 28 : 11) * (1 - 0.34 * adsE);
     const cp = Math.cos(c.pitch), sp = Math.sin(c.pitch);
     const fx = -Math.sin(c.yaw) * cp, fy = -sp, fz = -Math.cos(c.yaw) * cp;
     this.camFwd.x = fx; this.camFwd.y = fy; this.camFwd.z = fz;
@@ -610,6 +619,8 @@ export class Game {
   }
 
   interactGate() {
+    // v11: 펫 하우스 소환 패드 근처면 패드 버튼이 우선 (거대 고양이 · 거대 개 소환)
+    if (this._nearPet) return !!this.summonPet(this._nearPet.kind);
     const g = this.getNearGate();
     if (!g) return false;
     this.audio.ensure();
@@ -635,6 +646,16 @@ export class Game {
     this.persist();
     if (this.ui) this.ui.refreshAll();
     if (this.ui) this.ui.toast(en ? '🚨 경찰·군인 출동 ON — 도시에서 더미를 KO하면 지명수배가 오릅니다' : '🚫 경찰·군인 출동 OFF — 출동한 병력이 즉시 철수했어요');
+  }
+
+  // v11: 공원에서도 경찰·군인 출동 ON/OFF — 도시는 전체 토글(wantedEnabled)을 그대로 따릅니다
+  setParkWantedEnabled(on) {
+    const en = !!on;
+    this.save.parkWantedEnabled = en;
+    this.sandbox.setParkWantedEnabled(en);
+    this.persist();
+    if (this.ui) this.ui.refreshAll();
+    if (this.ui) this.ui.toast(en ? '🌳 공원 경찰·군인 출동 ON — 공원에서도 지명수배 별이 오르고 경찰·군인이 출동합니다' : '🚫 공원 경찰·군인 출동 OFF — 공원에서는 지명수배가 오르지 않고 경찰·군인이 출동하지 않아요 (도시는 그대로 출동)');
   }
 
   // 상자(건물·울타리) 레이 → 거리 (없으면 -1)
@@ -779,8 +800,8 @@ export class Game {
       } else if (e.code === 'KeyV') {
         if (this.ui) this.ui.toggleScan();
       } else if (e.code === 'KeyE') {
-        // 우리 게이트 앞이면 E = 문 열기/닫기(상호작용), 아니면 평소처럼 공격
-        if (this.getNearGate()) this.interactGate(); else this.onAttackDown();
+        // 우리 게이트·펫 하우스 소환 패드 앞이면 E = 상호작용, 아니면 평소처럼 공격
+        if (this._nearPet || this.getNearGate()) this.interactGate(); else this.onAttackDown();
       } else if (e.code === 'KeyQ') {
         this.toggleView();
       } else if (e.code === 'KeyG') {
@@ -868,7 +889,7 @@ export class Game {
         const ddx = pts[0].x - pts[1].x, ddy = pts[0].y - pts[1].y;
         const d = Math.hypot(ddx, ddy) || 1;
         const mx = (pts[0].x + pts[1].x) / 2, my = (pts[0].y + pts[1].y) / 2;
-        this.cam.zoomMul = clamp(this.pinch.zoom * (this.pinch.dist / d), 0.55, 1.8);
+        this.cam.zoomMul = clamp(this.pinch.zoom * (this.pinch.dist / d), 0.55, this._zoomBounds().max);
         const ps = this.pinch.sens ?? 1;
         this.cam.yaw = this.pinch.yaw - (mx - this.pinch.mx) * 0.006 * ps;
         this.cam.pitch = clamp(this.pinch.pitch + (my - this.pinch.my) * 0.004 * ps, CAMERA_PITCH.min, CAMERA_PITCH.max);
@@ -1044,15 +1065,54 @@ export class Game {
     }
     let fx = Math.sin(this.playerFacing), fz = Math.cos(this.playerFacing);
     if (!Number.isFinite(fx) || !Number.isFinite(fz) || Math.hypot(fx, fz) < 0.1) { fx = Math.sin(this.camFaceYaw()); fz = Math.cos(this.camFaceYaw()); }
-    const dm = sb.summonGiant(pl.x + fx * 4.0, pl.z + fz * 4.0);
+    // v11: 거인 ×20 — 몸집(반지름)에 맞춰 앞쪽 충분한 거리에 소환 (플레이어와 겹치지 않게)
+    const spawnDist = Math.max(4.0, GIANT.scale * 1.1);
+    const dm = sb.summonGiant(pl.x + fx * spawnDist, pl.z + fz * spawnDist);
     if (!dm) return null;
     this.audio.ensure();
-    this.addShake(0.55);
-    if (this.audio._gate && this.audio._gate('giantSummon', 300)) { this.audio._tone({ type: 'sawtooth', freq: 90, freqTo: 44, dur: 0.5, gain: 0.32, lp: 380 }); this.audio._noise({ type: 'lowpass', freq: 260, freqTo: 90, dur: 0.45, gain: 0.3 }); }
-    this.vfx.ring({ x: dm.ai.x, y: 0.06, z: dm.ai.z }, { floor: true, color: 0xc9a4ff, from: 0.6, to: 5.5, dur: 0.6, ease: 2.2 });
+    this.addShake(0.62);
+    if (this.audio._gate && this.audio._gate('giantSummon', 300)) { this.audio._tone({ type: 'sawtooth', freq: 64, freqTo: 28, dur: 0.65, gain: 0.38, lp: 300 }); this.audio._noise({ type: 'lowpass', freq: 220, freqTo: 55, dur: 0.6, gain: 0.36 }); }
+    this.vfx.ring({ x: dm.ai.x, y: 0.06, z: dm.ai.z }, { floor: true, color: 0xc9a4ff, from: 0.6, to: 5.5 * (GIANT.scale / 4), dur: 0.7, ease: 2.2 });
     const n = sb.dummies.filter((d) => d.isGiant && d.alive).length;
     if (this.ui) this.ui.toast(`🗿 거인 소환! (거인 ${n}/${GIANT.max}마리)`);
     return dm;
+  }
+
+  // ── v11: 거대 고양이 · 거대 개 소환 (고양이 집 · 강아지 집 안 소환 패드) ──
+  summonPet(kind) {
+    const sb = this.sandbox;
+    if (sb.stage.id !== 'giant_house') {
+      if (this.ui) this.ui.toast('🏠 고양이 집·강아지 집은 거인의 집에만 있어요!');
+      return null;
+    }
+    const ph = (sb.petHouses || []).find((h) => h.kind === kind);
+    if (!ph) return null;
+    const def = PET_DEFS[kind];
+    if (!def) return null;
+    // 집 문 밖 앞쪽 빈 바닥에 소환
+    const out = ph.dir || 1;
+    const sx = ph.x, sz = ph.z + out * (ph.d / 2 + def.bodyR + 3.0);
+    const pet = sb.summonPet(kind, sx, sz);
+    if (!pet) return null;
+    this.audio.ensure();
+    if (kind === 'cat') this.audio.petMeow(); else this.audio.petBark();
+    this.addShake(0.45);
+    this.vfx.ring({ x: pet.x, y: 0.06, z: pet.z }, { floor: true, color: kind === 'cat' ? 0xff9ec4 : 0xffd27a, from: 0.6, to: def.bodyR * 2.5, dur: 0.7, ease: 2.2 });
+    if (this.ui) this.ui.toast(kind === 'cat' ? '🐱 고양이 집 버튼 → 거대 고양이 등장!!' : '🐶 강아지 집 버튼 → 거대 개 등장!!');
+    return pet;
+  }
+
+  // 소환 패드(고양이 집·강아지 집 안 빛나는 바닥) 근처인지
+  getNearPetHouse() {
+    const sb = this.sandbox;
+    const hs = sb.petHouses;
+    if (!hs || !hs.length) return null;
+    const pl = sb.player; let best = null, bd = 1e9;
+    for (const h of hs) {
+      const d = Math.hypot(pl.x - h.pad.x, pl.z - h.pad.z);
+      if (d < h.pad.r + 3.4 && d < bd) { bd = d; best = h; }
+    }
+    return best;
   }
 
   // ── v9.1: 콤보 수 표시 설정 ──
@@ -2818,6 +2878,52 @@ export class Game {
           break;
         }
         case 'giantGone': break;
+        // v11: 거대 고양이 · 거대 개 — 소환·물기·씹기·삼키기·발소리·울음소리·피격·쓰러짐
+        case 'petSpawn': {
+          ui.infoPopup(ev.x, 14.5, ev.z, ev.kind === 'cat' ? '🐱 거대 고양이 등장!!' : '🐶 거대 개 등장!!', 'big');
+          break;
+        }
+        case 'petGrab': {
+          if (au._gate && au._gate('petGrab', 260)) { au._noise({ type: 'lowpass', freq: 220, freqTo: 70, dur: 0.28, gain: 0.42 }); au._tone({ type: 'sine', freq: 78, freqTo: 36, dur: 0.3, gain: 0.5 }); }
+          vfx.burst({ x: ev.x, y: 2.2, z: ev.z }, { count: 8, speed: 3.2, c0: [0.86, 0.82, 0.74], c1: [0.62, 0.58, 0.52], life: 0.5, size: 0.5, sizeEnd: 1.6, gravity: -0.3, drag: 2.2, alpha: 0.3, pool: 'smoke', jitter: 1.4 });
+          break;
+        }
+        case 'petBite': {
+          au.petChomp();
+          this.addShake(0.22);
+          break;
+        }
+        case 'petChew': {
+          au.petChew(ev.kind);
+          break;
+        }
+        case 'petSwallow': {
+          au.petGulp();
+          ui.infoPopup(ev.x, (ev.y || 9) + 2, ev.z, '꿀꺽!', 'info');
+          break;
+        }
+        case 'petStep': {
+          const pl = this.sandbox.player;
+          const pd = Math.hypot(ev.x - pl.x, ev.z - pl.z);
+          if (pd < 110) { this.addShake(Math.max(0, 0.2 * (1 - pd / 110))); au.petStep(); }
+          break;
+        }
+        case 'petVoice': {
+          const pl = this.sandbox.player;
+          if (Math.hypot(ev.x - pl.x, ev.z - pl.z) < 120) { if (ev.kind === 'cat') au.petMeow(); else au.petBark(); }
+          break;
+        }
+        case 'petHurt': {
+          if (au._gate && au._gate('petHurt', 110)) { au._noise({ type: 'lowpass', freq: 360, freqTo: 110, dur: 0.16, gain: 0.34 }); au._tone({ type: 'sine', freq: 96, freqTo: 48, dur: 0.2, gain: 0.4 }); }
+          break;
+        }
+        case 'petDown': {
+          ui.infoPopup(ev.x, 12, ev.z, ev.kind === 'cat' ? '🐱 거대 고양이 쓰러짐!' : '🐶 거대 개 쓰러짐!', 'big');
+          if (this.ui) this.ui.toast(`💥 ${ev.name || (ev.kind === 'cat' ? '거대 고양이' : '거대 개')} KO! +${ev.reward || 0}코인`);
+          this.addShake(0.5);
+          break;
+        }
+        case 'petGone': break;
         case 'brawlToggle': break;
         case 'blast': case 'comboEnd': case 'flee': case 'wakeup': case 'reviveAll': case 'skin': case 'stage': break;
       }
@@ -3075,12 +3181,14 @@ export class Game {
             dm.lastStepPhase = step;
             if (!dm._stepInit) { dm._stepInit = true; } else {
               const pd = Math.hypot(ccg.x - pl.x, ccg.z - pl.z);
-              if (pd < 45) {
-                this.addShake(Math.max(0, 0.38 * (1 - pd / 45)));
-                if (this.audio._gate && this.audio._gate('giantStep', 240)) this.audio.thud(15);
+              const stepR = 12 * sc; // v11: 몸집 비례 발걸음 진동 범위 (×4 → 48m · ×20 → 240m — 방 전체)
+              if (pd < stepR) {
+                this.addShake(Math.max(0, 0.46 * (1 - pd / stepR)));
+                this.audio.giantStep(Math.min(1, sc / 20)); // v11: 초거대 거인 묵직한 초저음 발소리
               }
-              this.vfx.ring({ x: ccg.x, y: 0.06, z: ccg.z }, { floor: true, color: 0xd9c9a8, from: 0.5, to: Math.min(3.4, 2.4 * sc * 0.6), dur: 0.42 });
-              this.vfx.burst({ x: ccg.x, y: 0.15, z: ccg.z }, { count: 4, speed: 1.8, c0: [0.85, 0.82, 0.76], c1: [0.66, 0.62, 0.56], life: 0.6, size: 0.3, sizeEnd: 1.0, gravity: -0.3, drag: 2.2, alpha: 0.32, pool: 'smoke', jitter: 0.3 });
+              const dustK = Math.min(3.2, sc / 4);
+              this.vfx.ring({ x: ccg.x, y: 0.06, z: ccg.z }, { floor: true, color: 0xd9c9a8, from: 0.5 * dustK, to: Math.min(16, 2.4 * sc * 0.6), dur: 0.46 });
+              this.vfx.burst({ x: ccg.x, y: 0.15, z: ccg.z }, { count: 6, speed: 1.8 * dustK, c0: [0.85, 0.82, 0.76], c1: [0.66, 0.62, 0.56], life: 0.65, size: 0.3 * dustK, sizeEnd: 1.0 * dustK, gravity: -0.3, drag: 2.2, alpha: 0.32, pool: 'smoke', jitter: 0.3 * dustK });
             }
           }
         }
@@ -3254,10 +3362,12 @@ export class Game {
     this.updateParty(realDt);
     this.updateRemoteAvatars(realDt);
     this.updateLions(realDt);
+    this.updatePets(realDt);
     this.updatePlayerHazard(realDt);
-    // 공룡 · 헬리콥터 · 열쇠 드롭 · 우리 문 상호작용 프롬프트
+    // 공룡 · 헬리콥터 · 열쇠 드롭 · 우리 문/소환 패드 상호작용 프롬프트
     this.updateStageExtras(realDt);
     this._nearGate = this.getNearGate();
+    this._nearPet = this.getNearPetHouse();
     if (this.ui && this.ui.refreshInteract) this.ui.refreshInteract();
 
     // 그림자 태양이 플레이어를 따라가게 + 역광(rim)은 반대쪽에서 비춘다
@@ -3583,6 +3693,23 @@ export class Game {
     const lions = this.sandbox.lions || [];
     if (lions.length !== this.lionViews.length) this.syncLionViews();
     for (let i = 0; i < lions.length; i++) this.lionViews[i].update(realDt, lions[i], this.sandbox.stage);
+  }
+
+  // v11: 거대 고양이 · 거대 개 뷰 동기화 (생성·제거 · 체력바 갱신)
+  updatePets(realDt) {
+    const pets = this.sandbox.pets || [];
+    for (const p of pets) {
+      let v = this.petViews.get(p.id);
+      if (!v) { v = new PetView(this.scene, p.kind); this.petViews.set(p.id, v); }
+      v.update(realDt, p);
+      setDinoHp(v, p.hp, p.maxHp, p.alive);
+      if (v.hpSprite) v.hpSprite.visible = p.alive;
+    }
+    if (this.petViews.size) {
+      for (const [id, v] of [...this.petViews]) {
+        if (!pets.some((p) => p.id === id)) { v.dispose(); this.petViews.delete(id); }
+      }
+    }
   }
   updatePlayerHazard(realDt) {
     const hz = this.sandbox.playerHazard;

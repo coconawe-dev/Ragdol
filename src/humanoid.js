@@ -57,29 +57,41 @@ export function writeHumanPose(rd, o = {}) {
   const panic = !!o.panic;
   // 약한 타격을 맞았을 때의 움찔(플린치): flinch(0..1) · flinchBack(+1=정면에서 맞아 뒤로 젖혀짐, -1=뒤에서 맞음)
   const flinch = clamp01(o.flinch || 0), flBack = o.flinchBack ?? 1;
-  const lean = (o.lean || 0) + walk * (0.05 + run * 0.24) + (o.leanAdd || 0) - flinch * 0.34 * flBack;
+  // v11: 피격 흔들림(jolt) — 약한 타격(칼·총 등)에도 서 있는 자세에서 상체·머리가 스프링처럼 흔들리며 감쇠
+  //   o.jolt = { t(남은 비율 1→0) · amt(0..1 강도) · f(맞은 방향 앞뒤, +면 뒤로 젖혀짐) · s(좌우, +면 왼쪽에서 맞아 오른쪽으로) }
+  const jt = clamp01(o.jolt ? o.jolt.t : 0);
+  const jAmt = o.jolt ? clamp01(o.jolt.amt ?? 1) * clamp01(jt * 1.25) : 0;
+  const jF = o.jolt ? (o.jolt.f || 0) : 0, jS = o.jolt ? (o.jolt.s || 0) : 0;
+  const jE = 1 - jt;                                                          // 경과 비율 0→1
+  const jOsc = Math.cos(jE * Math.PI * 4.4) * Math.exp(-3.1 * jE);             // 앞뒤 스프링 진동 (약 2바퀴 반)
+  const jOscS = Math.cos(jE * Math.PI * 4.8 + 0.9) * Math.exp(-3.4 * jE);       // 좌우 비틀림 (살짝 늦게 따라옴)
+  const jTrem = Math.sin(jE * Math.PI * 22) * Math.exp(-3.6 * jE);             // 미세 떨림
+  const jLean = -jAmt * jF * (jOsc * 0.42 + jTrem * 0.05);
+  const jLat = jAmt * jS * (jOscS * 0.2 + jTrem * 0.03);                        // 위로 갈수록 커지는 옆 흔들림(m)
+  const jDip = jAmt * Math.abs(jOscS) * 0.045;                                  // 휘청일 때 살짝 꺾이는 무릎
+  const lean = (o.lean || 0) + walk * (0.05 + run * 0.24) + (o.leanAdd || 0) - flinch * 0.34 * flBack + jLean;
 
   const bob = Math.sin(phase * 2) * 0.028 * walk * (0.55 + run);
   const breathe = Math.sin(time * 1.7) * 0.008 * (1 - walk);
-  let pelvisY = 0.965 + bob + breathe - run * 0.045 - air * 0.03;
+  let pelvisY = 0.965 + bob + breathe - run * 0.045 - air * 0.03 - jDip;
   pelvisY -= limpAmt * Math.abs(Math.sin(phase)) * 0.05 * walk;
-  const pelvisX = limpAmt * limpSide * 0.035 + Math.sin(phase) * 0.012 * walk;
+  const pelvisX = limpAmt * limpSide * 0.035 + Math.sin(phase) * 0.012 * walk + jLat * 0.25;
   const pelvis = [pelvisX, pelvisY, 0];
   const chest = [
-    pelvisX * 0.6 + limpAmt * limpSide * 0.04,
+    pelvisX * 0.6 + limpAmt * limpSide * 0.04 + jLat * 0.45,
     pelvisY + 0.39 * Math.cos(lean),
     0.39 * Math.sin(lean),
   ];
-  const neck = [chest[0], chest[1] + 0.175 * Math.cos(lean * 0.6), chest[2] + 0.175 * Math.sin(lean * 0.6)];
+  const neck = [chest[0] + jLat * 0.45, chest[1] + 0.175 * Math.cos(lean * 0.6), chest[2] + 0.175 * Math.sin(lean * 0.6)];
   const head = [
-    neck[0] + Math.sin(look) * 0.05,
+    neck[0] + Math.sin(look) * 0.05 + jLat * 0.5,
     neck[1] + 0.185 * Math.cos(lean * 0.4) - (o.headDown || 0),
     neck[2] + 0.185 * Math.sin(lean * 0.4) + 0.02 + Math.abs(look) * 0.015,
   ];
 
   // ── 다리 ──
   const ampT = walk * (0.44 + run * 0.42);
-  const kneeBase = 0.1 + run * 0.22 + walk * 0.08 + flinch * 0.22;
+  const kneeBase = 0.1 + run * 0.22 + walk * 0.08 + flinch * 0.22 + jAmt * 0.18;
   const leg = (side, phi) => {
     const injured = limpSide === side && limpAmt > 0.03;
     let thigh, knee;
