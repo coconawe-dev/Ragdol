@@ -553,6 +553,7 @@ export class AudioEngine {
     this._noise({ type: 'bandpass', freq: 280, q: 1.1, dur: 0.07, gain: 0.3, delay: 0.008 });
   }
   minigunShot() {
+    if (this._gate && !this._gate('minigunShot', 62)) return;
     if (!this._gate('minigun', 18)) return;
     this._noise({ type: 'bandpass', freq: 320, q: 0.7, dur: 0.05, gain: 0.5 });
     this._noise({ type: 'lowpass', freq: 1020, freqTo: 220, dur: 0.075, gain: 0.6 });

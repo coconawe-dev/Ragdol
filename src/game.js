@@ -4,7 +4,7 @@ import {
   WEAPON_BY_ID, WEAPON_IDS, SKINS, STAGES, SAVE_KEY, sanitizeSave, saveToString,
   buyWeapon, buySkin, selectSkin, selectStage, comboMult, PART_LABEL, PLAYER, DISASTERS,
   equipWeapon, unequipWeapon, isRangedWeapon, SLOT_COUNT, CAMERA_PITCH, DINO_SPECIES,
-  isGunWeapon, isScaryWeapon, GIANT, sanitizePlayerSkin, defaultPlayerSkin,
+  isGunWeapon, isScaryWeapon, isDroppableWeapon, GIANT, sanitizePlayerSkin, defaultPlayerSkin,
 } from './config.js?v=9';
 import { Sandbox } from './combat.js?v=9';
 import { Ragdoll, clamp, lerp } from './physics.js?v=9';
@@ -1010,8 +1010,8 @@ export class Game {
   // ── v9: 총 버리기 — 바닥에 실제 총이 떨어져 남고, 더미가 주워 들어 쏜다 ──
   dropWeapon() {
     const id = this.tool;
-    if (!isGunWeapon(id)) {
-      if (this.ui) this.ui.toast('🔫 총기를 들고 있을 때만 버릴 수 있어요');
+    if (!isDroppableWeapon(id)) {
+      if (this.ui) this.ui.toast('✋ 맨손·잡기·구급상자는 버릴 수 없어요 (무기를 들고 G)');
       return false;
     }
     this.audio.ensure();
@@ -1046,6 +1046,13 @@ export class Game {
     const n = sb.dummies.filter((d) => d.isGiant && d.alive).length;
     if (this.ui) this.ui.toast(`🗿 거인 소환! (거인 ${n}/${GIANT.max}마리)`);
     return dm;
+  }
+
+  // ── v9.1: 콤보 수 표시 설정 ──
+  setShowCombo(on) {
+    this.save.showCombo = !!on;
+    this.persist();
+    if (this.ui) { this.ui.applyCombo?.(); this.ui.toast(this.save.showCombo ? '🔢 콤보 수 표시 ON' : '🔢 콤보 수 표시 OFF'); }
   }
 
   // ── v9: 더미끼리 싸우기 설정 ──

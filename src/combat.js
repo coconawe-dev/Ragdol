@@ -4,7 +4,7 @@ import {
   SKINS, SKIN_LOOKS, STAGES, WEAPON_BY_ID, WEAPONS, PART_HP, INJURY, ZONE_MULT, COMBO_WINDOW,
   PLAYER, DISASTERS, DISASTER_LOCK, SAY_LINES,
   WANTED, UNIT_TYPES, UNIT_ORDER, HELI_TIERS, DINO_SPECIES, SECURITY_KEY_DROP, DINO_WANTED, GIANT,
-  isScaryWeapon, isGunWeapon,
+  isScaryWeapon, isGunWeapon, isDroppableWeapon, isMeleeWeapon,
   coinGain, koReward, comboMult, defaultSave, sanitizeSave, wantedStarForScore, unitCountForStar,
 } from './config.js?v=9';
 import { Ragdoll, STEP_DT, clamp, mulberry32, lerp } from './physics.js?v=9';
@@ -19,6 +19,9 @@ export const CORPSE_TIME = 6.0;    // KO 시체가 남아 있는 시간(초)
 // 피격·폭발·블랙홀·토네이도로 래그돌(limbo)이 되거나 상태이상에 걸리면 거리와 무관하게 즉시 풀 활성화된다.
 export const LOD_FAR_DIST = 68;
 export const LOD_FAR_INTERVAL = 0.1;
+export const LOD_NEAR_DIST = 30;   // v9.1: 30m 밖 조용한 더미는 2프레임에 한 번만
+// (110m 밖은 0.25초 간격으로 더 크게 솎아낸다)
+export const LOD_FAR2_DIST = 110;
 // ── 넘어짐 vs 움찔 ─────────────────────────────────────────
 // 이 크기(충격량 벡터 크기 = √(impulse² + up²)) 미만의 약한 타격은 더미를 넘어뜨리지 않고
 // 서서 움찔(플린치)만 하게 한다. 강한 무기·폭발·재해는 이 값 이상이라 그대로 래그돌로 넘어진다.
@@ -79,7 +82,7 @@ export class Sandbox {
     this.gates = [];
     this.helis = [];
     this.keyDrops = []; this.keys = 0; this._keyId = 1;
-    this.wanted = { enabled: this.save.wantedEnabled !== false, score: 0, star: 0, quietT: 0 };
+    this.wanted = { enabled: this.save.wantedEnabled !== false, score: 0, star: 0, quietT: 0, culprit: { kind: 'player', id: -1, t: -99 } };
     this._docCd = 0;
     this._guardQueue = [];
     this._dinoScanT = 0;
@@ -188,12 +191,13 @@ export class Sandbox {
 
   _spawnInitial() {
     const n = this.dummyCount();
-    const chosen = this._pickSpawns(n);
+    const cityStage0 = !!this.stage.cityStage;
+    const chosen = cityStage0 ? this._pickSpawns(n, 2.4, 0, this.layout.citySpawns || []) : this._pickSpawns(n);
     for (const p of chosen) {
       const res = resolveCircle(p.x, p.z, 0.6, this.obstacles, this.stage.halfX - 1, this.stage.halfZ - 1);
-      const dm = this._freshDummy(res.x, res.z, { grace: 1.0 });
+      const dm = this._freshDummy(res.x, res.z, { grace: 1.0, city: cityStage0 });
       this.dummies.push(dm);
-      this.events.push({ type: 'spawn', id: dm.id, x: res.x, z: res.z, skinId: dm.skinId, drop: false, initial: true });
+      this.events.push({ type: 'spawn', id: dm.id, x: res.x, z: res.z, skinId: dm.skinId, drop: false, initial: true, city: cityStage0 });
     }
     // 🏙️ 도시 사람들 (도시 구역에만 산다 · city=true → 도시에서 KO 시 지명수배 상승)
     const cn = this.stage.cityPeople || 0;
@@ -292,14 +296,15 @@ export class Sandbox {
     this.events.push({ type: 'resetAll', x: ps.x, z: ps.z, drop });
     // 새 더미들 (떨어져 등장)
     const n = this.dummyCount();
-    const chosen = this._pickSpawns(n);
+    const cityStage = !!this.stage.cityStage;
+    const chosen = cityStage ? this._pickSpawns(n, 2.4, 0, this.layout.citySpawns || []) : this._pickSpawns(n);
     for (let i = 0; i < n; i++) {
-      const p = chosen[i];
+      const p = chosen[i] || { x: 0, z: 0 };
       const jx = p.x + (this.rng() - 0.5) * 1.2, jz = p.z + (this.rng() - 0.5) * 1.2;
       const res = resolveCircle(jx, jz, 0.6, this.obstacles, this.stage.halfX - 1, this.stage.halfZ - 1);
-      const dm = this._freshDummy(res.x, res.z, { drop: true });
+      const dm = this._freshDummy(res.x, res.z, { drop: true, city: cityStage });
       this.dummies.push(dm);
-      this.events.push({ type: 'spawn', id: dm.id, x: res.x, z: res.z, skinId: dm.skinId, drop: true });
+      this.events.push({ type: 'spawn', id: dm.id, x: res.x, z: res.z, skinId: dm.skinId, drop: true, city: cityStage });
     }
     const cn = this.stage.cityPeople || 0;
     if (cn > 0) {
@@ -754,14 +759,14 @@ export class Sandbox {
       const dir = norm3(tx - fx, ty - fy + 0.04, tz - fz);
       this.applyHit(target.dm, {
         point: { x: tx, y: ty, z: tz }, dir, damage: dmg, impulse: (w.impulse || 4) * 0.85, up: 1.2, radius: 0.45,
-        source: 'dummyGun', fromX: fx, fromZ: fz, alertRadius: 6,
+        source: 'dummyGun', fromX: fx, fromZ: fz, alertRadius: 6, byDummyId: dm.id,
       });
     }
   }
 
   // ── 바닥에 버린 총 (v9) ────────────────────────────────────────
   dropWeapon(weaponId, x, z, dirX = 0, dirZ = 1) {
-    if (!isGunWeapon(weaponId)) return null;
+    if (!isDroppableWeapon(weaponId)) return null;
     const res = resolveCircle(x, z, 0.35, this.obstacles, this.stage.halfX - 1, this.stage.halfZ - 1);
     const w = {
       id: this._weaponId++, weaponId, x: res.x, y: 1.05, z: res.z,
@@ -876,12 +881,15 @@ export class Sandbox {
       // AI·포즈 갱신을 LOD_FAR_INTERVAL 간격으로 솎아낸다. 
       // 피격·폭발·블랙홀·토네이도로 래그돌이 되면 calm=false → 다음 프레임부터 즉시 풀 활성화.
       const pdx = ai.x - pl.x, pdz = ai.z - pl.z;
-      const far = pdx * pdx + pdz * pdz > LOD_FAR_DIST * LOD_FAR_DIST;
+      const d2 = pdx * pdx + pdz * pdz;
+      const far = d2 > LOD_NEAR_DIST * LOD_NEAR_DIST;
       const calm = rd.state === 'kin' && dm.faint <= 0 && dm.burning <= 0 && dm.convulse <= 0 && dm.freeze <= 0.01 && dm.id !== this.grabbedId;
       let adt = dt;
       if (far && calm) {
-        dm.lodFar = true; dm.lodAcc += dt;
-        if (dm.lodAcc < LOD_FAR_INTERVAL) { dm.lodSkip = true; continue; }
+        dm.lodFar = d2 > LOD_FAR_DIST * LOD_FAR_DIST; dm.lodAcc += dt;
+        // v9.1: 3배로 늘어난 더미 — 거리별 3단계 LOD (30m↑ 완화 · 68m↑ 0.1초 · 110m↑ 0.25초)
+        const iv = d2 > LOD_FAR2_DIST * LOD_FAR2_DIST ? 0.25 : d2 > LOD_FAR_DIST * LOD_FAR_DIST ? LOD_FAR_INTERVAL : 0.05;
+        if (dm.lodAcc < iv) { dm.lodSkip = true; continue; }
         adt = Math.min(0.25, dm.lodAcc); dm.lodAcc = 0;
       } else { dm.lodFar = false; dm.lodAcc = 0; }
       dm.lodSkip = false;
@@ -1005,7 +1013,7 @@ export class Sandbox {
           if (ai.waitT <= 0) { this._pickWaypoint(dm); ai.state = 'walk'; } // 타겟이 없으면 잠깐 산책
         } else {
           const dx = tgt.ai.x - ai.x, dz = tgt.ai.z - ai.z, dist = Math.hypot(dx, dz) || 1;
-          if (dm.gunId && dist > 2.0) {
+          if (dm.gunId && isGunWeapon(dm.gunId) && dist > 2.0) {
             // 총을 든 더미: 거리를 두고 서서 사격
             ai.facing = lerpAngle(ai.facing, Math.atan2(dx, dz), Math.min(1, adt * 9));
             dm.gunCd -= adt;
@@ -1022,9 +1030,12 @@ export class Sandbox {
             if (dm.attackCd <= 0 && dm.flinch <= 0.08) {
               dm.attackCd = 0.62 + this.rng() * 0.32; dm.attackAnim = 0.26;
               const tc = tgt.rd.center();
+              const mw = dm.gunId && !isGunWeapon(dm.gunId) ? WEAPON_BY_ID[dm.gunId] : null;
               this.applyHit(tgt, {
                 point: { x: tc.x, y: tc.y, z: tc.z }, dir: { x: dx / dist, y: 0.12, z: dz / dist },
-                damage: 6.5 + this.rng() * 3.5, impulse: 9, up: 2.2, radius: 0.5, source: 'brawl', fromX: ai.x, fromZ: ai.z, alertRadius: 0,
+                damage: mw ? Math.min(40, (mw.damage || 10) * 0.62) : 6.5 + this.rng() * 3.5,
+                impulse: mw ? 14 : 9, up: 2.2, radius: 0.5, source: mw ? 'dummyMelee' : 'brawl', fromX: ai.x, fromZ: ai.z, alertRadius: 0,
+                byDummyId: dm.id, dismember: !!(mw && ['katana', 'chainsaw', 'axe', 'lightsaber'].includes(mw.id)) && this.rng() < 0.35,
               });
               this.events.push({ type: 'brawlHit', id: dm.id, x: tc.x, y: tc.y, z: tc.z, hit: true });
               if (this.rng() < 0.3) this._say(dm, 'brawl');
@@ -1050,8 +1061,31 @@ export class Sandbox {
         if (ai.waitT <= 0) { this._pickWaypoint(dm); ai.state = 'walk'; }
       }
 
-      // 총을 든 일반 더미: 탈출한 공룡을 향해 사격 (더미끼리 싸우기 OFF일 때는 가까운 다른 더미에게도)
-      if (dm.gunId && dm.kind === 'civilian' && !dm.isGiant && ai.state !== 'brawl' && ai.state !== 'flee' && ai.state !== 'fetch' && dm.burning <= 0) {
+      // 총/무기를 든 일반 더미: 총이면 사격, 근접 무기면 달려들어 휘두른다 (v9.1: 모든 무기 줍기)
+      if (dm.gunId && isMeleeWeapon(dm.gunId) && dm.kind === 'civilian' && !dm.isGiant && ai.state !== 'brawl' && ai.state !== 'flee' && ai.state !== 'fetch' && dm.burning <= 0) {
+        const mw = WEAPON_BY_ID[dm.gunId];
+        const dinoM = this._nearestEscapedDino(ai.x, ai.z, 12);
+        const odM = dinoM ? null : this._nearestOtherHuman(dm, 11);
+        const mx = dinoM ? dinoM.x : odM ? odM.ai.x : null, mz = dinoM ? dinoM.z : odM ? odM.ai.z : null;
+        if (mx !== null) {
+          const mdx = mx - ai.x, mdz = mz - ai.z, md = Math.hypot(mdx, mdz) || 1;
+          ai.facing = lerpAngle(ai.facing, Math.atan2(mdx, mdz), Math.min(1, adt * 9));
+          if (md > 1.7) { this._moveAI(dm, mdx / md, mdz / md, 4.2 * gMul, adt); ai.moveAmt = 1; ai.runAmt = 0.7; }
+          else {
+            ai.moveAmt = 0; ai.runAmt = 0; dm.gunCd -= adt;
+            if (dm.gunCd <= 0) {
+              dm.gunCd = 0.85 + this.rng() * 0.3; dm.attackAnim = 0.24;
+              if (dinoM) { this.damageDino(dinoM, Math.min(34, (mw.damage || 10) * 0.5), { source: 'dummyMelee', x: mx, y: 1.0, z: mz }); }
+              else if (odM) {
+                const tc2 = odM.rd.center();
+                this.applyHit(odM, { point: { x: tc2.x, y: tc2.y, z: tc2.z }, dir: { x: mdx / md, y: 0.12, z: mdz / md }, damage: Math.min(40, (mw.damage || 10) * 0.62), impulse: 14, up: 2.4, radius: 0.5, source: 'dummyMelee', fromX: ai.x, fromZ: ai.z, alertRadius: 0, byDummyId: dm.id, dismember: ['katana', 'chainsaw', 'axe', 'lightsaber'].includes(mw.id) && this.rng() < 0.35 });
+              }
+              this.events.push({ type: 'brawlHit', id: dm.id, x: mx, y: 1.0, z: mz, hit: true, weaponId: mw.id });
+            }
+          }
+        }
+      }
+      if (dm.gunId && isGunWeapon(dm.gunId) && dm.kind === 'civilian' && !dm.isGiant && ai.state !== 'brawl' && ai.state !== 'flee' && ai.state !== 'fetch' && dm.burning <= 0) {
         let gt = null;
         const dino = this._nearestEscapedDino(ai.x, ai.z, 28);
         if (dino) gt = { dino };
@@ -1249,6 +1283,7 @@ export class Sandbox {
     if (dealt <= 0 && !hit.noCombo && dmg <= 0) return { dealt: 0, ko: false, coins: 0, impulseApplied };
 
     dm.hp = Math.max(0, dm.hp - dealt);
+    if (hit && hit.byDummyId !== undefined) dm._lastByDummy = hit.byDummyId;
     dm.hitFlash = Math.min(0.8, 0.32 + dealt / 75);
     dm.hurtTimer = 0.55;
     dm.shake = Math.max(dm.shake, Math.min(1, (dmg + imp * 0.4) / 60));
@@ -1379,12 +1414,18 @@ export class Sandbox {
       // v9: 공룡에게 먹히는 더미(source 'dino')·거인은 자동 리스폰하지 않는다 (먹히는 연출이 끝난 뒤 _updateDinos 가 처리)
       dm.koTimer = (this.autoRespawn && source !== 'dino' && !dm.isGiant) ? RESPAWN_DELAY : 0;
       // 🚨 도시 구역에서 더미를 KO(공룡에게 먹힌 것은 제외) → 지명수배 점수 상승
-      if (dm.city && source !== 'dino' && this.wanted.enabled) this._addWanted(WANTED.scorePerKill);
+      if (dm.city && source !== 'dino' && this.wanted.enabled) {
+        const cul = (dm._lastByDummy >= 0) ? { kind: 'dummy', id: dm._lastByDummy } : { kind: 'player', id: -1 };
+        this._addWanted(WANTED.scorePerKill, cul);
+      }
     } else {
       dm.koTimer = 0;
       // 🚨 v7: 출동 병력(경찰·SWAT·군인·특수부대·특수미군)을 KO해도 지명수배 점수가 오른다 (전투 중 별이 멈추거나 내려가지 않게)
       const udef = UNIT_TYPES[kind];
-      if (udef && source !== 'dino' && this.wanted.enabled) this._addWanted(udef.heat ?? 1.0);
+      if (udef && source !== 'dino' && this.wanted.enabled) {
+        const cul = (dm._lastByDummy >= 0) ? { kind: 'dummy', id: dm._lastByDummy } : { kind: 'player', id: -1 };
+        this._addWanted(udef.heat ?? 1.0, cul);
+      }
       if (kind === 'security') {
         const gs = this.layout.guardSpawns || [];
         const slot = dm.homeIdx >= 0 && gs[dm.homeIdx] ? dm.homeIdx : 0;
@@ -1652,6 +1693,7 @@ export class Sandbox {
   _startEating(dn, prey) {
     if (!prey || !prey.alive) return;
     const c = prey.rd.center();
+    prey._eatenBy = dn.id; prey._lastByDummy = -1;
     this._kill(prey, { x: c.x, y: c.y, z: c.z }, 'dino');
     prey.koTimer = 0;
     prey.beingEaten = true; prey.eatShrink = 1;
@@ -1660,7 +1702,7 @@ export class Sandbox {
     dn.state = 'eat'; dn.eatT = dn.eatDur; dn.preyId = prey.id; dn.eatPhase = 0; dn.anim = 'eat';
     this.events.push({ type: 'dinoBite', id: dn.id, preyId: prey.id, x: dn.x, z: dn.z, species: dn.speciesId });
     this.events.push({ type: 'dinoEat', id: dn.id, preyId: prey.id, x: dn.x, z: dn.z, species: dn.speciesId });
-    this._addWanted(DINO_WANTED.attackScore);
+    this._addWanted(DINO_WANTED.attackScore, { kind: 'dino', id: dn.id });
   }
 
   // 빔 무기(전기·냉동)가 공룡을 향할 때 — 지속 피해
@@ -2135,11 +2177,29 @@ export class Sandbox {
     this.helis.length = 0;
   }
 
-  _addWanted(score) {
+  _addWanted(score, culprit) {
     if (!this.wanted.enabled) return;
+    // v9: 지명수배 귀속 — 누가 별을 올렸는지(플레이어 / 공룡 / 더미) 기억한다. 경찰은 그 범인을 쫓는다.
+    if (culprit) this.wanted.culprit = { kind: culprit.kind || 'player', id: culprit.id ?? -1, t: this.time };
+    else if (!this.wanted.culprit) this.wanted.culprit = { kind: 'player', id: -1, t: this.time };
     this.wanted.score = Math.min(99, this.wanted.score + score);
     this.wanted.quietT = 0;
     this._refreshWanted();
+  }
+
+  // v9: 현재 활성 범인 — 살아 있으면 그 대상, 없으면 null(대기·철수)
+  _activeCulprit() {
+    const c = this.wanted.culprit;
+    if (!c) return { kind: 'player', id: -1 };
+    if (c.kind === 'dino') {
+      const d = this.dinos.find((x) => x.id === c.id && x.alive && x.state !== 'pen');
+      return d ? { kind: 'dino', id: c.id, dino: d } : null;
+    }
+    if (c.kind === 'dummy') {
+      const d = this.dummies.find((x) => x.id === c.id && x.alive);
+      return d ? { kind: 'dummy', id: c.id, dummy: d } : null;
+    }
+    return { kind: 'player', id: -1 };
   }
 
   _refreshWanted() {
@@ -2250,12 +2310,49 @@ export class Sandbox {
     if (hit) this.damageDino(dn, def.damage * 1.7 + this.rng() * 3, { source: a.kind, x: tx, y: ty, z: tz });
   }
 
+  // v9: 범인 더미를 향해 사격
+  _unitFireDummy(a, dm) {
+    const def = a.unitDef || UNIT_TYPES[a.kind];
+    const c = a.rd.center();
+    const fx = c.x + Math.sin(a.ai.facing) * 0.45, fy = c.y + 0.22, fz = c.z + Math.cos(a.ai.facing) * 0.45;
+    const tc = dm.rd.center();
+    const dist = Math.hypot(dm.ai.x - a.ai.x, dm.ai.z - a.ai.z);
+    const chance = clamp(def.accuracy * (1.25 - dist / (def.range * 1.8)), 0.15, 0.92);
+    const hit = this.rng() < chance;
+    const tx = tc.x + (hit ? 0 : (this.rng() - 0.5) * 2.4), ty = tc.y + (hit ? 0 : (this.rng() - 0.3) * 1.2), tz = tc.z + (hit ? 0 : (this.rng() - 0.5) * 2.4);
+    a.shootT = 0.22;
+    this.events.push({ type: 'unitShot', id: a.id, kind: a.kind, fx, fy, fz, tx, ty, tz, hit, dummyId: dm.id });
+    if (hit) this.applyHit(dm, { point: { x: tx, y: ty, z: tz }, dir: { x: 0, y: 0.02, z: 1 }, damage: def.damage * 1.15, impulse: 10, up: 2, radius: 0.45, source: a.kind, fromX: a.ai.x, fromZ: a.ai.z });
+  }
+
   _updateUnitAI(a, dt) {
     const def = a.unitDef || UNIT_TYPES[a.kind];
     const pl = this.player, ai = a.ai;
     a.fireCd = Math.max(0, a.fireCd - dt); a.shootT = Math.max(0, (a.shootT || 0) - dt);
-    // ── v9: 탈출한 공룡이 있으면 공룡을 우선 추격·사격 ──
-    const dn = this._nearestEscapedDino(ai.x, ai.z, 72);
+    // ── v9: 별을 올린 범인을 추적한다 — 공룡 범인이면 공룡, 더미 범인이면 그 더미, 플레이어 범인이면 플레이어 ──
+    const cul = this._activeCulprit();
+    if (!cul) {
+      // 범인이 제압됨 → 대기
+      ai.moveAmt = 0; ai.runAmt = 0; ai.look = Math.sin(this.time * 1.5 + ai.seed) * 0.4;
+      writeHumanPose(a.rd, { x: ai.x, z: ai.z, yaw: ai.facing, phase: ai.phase, time: this.time, walk: 0, run: 0, look: ai.look });
+      return;
+    }
+    if (cul.kind === 'dummy' && cul.dummy) {
+      const td = cul.dummy;
+      const dx = td.ai.x - ai.x, dz = td.ai.z - ai.z, dist = Math.hypot(dx, dz) || 1;
+      ai.facing = lerpAngle(ai.facing, Math.atan2(dx, dz), Math.min(1, dt * 8));
+      let moving = 0;
+      if (dist > def.range * 0.8) { moving = 1; this._moveUnitToward(a, dx / dist, dz / dist, def.speed, dt); }
+      else if (dist < def.range * 0.4) { moving = 0.6; this._moveUnitToward(a, -dx / dist, -dz / dist, def.speed * 0.6, dt); }
+      else ai.look = Math.sin(this.time * 2 + ai.seed) * 0.4;
+      if (dist <= def.range * 1.05 && a.fireCd <= 0) { a.fireCd = def.fireCd * (0.85 + this.rng() * 0.3); this._unitFireDummy(a, td); }
+      if (moving > 0) ai.phase += dt * lerp(7.5, 11, moving); else ai.phase += dt * 1.6;
+      ai.moveAmt = moving; ai.runAmt = moving > 0.9 ? 0.7 : 0;
+      const aiming = a.shootT > 0.001;
+      writeHumanPose(a.rd, { x: ai.x, z: ai.z, yaw: ai.facing, phase: ai.phase, time: this.time, walk: moving > 0 ? 1 : 0, run: moving > 0.9 ? 0.6 : 0, look: aiming ? 0 : ai.look, armR: aiming ? { swing: 1.38, spread: 0.14, bend: 0.34 } : undefined, armL: aiming ? { swing: 1.42, spread: 0.22, bend: 0.5 } : undefined });
+      return;
+    }
+    const dn = cul.kind === 'dino' ? cul.dino : null;
     if (dn && dn.alive) {
       const dx = dn.x - ai.x, dz = dn.z - ai.z, dist = Math.hypot(dx, dz) || 1;
       ai.facing = lerpAngle(ai.facing, Math.atan2(dx, dz), Math.min(1, dt * 8));
@@ -2520,7 +2617,7 @@ export class Sandbox {
     if (freed) {
       this.events.push({ type: 'dinoRoar', penIdx, count: freed, x: g.x, z: g.z });
       // v9: 공룡 탈출 → 경찰·군인 출동 (지명수배 ★1 이상)
-      if (this.wanted.enabled) this._addWanted(DINO_WANTED.escapeScore);
+      if (this.wanted.enabled) { const _f = this.dinos.find((x) => x.penIdx === penIdx && x.state !== 'pen' && x.alive); this._addWanted(DINO_WANTED.escapeScore, { kind: 'dino', id: _f ? _f.id : -1 }); }
     }
     return { ok: true, penIdx, freed };
   }
@@ -2612,7 +2709,7 @@ export class Sandbox {
           else this._moveDino(dn, gx, gz, 6.4, dt);
         } else if (dn.gateStep === 2) {
           // 3) 복도를 따라 남쪽 출구(입구 길)로
-          const jx = -126, jz = -1.5;
+          const jx = -220.5, jz = -1.5;
           if (Math.hypot(jx - dn.x, jz - dn.z) < 1.8) dn.gateStep = 3;
           else this._moveDino(dn, jx, jz, 6.4, dt);
         } else {
@@ -2657,7 +2754,7 @@ export class Sandbox {
                 fromX: dn.x, fromZ: dn.z, alertRadius: 7, alwaysTopple: true,
               });
               hitAny = true;
-              this._addWanted(DINO_WANTED.attackScore);
+              this._addWanted(DINO_WANTED.attackScore, { kind: 'dino', id: dn.id });
             }
           }
           // 플레이어도 랩터의 발톱 사거리에 있으면 피해
@@ -2743,7 +2840,7 @@ export class Sandbox {
       if (this._dinoWantedAcc >= 1.0) {
         const add = Math.min(DINO_WANTED.rampagePerSec * this._dinoWantedAcc, Math.max(0, DINO_WANTED.maxStarScore - this.wanted.score));
         this._dinoWantedAcc = 0;
-        if (add > 0.0001) this._addWanted(add);
+        if (add > 0.0001) { const fd = this.dinos.find((x) => x.alive && x.state !== 'pen'); this._addWanted(add, { kind: 'dino', id: fd ? fd.id : -1 }); }
       }
     } else this._dinoWantedAcc = 0;
   }
@@ -3019,7 +3116,7 @@ export class Sandbox {
     const idx = this.dummies.indexOf(oldDm);
     if (idx < 0) return;
     const pl = this.player;
-    const pts = (oldDm.city && this.layout.citySpawns && this.layout.citySpawns.length) ? this.layout.citySpawns : this.layout.spawns;
+    const pts = ((oldDm.city || this.stage.cityStage) && this.layout.citySpawns && this.layout.citySpawns.length) ? this.layout.citySpawns : this.layout.spawns;
     // 후보 전체를 섞어 훑으며 플레이어·다른 더미에게서 떨어진 곳 위주로 고른다 (28마리에서도 자리를 찾기 쉽게)
     const order = pts.slice();
     for (let i = order.length - 1; i > 0; i--) { const j = (this.rng() * (i + 1)) | 0; const t = order[i]; order[i] = order[j]; order[j] = t; }
@@ -3041,7 +3138,7 @@ export class Sandbox {
     if (!pick) pick = order.reduce((a, b) => (Math.hypot(b.x - pl.x, b.z - pl.z) > Math.hypot(a.x - pl.x, a.z - pl.z) ? b : a), order[0]) || { x: 0, z: 0 };
     const res = resolveCircle(pick.x + (this.rng() - 0.5) * 1.5, pick.z + (this.rng() - 0.5) * 1.5, 0.6, this.obstacles, this.stage.halfX - 1, this.stage.halfZ - 1);
     this.events.push({ type: 'remove', id: oldDm.id, x: res.x, z: res.z, respawn: true });
-    const dm = this._freshDummy(res.x, res.z, { drop: true, city: !!oldDm.city });
+    const dm = this._freshDummy(res.x, res.z, { drop: true, city: !!oldDm.city || !!this.stage.cityStage });
     this.dummies[idx] = dm;
     this.events.push({ type: 'spawn', id: dm.id, x: res.x, z: res.z, skinId: dm.skinId, drop: true, respawn: true, city: dm.city });
   }

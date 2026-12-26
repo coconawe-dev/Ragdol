@@ -64,16 +64,18 @@ function distToObstacles(x, z, obstacles) {
   return best;
 }
 
-// ── 맵 구역 상수 (공원 200m + 동쪽 도시 48m + 서쪽 쥬라기 공원 48m = 300m × 200m) ──
-export const WORLD_HALF_X = 150;
+// ── 맵 구역 상수 (v9: 3배 확대 + 도시 분리) ──────────────────
+// 공원은 자체 350m×350m(반 175) + 서쪽 쥬라기 공원 84m → x -259..175. 동쪽 끝(x 175..259)은 울타리로 막아 비어 있는 경계 지대.
+export const WORLD_HALF_X = 259;
 export const CITY_ZONE = { x0: 102, x1: 149, z0: -98, z1: 98, roadZ0: -4.5, roadZ1: 4.5, streetX0: 118, streetX1: 124 };
-export const JURASSIC_ZONE = { x0: -149, x1: -102, z0: -98, z1: 98, pathZ0: -3, pathZ1: 3 };
-// 도시 구역 안인지 (지명수배는 도시에서 더미를 KO했을 때만 오른다)
+export const JURASSIC_ZONE = { x0: -259, x1: -175, z0: -175, z1: 175, pathZ0: -3, pathZ1: 3 };
+export const PARK_SCALE = 1.75;   // 기존 공원 100m 반경 → 175m (면적 약 3.06배)
+// 도시 맵은 공원과 완전히 분리된 독립 맵 — 도시 구역 판정은 도시 스테이지에서만 참
 export function isCityZone(x, z) {
-  return x >= 101 && x <= WORLD_HALF_X && z >= -100 && z <= 100;
+  return Math.abs(x) <= 151 && Math.abs(z) <= 151;
 }
 export function isJurassicZone(x, z) {
-  return x <= -101 && x >= -WORLD_HALF_X && z >= -100 && z <= 100;
+  return x <= -175 && x >= -259 && z >= -176 && z <= 176;
 }
 
 // ── 쥬라기 공원 우리 배치(10개) ───────────────────────────────
@@ -85,7 +87,7 @@ export const PEN_SPECIES_ORDER = ['trex', 'spino', 'raptor', 'baryonyx', 'carno'
 // ── 🌳 공원 (기본 맵, 200m × 200m) ───────────────────────────
 // 중앙 분수 광장(반지름 9.6m) · 십자 산책로 · 둘레 산책로(42m) 밖으로 200m 확장.
 // 광장과 둘레 산책로 사이 사방에 작은 위험지대 4곳(용암·산성·얼음·사자 출몰)이 있다.
-export const PARK_HALF = 100;
+export const PARK_HALF = 100 * 1.75;   // v9: 공원 반경 100m → 175m (생성 좌표는 기존 100m 기준 × 1.75)
 const PATH_HALF = 2.4;    // 십자 산책로 반폭
 const PLAZA_R = 9.6;      // 중앙 분수 광장 반지름
 const RING_R = 42.0;      // 둘레 산책로 반지름
@@ -226,9 +228,9 @@ function buildPark() {
   addBreakable('bench', 0.0, 82.0, 0.2);
   addBreakable('bench', -64.0, -8.0, 1.7);
 
-  // 나무 84그루 (잔디밭에만, 위험지대·산책로·광장 피해서)
+  // 나무 — v9: 3배 확대된 공원을 3배 촘촘히 채운다 (210그루)
   let guard = 0;
-  while (trees.length < 84 && guard++ < 40000) {
+  while (trees.length < 210 && guard++ < 120000) {
     const x = (rng() * 2 - 1) * (H - 6), z = (rng() * 2 - 1) * (H - 6);
     const r = Math.hypot(x, z);
     if (r < 14.5) continue;
@@ -239,16 +241,26 @@ function buildPark() {
     if (Math.hypot(x - arch.x, z - arch.z) < 6.0) continue;
     if (distToObstacles(x, z, obstacles) < 2.4) continue;
     if (breakables.some((b) => Math.hypot(b.x - x, b.z - z) < b.radius + 2.3)) continue;
-    if (trees.some((t) => Math.hypot(t.x - x, t.z - z) < 8.5)) continue;
+    if (trees.some((t) => Math.hypot(t.x - x, t.z - z) < 6.4)) continue;
     if (Math.abs(x - 0) < 6.0 && Math.abs(z - 12.5) < 4.0) continue; // 플레이어 시작 지점
     const scale = 0.88 + rng() * 0.5;
     trees.push({ x, z, scale, seed: rng() });
     addObs({ x, z, r: 0.62 * scale, h: 2.7 * scale, kind: 'tree' });
   }
+  // 동쪽 경계 지대(및 확장 바깥)에도 나무를 그려 숲처럼 휑하지 않게
+  for (let k = 0; k < 46; k++) {
+    const x = (rng() * 2 - 1) * (H - 4), z = (rng() * 2 - 1) * (H - 4);
+    if (Math.hypot(x, z) < 14.5 || Math.abs(x) < 5.6 || Math.abs(z) < 5.6) continue;
+    if (distToObstacles(x, z, obstacles) < 1.8) continue;
+    if (hazardPad(x, z, 1.8)) continue;
+    if (trees.some((t) => Math.hypot(t.x - x, t.z - z) < 3.2)) continue;
+    const scale = 0.75 + rng() * 0.4;
+    trees.push({ x, z, scale, seed: rng() });
+  }
 
-  // 꽃밭 18곳
+  // 꽃밭 — 48곳
   guard = 0;
-  while (flowerBeds.length < 18 && guard++ < 30000) {
+  while (flowerBeds.length < 48 && guard++ < 80000) {
     const x = (rng() * 2 - 1) * (H - 5), z = (rng() * 2 - 1) * (H - 5);
     const r = Math.hypot(x, z);
     if (r < 15.0) continue;
@@ -257,8 +269,8 @@ function buildPark() {
     if (hazardPad(x, z, 2.6)) continue;
     if (distToObstacles(x, z, obstacles) < 2.6) continue;
     if (breakables.some((b) => Math.hypot(b.x - x, b.z - z) < b.radius + 2.8)) continue;
-    if (trees.some((t) => Math.hypot(t.x - x, t.z - z) < 3.8)) continue;
-    if (flowerBeds.some((f) => Math.hypot(f.x - x, f.z - z) < 9.0)) continue;
+    if (trees.some((t) => Math.hypot(t.x - x, t.z - z) < 3.4)) continue;
+    if (flowerBeds.some((f) => Math.hypot(f.x - x, f.z - z) < 7.2)) continue;
     flowerBeds.push({ x, z, r: 1.9, seed: rng() });
   }
   // 첫 꽃밭은 울타리(파괴 가능)로 둘러싼다
@@ -281,8 +293,11 @@ function buildPark() {
   for (let k = 0; k < 20; k++) { const a = (k * 18 + 9) * Math.PI / 180; tryWay(Math.cos(a) * 58, Math.sin(a) * 58); }
   for (let k = 0; k < 20; k++) { const a = (k * 18) * Math.PI / 180; tryWay(Math.cos(a) * 78, Math.sin(a) * 78); }
   for (let k = 0; k < 16; k++) { const a = (k * 22.5 + 11.25) * Math.PI / 180; tryWay(Math.cos(a) * 91, Math.sin(a) * 91); }
-  for (const d of [10.2, 22, 38, 54, 70, 86]) {
+  for (const d of [10.2, 22, 30, 38, 46, 54, 62, 70, 78, 86, 94]) {
     for (const [x, z] of [[-d, 0], [d, 0], [0, -d], [0, d]]) tryWay(x, z);
+  }
+  for (const [rr, cnt] of [[18, 12], [30, 16], [50, 24], [66, 24], [84, 24], [94, 24]]) {
+    for (let k = 0; k < cnt; k++) { const a = (k / cnt) * Math.PI * 2 + 0.13; tryWay(Math.cos(a) * rr, Math.sin(a) * rr); }
   }
   for (const [x, z] of [[-6.9, 0], [6.9, 0], [0, 6.9], [0, -6.9], [64, 64], [-64, 64], [64, -64], [-64, -64], [gazebo.x, gazebo.z], [arch.x, arch.z + 3]]) tryWay(x, z);
 
@@ -300,6 +315,18 @@ function buildPark() {
   for (let k = 0; k < 12; k++) { const a = (k * 30) * Math.PI / 180; trySpawn(Math.cos(a) * 72, Math.sin(a) * 72); }
   for (let k = 0; k < 12; k++) { const a = (k * 30) * Math.PI / 180; trySpawn(Math.cos(a) * 86, Math.sin(a) * 86); }
   for (const d of [42, 58, 76, 92]) for (const [x, z] of [[-d, 0], [d, 0], [0, -d], [0, d]]) trySpawn(x, z);
+  for (const [rr, cnt] of [[22, 16], [34, 20], [50, 24], [65, 24], [79, 24], [84, 20], [90, 24], [96, 24]]) {
+    for (let k = 0; k < cnt; k++) { const a = (k / cnt) * Math.PI * 2 + 0.21; trySpawn(Math.cos(a) * rr, Math.sin(a) * rr); }
+  }
+  // v9: 확장 공원용 추가 파괴 가능 오브젝트(외곽까지 고르게)
+  for (let k = 0; k < 36; k++) {
+    const a = (k / 36) * Math.PI * 2 + 0.37;
+    const rr = (k % 2 ? 55 : 84) + rng() * 6;
+    const x = Math.cos(a) * rr, z = Math.sin(a) * rr;
+    if (hazardPad(x, z, 2.2) || distToObstacles(x, z, obstacles) < 2.2) continue;
+    if (breakables.some((b) => Math.hypot(b.x - x, b.z - z) < 5)) continue;
+    addBreakable(['crateTower', 'sign', 'bench', 'scarecrow'][k % 4], x, z, rng() * 3);
+  }
 
   // ══════════════════════════════════════════════════════════
   // 🏙️ 도시 구역 (동쪽 x 102..149) — 건물 54채 · 도로 · 인도 · 횡단보도 · 신호등 · 사람 26명
@@ -307,14 +334,9 @@ function buildPark() {
   const cityBuildings = [], cityLamps = [], signals = [], citySpawns = [], cityWaypoints = [];
   {
     const CZ = CITY_ZONE;
-    const blockDefs = [
-      { x0: 104, x1: 116, z0: -96, z1: -6.5, cols: 1, south: false },
-      { x0: 126, x1: 148, z0: -96, z1: -6.5, cols: 2, south: false },
-      { x0: 104, x1: 116, z0: 6.5, z1: 96, cols: 1, south: true },
-      { x0: 126, x1: 148, z0: 6.5, z1: 96, cols: 2, south: true },
-    ];
-    const palette = ['#b8b0a2', '#a8b6c6', '#c9a98a', '#9fb7a5', '#c4b7c9', '#d3c3a3', '#a9a5a0', '#8ea6b8', '#bfa48d', '#b2c1b0'];
-    const heights = [10, 15, 20, 25, 12, 17, 22, 13, 9];
+    const blockDefs = []; // v9: 도시는 독립 맵(buildCity)으로 분리 — 공원에는 도시 구역이 없다
+    const palette = ['#b8b0a2', '#a8b6c6', '#c9a98a'];
+    const heights = [10];
     let bi = 0;
     for (let bIdx = 0; bIdx < blockDefs.length; bIdx++) {
       const bd = blockDefs[bIdx];
@@ -336,14 +358,14 @@ function buildPark() {
     }
     // 도시 가로등 (대로 양쪽 인도 + 남북 거리 양쪽)
     const streetLamps = [];
-    for (const x of [106, 114, 128, 136, 144]) { streetLamps.push([x, -6.9], [x, 6.9]); }
-    for (const z of [-90, -75, -60, -45, -30, -15, 15, 30, 45, 60, 75, 90]) { streetLamps.push([116.8, z], [125.2, z]); }
+    for (const x of []) { streetLamps.push([x, -6.9], [x, 6.9]); }
+    for (const z of []) { streetLamps.push([116.8, z], [125.2, z]); }
     for (const [x, z] of streetLamps) {
       cityLamps.push({ x, z });
       obstacles.push({ x, z, r: 0.24, h: 3.3, kind: 'lamp' });
     }
     // 신호등 (교차로 모서리 4개 + 공원 입구 2개)
-    for (const [x, z] of [[117.1, -5.6], [124.9, 5.6], [116.8, 5.6], [125.2, -5.6], [103.2, -5.8], [103.2, 5.8]]) {
+    for (const [x, z] of []) {
       signals.push({ x, z });
       obstacles.push({ x, z, r: 0.22, h: 3.7, kind: 'signal' });
     }
@@ -419,13 +441,37 @@ function buildPark() {
     for (const p of [[-112, 14], [-120, 26], [-132, 14], [-138, 46], [-141, 66], [-128, 58], [-112, 52], [-108, 80], [-132, 86], [-126, 20], [-126, -8], [-126, -34], [-126, -62], [-126, -92]]) guardWaypoints.push({ x: p[0], z: p[1] });
   }
 
-  return {
-    id: 'park', half: H, halfX: WORLD_HALF_X, halfZ: H, plazaR: PLAZA_R, pathHalf: PATH_HALF, ringR: RING_R, ringHalf: RING_HALF,
-    obstacles, waypoints, spawns, playerStart: { x: 0, z: 12.5 },
+  // v9: 1.75배(면적 약 3.06배)로 확대한 공원 레이아웃 — 위치·반지름·문 폭까지 동일 배율
+  return scaleParkLayout({
+    id: 'park', half: H, halfX: WORLD_HALF_X, halfZ: PARK_HALF, plazaR: PLAZA_R, pathHalf: PATH_HALF, ringR: RING_R, ringHalf: RING_HALF,
+    obstacles, waypoints, spawns, playerStart: { x: 0, z: 13.5 },
     trees, lamps, benches, bins, flowerBeds, gazebo, arch, breakables, hazards,
     cityBuildings, cityLamps, signals, citySpawns, cityWaypoints,
     pens, gates, guardSpawns, guardWaypoints, dinoHomes,
-  };
+  }, PARK_SCALE);
+}
+
+// 공원(쥬라기 포함) 레이아웃을 K배 확대 — 위치·충돌 크기·우리·게이트·위험지대를 모두 같은 배율로.
+function scaleParkLayout(L, K) {
+  const s = (v) => v * K;
+  for (const o of L.obstacles) {
+    o.x = s(o.x); o.z = s(o.z);
+    if (o.box) { o.hw = s(o.hw); o.hd = s(o.hd); } else if (o.kind !== 'fountain') o.r = s(o.r);
+  }
+  for (const arr of [L.trees, L.lamps, L.benches, L.bins, L.breakables, L.waypoints, L.spawns, L.guardSpawns, L.guardWaypoints, L.gates, L.dinoHomes, L.gates]) {
+    for (const o of arr) { if (o.x !== undefined) { o.x = s(o.x); o.z = s(o.z); } if (o.cx !== undefined) { o.cx = s(o.cx); o.cz = s(o.cz); } }
+  }
+  for (const p of L.flowerBeds) { p.x = s(p.x); p.z = s(p.z); p.r = p.r * 1.25; }
+  for (const h of L.hazards) { h.x = s(h.x); h.z = s(h.z); if (h.r) h.r = s(h.r); if (h.hw) { h.hw = s(h.hw); h.hd = s(h.hd); } }
+  for (const p of L.pens) { p.x0 = s(p.x0); p.x1 = s(p.x1); p.z0 = s(p.z0); p.z1 = s(p.z1); p.cx = s(p.cx); p.cz = s(p.cz); }
+  for (const g of L.gates) g.width = s(g.width);
+  L.plazaR = s(L.plazaR); L.pathHalf = s(L.pathHalf); L.ringR = s(L.ringR); L.ringHalf = s(L.ringHalf);
+  if (L.gazebo) { L.gazebo.x = s(L.gazebo.x); L.gazebo.z = s(L.gazebo.z); }
+  if (L.arch) { L.arch.x = s(L.arch.x); L.arch.z = s(L.arch.z); }
+  L.playerStart = { x: 0, z: 13.5 };
+  // 동쪽 경계 지대(x 175..259): 울타리 바깥은 출입 불가 — 큰 경계 상자 장애물로 막는다
+  L.obstacles.push({ x: 217.5, z: 0, hw: 42.5, hd: 175, h: 30, kind: 'boundary', box: true, r: 0 });
+  return L;
 }
 
 // ── 🏠 v9: 거인의 집 (Giant's House) — 초거대 스케일의 사람 집 실내 ──────────
@@ -543,11 +589,104 @@ function buildArenaLike(stageId) {
   };
 }
 
+// ── v9.1: 거인의 집 1.7배 확대 (88m × 74m × 40m) ────────────────
+function scaleGiantLayout(L, K) {
+  const s = (v) => v * K;
+  for (const o of L.obstacles) { o.x = s(o.x); o.z = s(o.z); if (o.box) { o.hw = s(o.hw); o.hd = s(o.hd); } else o.r = s(o.r); o.h = s(o.h); }
+  for (const arr of [L.waypoints, L.spawns, L.breakables]) for (const o of arr) { o.x = s(o.x); o.z = s(o.z); }
+  const h = L.house;
+  const sc = (o, keys) => { o.x = s(o.x); o.z = s(o.z); for (const k of keys) if (o[k] !== undefined) o[k] = s(o[k]); };
+  sc(h.table, ['hw', 'hd', 'topY', 'leg']); sc(h.table.plate, ['r']); sc(h.table.mug, ['r', 'h']);
+  for (const c of h.chairs) { c.x = s(c.x); c.z = s(c.z); for (const k of ['seatY', 'seatW', 'seatD', 'backH']) c[k] = s(c[k]); }
+  sc(h.sofa, ['hw', 'hd', 'seatY', 'backY']); sc(h.coffee, ['hw', 'hd', 'topY']); sc(h.coffee.mug, ['r', 'h']); sc(h.coffee.book, ['w', 'd', 'h']);
+  sc(h.shelf, ['hw', 'hd', 'h']); sc(h.lamp, ['baseR', 'poleR', 'h', 'shadeR', 'shadeH']);
+  for (const b of h.blockPiles) { b.x = s(b.x); b.z = s(b.z); b.size = s(b.size); }
+  L.playerStart = { x: 0, z: 22.8 };
+  return L;
+}
+
+// ── 🏙️ v9.1: 독립 도시 맵 (공원과 완전히 분리 — 맵 선택/순간이동으로만 이동) ──────
+// 300m × 300m · 건물 80채(특수 경찰서·소방서 포함) · 십자 대로 · 횡단보도 · 가로등 · 신호등 · 도시 사람 78명
+function buildCity() {
+  const HX = 150, HZ = 150;
+  const obstacles = [], waypoints = [], spawns = [], breakables = [], trees = [], lamps = [];
+  const cityBuildings = [], cityLamps = [], signals = [], citySpawns = [], cityWaypoints = [];
+  const rng = mulberry32(20261227);
+  const addB = (x, z, hw, hd, h, kind) => { obstacles.push({ x, z, hw, hd, h, kind, box: true, r: 0 }); };
+  const addC = (x, z, r, h, kind) => { obstacles.push({ x, z, r, h, kind }); };
+  const ROAD_HALF = 6.5, SIDE = 2.4;
+  // 도로: 동서 대로(z -6.5..6.5) + 남북 대로(x -6.5..6.5)
+  // 블록 4사분면에 건물 4열×5줄 = 20채씩 (총 80채)
+  const palette = ['#b8b0a2', '#a8b6c6', '#c9a98a', '#9fb7a5', '#c4b7c9', '#d3c3a3', '#a9a5a0', '#8ea6b8', '#bfa48d', '#b2c1b0'];
+  const heights = [12, 18, 24, 28, 14, 20, 26, 16, 11, 22];
+  let bi = 0;
+  const colsOff = [24, 56, 88, 124]; // 중심에서의 거리
+  const rowsOff = [24, 57, 90, 122, 141];
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    for (let ci = 0; ci < colsOff.length; ci++) for (let ri = 0; ri < rowsOff.length; ri++) {
+      const x = sx * colsOff[ci], z = sz * rowsOff[ri];
+      const hw = ci === 3 ? 8.5 : 9.5, hd = ri === 4 ? 5.5 : 8.0;
+      const h = heights[(bi * 3 + ci + ri) % heights.length] + ((bi % 3) * 2);
+      let color = palette[(bi * 7 + ci * 3 + ri) % palette.length];
+      if (sx > 0 && sz < 0 && ci === 0 && ri === 0) color = '#3b5ba9';   // 경찰서
+      if (sx < 0 && sz > 0 && ci === 1 && ri === 1) color = '#c95050';   // 소방서
+      const b = { x, z, hw, hd, h, color, tier: h <= 16 ? 0 : h <= 22 ? 1 : 2, seed: bi++ };
+      cityBuildings.push(b);
+      addB(x, z, hw, hd, h, 'building');
+    }
+  }
+  // 가로등: 대로 양쪽 인도 + 블록 가장자리
+  for (let x = -144; x <= 144; x += 12) { if (Math.abs(x) < 9) continue; cityLamps.push({ x, z: -(ROAD_HALF + SIDE * 0.5) }, { x, z: ROAD_HALF + SIDE * 0.5 }); }
+  for (let z = -144; z <= 144; z += 12) { if (Math.abs(z) < 9) continue; cityLamps.push({ x: -(ROAD_HALF + SIDE * 0.5), z }, { x: ROAD_HALF + SIDE * 0.5, z }); }
+  for (const l of cityLamps) addC(l.x, l.z, 0.24, 3.3, 'lamp');
+  // 신호등: 중앙 교차로 4모서리 + 외곽 교차로 느낌의 모서리 4곳
+  for (const [x, z] of [[-(ROAD_HALF + 1.6), -(ROAD_HALF + 1.6)], [ROAD_HALF + 1.6, ROAD_HALF + 1.6], [-(ROAD_HALF + 1.6), ROAD_HALF + 1.6], [ROAD_HALF + 1.6, -(ROAD_HALF + 1.6)]]) {
+    signals.push({ x, z }); addC(x, z, 0.22, 3.7, 'signal');
+  }
+  // 도시 가로수 (인도 가장자리 여유 공간)
+  for (let x = -138; x <= 138; x += 24) { if (Math.abs(x) < 12) continue; for (const sz of [-1, 1]) { const tx = x + 7, tz = sz * (ROAD_HALF + SIDE + 2.2); if (Math.abs(Math.abs(tx) - 56) > 8 || true) { if (!obstacles.some((o) => o.box && Math.abs(o.x - tx) < o.hw + 1.4 && Math.abs(o.z - tz) < o.hd + 1.4)) { trees.push({ x: tx, z: tz, scale: 0.9 + rng() * 0.25, seed: rng() }); addC(tx, tz, 0.56, 2.6, 'tree'); } } } }
+  // 사람 스폰·웨이포인트: 인도(대로·남북 대로) + 블록 사이 골목
+  const tryPt = (x, z, arr) => {
+    const res = resolveCircle(x, z, 0.6, obstacles, HX - 1.2, HZ - 1.2);
+    if (Math.hypot(res.x - x, res.z - z) > 0.9) return;
+    arr.push({ x: res.x, z: res.z });
+  };
+  for (let x = -146; x <= 146; x += 4) { tryPt(x, -(ROAD_HALF + 1.2), citySpawns); tryPt(x, ROAD_HALF + 1.2, citySpawns); tryPt(x + 2, -(ROAD_HALF + 1.2), cityWaypoints); tryPt(x + 2, ROAD_HALF + 1.2, cityWaypoints); }
+  for (let z = -146; z <= 146; z += 4) { tryPt(-(ROAD_HALF + 1.2), z, citySpawns); tryPt(ROAD_HALF + 1.2, z, citySpawns); tryPt(-(ROAD_HALF + 1.2), z + 2, cityWaypoints); tryPt(ROAD_HALF + 1.2, z + 2, cityWaypoints); }
+  for (const [x, z] of [[-40, 40], [40, -40], [-40, -40], [40, 40], [-100, 0], [100, 0], [0, -100], [0, 100], [-74, 74], [74, -74], [-74, -74], [74, 74]]) { tryPt(x, z, citySpawns); tryPt(x + 1.5, z + 1.5, cityWaypoints); }
+  // 골목 웨이포인트 (건물 사이 통로)
+  for (const x of [-40, 40, -72, 72, -106, 106, -140, 140]) for (const z of [-140, -106, -73, -42, 42, 73, 106, 140]) tryPt(x, z, cityWaypoints);
+  // 스폰 = 사람 스폰 전체
+  spawns.push(...citySpawns.slice(0, 160));
+  // 파괴 가능 오브젝트 (인도·골목에 고르게)
+  const addBk = (type, x, z, yaw) => {
+    const def = { crateTower: { hp: 55, radius: 1.05, height: 3.0, pieces: 14 }, sign: { hp: 30, radius: 0.6, height: 1.7, pieces: 8 }, bench: { hp: 45, radius: 1.0, height: 0.85, pieces: 10 }, fence: { hp: 18, radius: 0.95, height: 0.8, pieces: 8 } }[type];
+    breakables.push({ id: 'b' + breakables.length, type, x, z, yaw, hp: def.hp, maxHp: def.hp, radius: def.radius, height: def.height, pieces: def.pieces });
+  };
+  for (let k = 0; k < 26; k++) {
+    const a = (k / 26) * Math.PI * 2;
+    const rr = 20 + (k % 4) * 26;
+    const x = Math.cos(a) * rr, z = Math.sin(a) * rr;
+    if (Math.abs(x) < 11 || Math.abs(z) < 11) continue;
+    if (obstacles.some((o) => o.box && Math.abs(o.x - x) < o.hw + 2.4 && Math.abs(o.z - z) < o.hd + 2.4)) continue;
+    addBk(['crateTower', 'sign', 'bench', 'crateTower', 'sign', 'bench'][k % 6], x, z, rng() * 3);
+  }
+  // 맵 경계 바깥은 도시 외곽 벽처럼 보이게 (장애물은 경계 클램프로 처리)
+  return {
+    id: 'city', half: HX, halfX: HX, halfZ: HZ, obstacles, waypoints, spawns,
+    playerStart: { x: 0, z: ROAD_HALF + 1.4 },
+    trees, lamps, benches: [], bins: [], flowerBeds: [], gazebo: null, arch: null, breakables, hazards: [],
+    cityBuildings, cityLamps, signals, citySpawns, cityWaypoints,
+    pens: [], gates: [], guardSpawns: [], guardWaypoints: [], dinoHomes: [],
+    city: { roadHalf: ROAD_HALF, sidewalk: SIDE, colsOff, rowsOff },
+  };
+}
+
 const cache = new Map();
 export function getLayout(stageId) {
   const id = STAGES[stageId] ? stageId : 'park';
   if (cache.has(id)) return cache.get(id);
-  const L = id === 'park' ? buildPark() : id === 'giant_house' ? buildGiantHouse() : buildArenaLike(id);
+  const L = id === 'park' ? buildPark() : id === 'city' ? buildCity() : id === 'giant_house' ? scaleGiantLayout(buildGiantHouse(), 1.7) : buildArenaLike(id);
   cache.set(id, L);
   return L;
 }

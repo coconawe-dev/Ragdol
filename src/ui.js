@@ -1,7 +1,7 @@
 // ui.js — HUD, 도구 바, 상점/맵/더미 시트, 구매 모달, 팝업, 말풍선, 바디 스캔 패널, 재해 메뉴
 import {
   WEAPONS, WEAPON_BY_ID, WEAPON_IDS, WEAPON_CATS, SKINS, SKIN_IDS, STAGES, STAGE_IDS,
-  PART_ORDER, PART_LABEL, PART_STATE_LABEL, comboMult, SLOT_COUNT, isRangedWeapon, isGunWeapon,
+  PART_ORDER, PART_LABEL, PART_STATE_LABEL, comboMult, SLOT_COUNT, isRangedWeapon, isGunWeapon, isDroppableWeapon,
   PLAYER_SKIN_PARTS, PLAYER_SKIN_PALETTE, HAT_STYLES, defaultPlayerSkin, sanitizePlayerSkin,
 } from './config.js?v=9';
 
@@ -26,7 +26,7 @@ export class UI {
       modalDesc: $('modal-desc'), modalPrice: $('modal-price'), modalOk: $('modal-ok'), modalCancel: $('modal-cancel'),
       slotBack: $('slot-back'), slotList: $('slot-list'), slotTitle: $('slot-title'), slotCancel: $('slot-cancel'),
       settingsBack: $('settings-back'), settings: $('settings'), btnSettings: $('btn-settings'),
-      settingsClose: $('settings-close'), setNumbers: $('set-numbers'), setWanted: $('set-wanted'), setBrawl: $('set-brawl'),
+      settingsClose: $('settings-close'), setNumbers: $('set-numbers'), setWanted: $('set-wanted'), setBrawl: $('set-brawl'), setCombo: $('set-combo'),
       btnGiant: $('btn-giant'), btnDrop: $('btn-drop'), btnSkinOpen: $('btn-skin-open'),
       skinBack: $('skin-back'), skinModal: $('skin-modal'), skinBody: $('skin-body'), skinReset: $('skin-reset'), skinClose: $('skin-close'), skinDone: $('skin-done'),
       wantedWrap: $('wanted-wrap'), wantedStars: $('wanted-stars'), wantedNum: $('wanted-num'),
@@ -133,6 +133,7 @@ export class UI {
     this.el.setNumbers.addEventListener('click', () => { g.audio.ensure(); this.toggleNumbers(); });
     if (this.el.setWanted) this.el.setWanted.addEventListener('click', () => { g.audio.ensure(); g.setWantedEnabled(!(g.save.wantedEnabled !== false)); });
     if (this.el.setBrawl) this.el.setBrawl.addEventListener('click', () => { g.audio.ensure(); g.setDummyBrawl(!(g.save.dummyBrawl === true)); });
+    if (this.el.setCombo) this.el.setCombo.addEventListener('click', () => { g.audio.ensure(); g.audio.click(); g.setShowCombo(!(g.save.showCombo !== false)); });
     // v9: 거인 소환 · 총 버리기
     if (this.el.btnGiant) this.el.btnGiant.addEventListener('click', (e) => { e.stopPropagation(); g.audio.ensure(); g.audio.click(); g.summonGiant(); });
     if (this.el.btnDrop) this.el.btnDrop.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); g.dropWeapon(); });
@@ -235,10 +236,18 @@ export class UI {
   refreshDropButton() {
     const btn = this.el.btnDrop; if (!btn) return;
     const w = WEAPON_BY_ID[this.game.tool];
-    const show = isGunWeapon(this.game.tool);
+    const show = isDroppableWeapon(this.game.tool);
     btn.classList.toggle('show', show);
-    btn.title = show && w ? `${w.name} 버리기 (G)` : '총 버리기 (G)';
+    btn.title = show && w ? `${w.name} 버리기 (G)` : '무기 버리기 (G)';
     const lbl = btn.querySelector('span'); if (lbl) lbl.textContent = show && w ? `${w.short} 버리기` : '총 버리기';
+  }
+
+  // v9.1: 콤보 수 표시 설정 스위치 + 배지 표시 제어
+  applyCombo() {
+    const on = this.game.save.showCombo !== false;
+    if (this.el.setCombo) { this.el.setCombo.setAttribute('aria-checked', on ? 'true' : 'false'); this.el.setCombo.classList.toggle('on', on); }
+    if (!on) this.el.combo.classList.add('hidden');
+    this._last.comboShown = false;
   }
 
   // v9: 더미끼리 싸우기 설정 스위치
@@ -327,6 +336,7 @@ export class UI {
     this.applyNumbers();
     this.applyWanted();
     this.applyBrawl();
+    this.applyCombo();
     this.refreshWanted();
     this.refreshDropButton();
     this._lastKeys = null;
@@ -398,6 +408,7 @@ export class UI {
     this.updateHp();
     // 콤보 배지
     const combo = sb.combo;
+    if (sb.save.showCombo === false) { this.el.combo.classList.add('hidden'); this._last.comboShown = false; return; }
     if (combo >= 2) {
       this.el.combo.classList.remove('hidden');
       const mult = comboMult(combo);

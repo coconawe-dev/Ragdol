@@ -122,8 +122,8 @@
 
   <!-- v9: 거인 소환 버튼 -->
   <button id="btn-giant" class="giant-btn" aria-label="거인 소환" title="엄청 큰 거인 더미를 소환합니다 (최대 3마리)"><b>🗿</b><span>거인 소환</span></button>
-  <!-- v9: 들고 있는 총 버리기 버튼 (총기를 들었을 때만 표시) -->
-  <button id="btn-drop" class="drop-btn" aria-label="총 버리기" title="총 버리기 (G)"><b>🔫</b><span>총 버리기</span></button>
+  <!-- v9: 들고 있는 무기 버리기 버튼 (맨손·잡기·구급상자 제외 모든 무기) -->
+  <button id="btn-drop" class="drop-btn" aria-label="무기 버리기" title="무기 버리기 (G)"><b>🔫</b><span>무기 버리기</span></button>
 
   <!-- 카메라 패드 -->
   <div id="cam-pad" aria-label="카메라">
@@ -220,6 +220,10 @@
       <div class="set-row">
         <div class="set-main"><b>🚨 경찰·군인 출동</b><small>도시에서 더미를 KO하면 지명수배가 오르고 경찰·특수경찰·군인·헬기·특수부대·특수미군이 출동합니다. 끄면 바로 철수합니다</small></div>
         <button id="set-wanted" class="switch" role="switch" aria-checked="true" aria-label="경찰·군인 출동"><i></i></button>
+      </div>
+      <div class="set-row">
+        <div class="set-main"><b>🔢 콤보 수 표시</b><small>연속 타격 콤보 카운터(3 콤보 · ×배율)를 화면에 보여줍니다. 끄면콤보 배지가 숨겨집니다</small></div>
+        <button id="set-combo" class="switch" role="switch" aria-checked="true" aria-label="콤보 수 표시"><i></i></button>
       </div>
       <div class="set-row">
         <div class="set-main"><b>🥊 더미끼리 싸우기</b><small>켜면 살아 있는 더미들이 서로 달려들어 주먹질하고, 총을 주운 더미는 총을 쏩니다 (대난투!)</small></div>

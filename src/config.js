@@ -213,8 +213,8 @@ export const WEAPONS = [
     desc: '초고속 연사 기관단총! 한 발은 약하지만 세차게 두들겨 움찔(플린치)만 반복 · 조준하면 집탄률 상승',
   },
   {
-    id: 'minigun', emoji: '🛞', name: '미니건', short: '미니건', price: 980, kind: 'instant', cooldown: 0.034, cat: 'gun',
-    damage: 5, impulse: 3.4, up: 0.7, radius: 0.35, shake: 0.085, hitstop: 0.008, fov: 0.3, swing: 0.06, contact: 0.01,
+    id: 'minigun', emoji: '🛞', name: '미니건', short: '미니건', price: 980, kind: 'instant', cooldown: 0.055, cat: 'gun',
+    damage: 7.5, impulse: 3.4, up: 0.7, radius: 0.35, shake: 0.085, hitstop: 0.008, fov: 0.3, swing: 0.06, contact: 0.01,
     range: 46, hitscan: true, auto: true, spread: 0.085, adsSpread: 0.045, ads: { fov: 56 }, adsKick: 0.004, falloff: 0.45, spin: true,
     desc: '6개 총열이 회전하며 쏟아내는 폭풍 연사! 초고속 탄막으로 주변을 갈아 버림',
   },
@@ -254,6 +254,10 @@ export const RANGED_WEAPONS = WEAPONS.filter((w) => w.ads).map((w) => w.id);
 export function isRangedWeapon(id) { return !!(WEAPON_BY_ID[id] && WEAPON_BY_ID[id].ads); }
 // 총기류(버리고 더미가 주워 들 수 있는 무기) — 총기 카테고리 전체(샷건·AR·레일건·저격총·SMG·미니건·플라즈마)
 export function isGunWeapon(id) { return !!(WEAPON_BY_ID[id] && WEAPON_BY_ID[id].cat === 'gun'); }
+// v9.1: 버릴 수 있는 무기 — 맨손/잡기/구급상자만 빼고 모든 무기(총·근접·폭발물)를 바닥에 버릴 수 있다
+export function isDroppableWeapon(id) { return !!(WEAPON_BY_ID[id] && id !== 'punch' && id !== 'grab' && id !== 'medkit'); }
+// v9.1: 더미가 주워 들었을 때 근접 무기로 휘둘러 칠 수 있는지 (총기·폭발물이 아닌 무기)
+export function isMeleeWeapon(id) { const w = WEAPON_BY_ID[id]; return !!(w && w.cat === 'melee' && id !== 'punch' && id !== 'grab'); }
 // v9: 더미가 겁에 질려 도망가는 무기 — 총기·칼·도끼·전기톱·광선검 등 위협적인 무기
 export const SCARY_WEAPONS = ['gun', 'ar', 'railgun', 'sniper', 'smg', 'minigun', 'glauncher', 'rocket', 'plasma', 'katana', 'chainsaw', 'axe', 'lightsaber', 'shuriken', 'mace', 'taser', 'flame', 'bazooka'];
 export const SCARY_SET = new Set(SCARY_WEAPONS);
@@ -262,35 +266,44 @@ export function isScaryWeapon(id) { return SCARY_SET.has(id); }
 // ── 맵(스테이지) — 기본 진입 맵은 공원 ─────────────────────
 export const STAGES = {
   park: {
-    id: 'park', name: '공원', emoji: '🌳', gravity: 18, halfX: 150, halfZ: 100, height: 24,
-    bounce: 0.3, friction: 0.46, sky: 0x9fd4f5, fog: 0xcfe8fa, dummyCount: 28, cityPeople: 26, open: true,
-    desc: '공원(200m) 동쪽 🏙️ 도시 구역(건물 50여 채·사람 26명·지명수배) + 서쪽 🦖 쥬라기 공원(육식공룡 10우리)이 붙은 300m × 200m 맵 · 공원 더미 28마리',
+    id: 'park', name: '공원', emoji: '🌳', gravity: 18, halfX: 259, halfZ: 175, height: 24,
+    bounce: 0.3, friction: 0.46, sky: 0x9fd4f5, fog: 0xcfe8fa, dummyCount: 82, cityPeople: 0, open: true,
+    desc: '공원 350m×350m + 서쪽 🦖 쥬라기 공원(육식공룡 10우리) — 동쪽은 울타리로 막힌 독립 맵 · 공원 더미 82마리 (도시·거인의 집은 맵 선택으로 순간이동)',
+  },
+  city: {
+    id: 'city', name: '도시', emoji: '🏙️', gravity: 18, halfX: 150, halfZ: 150, height: 30,
+    bounce: 0.3, friction: 0.46, sky: 0x9fc6ea, fog: 0xc9dcf0, dummyCount: 78, cityPeople: 0, cityStage: true, open: true,
+    desc: '공원과 완전히 분리된 독립 도시 맵 · 건물 70여 채 · 대로·횡단보도·가로등·신호등 · 도시 사람 78명 · 지명수배 ★1~10 경찰·특수경찰·군인·헬기·특수부대·특수미군부대 출동 (300m × 300m)',
   },
   lab: {
-    id: 'lab', name: '테스트 실험실', emoji: '🧪', gravity: 18, halfX: 7.5, halfZ: 7.5, height: 7.2,
-    bounce: 0.34, friction: 0.42, sky: 0xdfe9f5, fog: 0xdfe9f5, dummyCount: 4,
-    desc: '밝고 깨끗한 표준 실험실 · 더미 4마리 (15m × 15m)',
+    id: 'lab', name: '테스트 실험실', emoji: '🧪', gravity: 18, halfX: 11, halfZ: 11, height: 9,
+    bounce: 0.34, friction: 0.42, sky: 0xdfe9f5, fog: 0xdfe9f5, dummyCount: 8,
+    desc: '밝고 깨끗한 표준 실험실 · 더미 8마리 (22m × 22m)',
   },
   arena: {
-    id: 'arena', name: '철골 아레나', emoji: '🏟️', gravity: 18, halfX: 13, halfZ: 13, height: 9.6,
-    bounce: 0.42, friction: 0.36, sky: 0x0d1117, fog: 0x0d1117, dummyCount: 14,
-    desc: '거친 철골 돔 · 탄성 높은 바닥 · 더미 14마리 (26m × 26m)',
+    id: 'arena', name: '철골 아레나', emoji: '🏟️', gravity: 18, halfX: 20, halfZ: 20, height: 12,
+    bounce: 0.42, friction: 0.36, sky: 0x0d1117, fog: 0x0d1117, dummyCount: 34,
+    desc: '거친 철골 돔 · 탄성 높은 바닥 · 더미 34마리 (40m × 40m)',
   },
   space: {
-    id: 'space', name: '우주기지', emoji: '🪐', gravity: 5.5, halfX: 11, halfZ: 11, height: 11,
-    bounce: 0.52, friction: 0.3, sky: 0x03040c, fog: 0x03040c, dummyCount: 12,
-    desc: '저중력! 더미가 둥둥 떠다녀요 · 더미 12마리 (22m × 22m)',
+    id: 'space', name: '우주기지', emoji: '🪐', gravity: 5.5, halfX: 18, halfZ: 18, height: 13,
+    bounce: 0.52, friction: 0.3, sky: 0x03040c, fog: 0x03040c, dummyCount: 28,
+    desc: '저중력! 더미가 둥둥 떠다녀요 · 더미 28마리 (36m × 36m)',
   },
   giant_house: {
-    id: 'giant_house', name: '거인의 집', emoji: '🏠', gravity: 18, halfX: 26, halfZ: 22, height: 26,
-    bounce: 0.3, friction: 0.46, sky: 0xffe9c4, fog: 0xf6e2c2, dummyCount: 18,
-    desc: '거인의 집 안! 초거대 식탁·소파·책장·장난감 블록 사이에서 개미처럼 작아진 더미 18마리 (52m × 44m)',
+    id: 'giant_house', name: '거인의 집', emoji: '🏠', gravity: 18, halfX: 44, halfZ: 37, height: 40,
+    bounce: 0.3, friction: 0.46, sky: 0xffe9c4, fog: 0xf6e2c2, dummyCount: 48,
+    desc: '공원과 분리된 독립 맵 · 거인의 집 안! 초거대 식탁·소파·책장·장난감 블록 사이에서 개미처럼 작아진 더미 48마리 (88m × 74m)',
   },
 };
 // v9: 거인 소환 — 엄청 큰 더미 (최대 동시 3마리)
 export const GIANT = { max: 3, scale: 4.0, hp: 900, speedMul: 0.5, damageTaken: 0.32, knockbackResist: 0.14 };
 export const STAGE_IDS = Object.keys(STAGES);
 export const DEFAULT_STAGE = 'park';
+// v9: 맵별 독립 구성 — 공원(+쥬라기) · 도시 · 거인의 집은 서로 연결되지 않고 맵 선택/순간이동으로만 이동한다
+export const TELEPORT_ONLY_STAGES = ['city', 'giant_house'];
+export const CITY_HALF = 150;
+export const PARK_PROPER_HALF = 175;
 
 // ── 플레이어(사람) 이동 설정 ────────────────────────────────
 export const PLAYER = {
@@ -443,6 +456,7 @@ export function defaultSave() {
     bestCombo: 0,
     mute: false,
     showNumbers: true,
+    showCombo: true,
     wantedEnabled: true,
     dummyBrawl: false, // v9: 설정 — 더미들끼리 서로 싸우기
     playerSkin: defaultPlayerSkin(), // v9: 플레이어 부위별 커스텀 스킨
@@ -540,6 +554,7 @@ export function sanitizeSave(raw) {
   out.slot = slot;
   // 숫자 팝업 표시 (기본 true)
   out.showNumbers = src.showNumbers === undefined ? true : !!src.showNumbers;
+  out.showCombo = src.showCombo === undefined ? true : !!src.showCombo;
   // 경찰·군인 출동 (지명수배) ON/OFF — 기본 true
   out.wantedEnabled = src.wantedEnabled === undefined ? true : !!src.wantedEnabled;
   // v9: 더미끼리 싸우기 (기본 false) · 플레이어 커스텀 스킨
