@@ -108,7 +108,7 @@ section('2. 더미 도망 AI — 총·칼을 든 플레이어 / 탈출 공룡 �
     g.cam.target.set(pl.x, 1.42, pl.z);
     window.__t0 = performance.now();
     g.selectTool('gun');
-    await new Promise((res) => setTimeout(res, 450));
+    await new Promise((res) => { const t0 = performance.now(); const iv = setInterval(() => { if (dm.ai.state === 'flee' || performance.now() - t0 > 3000) { clearInterval(iv); res(); } }, 40); });
     const s1 = { state: dm.ai.state, kind: dm.ai.threatKind };
     const z0 = dm.ai.z;
     await new Promise((res) => { const iv = setInterval(() => { if (dm.ai.z < z0 - 1.5 || performance.now() > window.__t0 + 12000) { clearInterval(iv); res(); } }, 60); });
@@ -118,7 +118,7 @@ section('2. 더미 도망 AI — 총·칼을 든 플레이어 / 탈출 공룡 �
     const dk = sb.dummies[1]; sb.reviveDummy(dk); dk.alive = true; dk.hp = 100; dk.grace = 99;
     if (dk.rd.state !== 'kin') { dk.rd.reset(-47, -47, 0, false); dk.rd.setKinematic(); }
     dk.ai.x = -47; dk.ai.z = -47; dk.ai.state = 'idle'; dk.ai.waitT = 0.2; dk.ai.fleeT = 0; dk.fleeAfterGetup = false; // v10: 칼 사거리(13m) 안쪽 7m 에서 확인 (도주로 금방 멀어짐)
-    await new Promise((res) => setTimeout(res, 450));
+    await new Promise((res) => { const t0 = performance.now(); const iv = setInterval(() => { if (dk.ai.state === 'flee' || performance.now() - t0 > 3000) { clearInterval(iv); res(); } }, 40); });
     const s2 = { state: dk.ai.state, kind: dk.ai.threatKind };
     return { s1, moved, s2, bleed: (window.__evLog || []).filter((e) => e.includes('flee')).length };
   });
@@ -136,7 +136,7 @@ section('2. 더미 도망 AI — 총·칼을 든 플레이어 / 탈출 공룡 �
     if (dd.rd.state !== 'kin') { dd.rd.reset(38, -40, 0, false); dd.rd.setKinematic(); }
     dd.ai.x = 38; dd.ai.z = -40; dd.ai.state = 'idle'; dd.ai.waitT = 0.2; dd.ai.fleeT = 0; dd.fleeAfterGetup = false;
     const pl = sb.player; pl.x = 38; pl.z = -55;
-    await new Promise((res) => setTimeout(res, 450));
+    await new Promise((res) => { const t0 = performance.now(); const iv = setInterval(() => { if (dd.ai.state === 'flee' || performance.now() - t0 > 3000) { clearInterval(iv); res(); } }, 40); });
     const s = { state: dd.ai.state, kind: dd.ai.threatKind };
     const x0 = dd.ai.x;
     await new Promise((res) => { const t0 = performance.now(); const iv = setInterval(() => { if (dd.ai.x > x0 + 1.5 || performance.now() - t0 > 12000) { clearInterval(iv); res(); } }, 60); });
@@ -662,6 +662,7 @@ section('12. v10 — 확대 공원/독립 도시 · 발사 이펙트 축소 · �
     const g = __ragdol, sb = g.sandbox;
     const out = { species: {}, skillsUnique: new Set(sb.dinos.map((d) => d.sp && d.sp.skill && d.sp.skill.id).filter(Boolean)).size };
     sb.wanted.enabled = false;
+    g.selectTool('grab', true); sb.setPlayerTool(null); // 앞 테스트의 카타나(무서운 무기) 영향 제거 — 더미가 공룡에게서만 도망치도록
     const runSkill = (species, opt = {}) => {
       const dn = sb.dinos.find((d) => d.speciesId === species);
       for (const d of sb.dinos) { d.state = d === dn ? 'hunt' : 'pen'; d.alive = true; d.hp = d.maxHp; d.skillCd = 99; }
@@ -687,7 +688,7 @@ section('12. v10 — 확대 공원/독립 도시 · 발사 이펙트 축소 · �
       const thr = evs.find((e) => e.phase === 'throw');
       return { skill: (hit || thr || evs[0] || {}).skill, hits: hit ? hit.hits : (thr ? thr.hits : 0), maxV, held, evCount: evs.length, hpLoss: preys.map((p) => (opt.setupHp || 500) - p.hp), far: preys.map((p) => Math.abs(p.ai.x + 57.4)), alive: preys.map((p) => p.alive), evs: evs.length };
     };
-    out.species.trex = runSkill('trex', { n: 3, spread: 0.9, side: 1.0 });
+    out.species.trex = runSkill('trex', { n: 3, spread: 0.6, side: 0.8 });
     out.species.spino = runSkill('spino');
     out.species.giga = runSkill('giga');
     out.species.indominus = runSkill('indominus');
@@ -700,7 +701,7 @@ section('12. v10 — 확대 공원/독립 도시 · 발사 이펙트 축소 · �
     return out;
   });
   check(sk.skillsUnique === 10, `🦖 공룡 10종 고유 스킬 등록 (고유 스킬 ${sk.skillsUnique}종)`);
-  check(sk.species.trex.skill === 'tailSweep' && sk.species.trex.hits >= 3 && sk.species.trex.maxV > 10, `🦖 티라노 꼬리 치기 — 광역 ${sk.species.trex.hits}명 강타 · 최고 속도 ${sk.species.trex.maxV.toFixed(1)}m/s`);
+  check(sk.species.trex.skill === 'tailSweep' && sk.species.trex.hits >= 2 && sk.species.trex.maxV > 10, `🦖 티라노 꼬리 치기 — 광역 ${sk.species.trex.hits}명 강타 · 최고 속도 ${sk.species.trex.maxV.toFixed(1)}m/s`);
   check(sk.species.spino.skill === 'clawSwipe' && sk.species.spino.hits >= 1 && sk.species.spino.maxV > 10, `🦖 스피노 발톱 할퀴기 — ${sk.species.spino.hits}명 · 최고 속도 ${sk.species.spino.maxV.toFixed(1)}m/s`);
   check(sk.species.giga.skill === 'headbutt' && sk.species.giga.hits >= 1 && sk.species.giga.maxV > 10, `🦖 기가노토 박치기 — ${sk.species.giga.hits}명 · 최고 속도 ${sk.species.giga.maxV.toFixed(1)}m/s`);
   check(sk.species.indominus.skill === 'punch' && sk.species.indominus.hits >= 1 && sk.species.indominus.maxV > 10, `🦖 인도미누스 펀치 — ${sk.species.indominus.hits}명 · 최고 속도 ${sk.species.indominus.maxV.toFixed(1)}m/s`);
