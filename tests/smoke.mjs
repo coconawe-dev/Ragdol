@@ -1,7 +1,7 @@
 // RAGDOL 스모크 테스트 — DOM/WebGL 없이 공원 시뮬레이션·AI·부상·무기 17종·재해·경제·세이브를 검증한다.
 // 실행: node tests/smoke.mjs
 import {
-  WEAPONS, WEAPON_BY_ID, WEAPON_IDS, FREE_WEAPONS, SKINS, SKIN_IDS, FREE_SKINS, STAGES, STAGE_IDS, DISASTERS, DISASTER_IDS,
+  WEAPONS, WEAPON_BY_ID, WEAPON_IDS, WEAPON_CATS, FREE_WEAPONS, SKINS, SKIN_IDS, FREE_SKINS, STAGES, STAGE_IDS, DISASTERS, DISASTER_IDS,
   SAVE_KEY, SAVE_VERSION, START_COINS, PART_HP, PART_ORDER, PART_LABEL, INJURY, COMBO_WINDOW, PLAYER, DEFAULT_STAGE,
   defaultSave, sanitizeSave, saveToString, buyWeapon, buySkin, selectSkin, selectStage,
   equipWeapon, unequipWeapon, defaultEquipped, SLOT_COUNT, RANGED_WEAPONS,
@@ -33,13 +33,13 @@ const hitPart = (sb, dm, part, damage, opts = {}) => {
   const n = dm.rd.node(nodeName);
   return sb.applyHit(dm, {
     point: { x: n.x, y: n.y, z: n.z }, dir: { x: 0, y: 0.05, z: 1 }, damage, impulse: opts.impulse ?? 2, up: opts.up ?? 0,
-    radius: 0.3, source: opts.source || 'test', noCrit: opts.noCrit !== false, part,
+    radius: 0.3, source: opts.source || 'test', noCrit: opts.noCrit !== false, part, dismember: opts.dismember || undefined,
   });
 };
 
 // ── 1. 설정 무결성 ──────────────────────────────────────────
 section('1. 설정 무결성');
-check(WEAPONS.length === 19 && new Set(WEAPON_IDS).size === WEAPONS.length, `도구 19종(기존 17 + 돌격소총 + 저격총), ID 중복 없음`);
+check(WEAPONS.length === 29 && new Set(WEAPON_IDS).size === WEAPONS.length, `도구 29종(v7 19종 + v8 신규 10종), ID 중복 없음`);
 check(WEAPON_IDS.every((id) => WEAPON_BY_ID[id].emoji && WEAPON_BY_ID[id].name && WEAPON_BY_ID[id].desc && WEAPON_BY_ID[id].cooldown >= 0), '모든 도구에 이모지·이름·설명·쿨다운 존재');
 const requiredKinds = ['grab', 'instant', 'beam', 'projectile', 'place', 'sky', 'heal'];
 check(requiredKinds.every((k) => WEAPONS.some((w) => w.kind === k)), '7가지 도구 방식(grab/instant/beam/projectile/place/sky/heal) 모두 존재');
@@ -52,7 +52,7 @@ check(WEAPON_BY_ID.ar && WEAPON_BY_ID.ar.auto === true && WEAPON_BY_ID.ar.cooldo
   `🪖 돌격소총(AR) 추가 — 풀오토 cooldown ${WEAPON_BY_ID.ar?.cooldown}s · 가격 ${WEAPON_BY_ID.ar?.price} (샷건 ${WEAPON_BY_ID.gun.price} ~ 레일건 ${WEAPON_BY_ID.railgun.price} 사이)`);
 check(WEAPON_BY_ID.ar.spread > WEAPON_BY_ID.ar.adsSpread && WEAPON_BY_ID.gun.adsSpread < WEAPON_BY_ID.gun.spread && WEAPON_BY_ID.railgun.ads && WEAPON_BY_ID.railgun.ads.fov < 40,
   `🎯 조준(ADS) 설정: AR ${WEAPON_BY_ID.ar.spread}→${WEAPON_BY_ID.ar.adsSpread} · 샷건 ${WEAPON_BY_ID.gun.spread}→${WEAPON_BY_ID.gun.adsSpread} · 레일건 FOV ${WEAPON_BY_ID.railgun.ads.fov}`);
-check(RANGED_WEAPONS.join() === 'gun,ar,railgun,sniper', `조준 지원 원거리 무기: ${RANGED_WEAPONS.join(', ')}`);
+check(RANGED_WEAPONS.join() === 'gun,ar,railgun,sniper,smg,minigun', `조준 지원 원거리 무기: ${RANGED_WEAPONS.join(', ')}`);
 check(WEAPON_BY_ID.medkit && WEAPON_BY_ID.medkit.kind === 'heal' && WEAPON_BY_ID.medkit.price === 0, '🩹 구급상자 무료 도구');
 check(SKIN_IDS.length === 4 && ['crash', 'wood', 'gold', 'robot'].every((s) => SKINS[s]), '더미 스킨 4종(크래시·나무·골드·로봇)');
 check(STAGE_IDS.length === 4 && STAGE_IDS[0] === 'park' && DEFAULT_STAGE === 'park', '스테이지 4곳 · 기본 맵은 공원');
@@ -302,9 +302,9 @@ section('6. 부위별 부상 상태 · 절뚝임 · 기어가기 · 팔 축늘�
   check(dm.partState.armR === 'fractured', `오른팔 누적 34 → 골절 (${dm.partState.armR})`);
   check(ev.some((e) => e.type === 'injury' && e.part === 'armR' && e.state === 'fractured'), '골절 injury 이벤트 발생');
   check(ev.some((e) => e.type === 'say' && e.kind === 'arm'), '골절 시 말풍선("내 팔!" 등) 이벤트');
-  // 파손(분리)
+  // v8: 부위 내구도 초과 — 일반 피해로는 자동 분리되지 않고 '골절'까지만 유지된다
   hitPart(sb, dm, 'armR', 20, { impulse: 1 });
-  check(dm.partState.armR === 'destroyed' && dm.rd.broken.armR === true, `오른팔 내구도 초과 → 파손·분리 (${dm.partState.armR})`);
+  check(dm.partState.armR === 'fractured' && dm.rd.broken.armR !== true, `오른팔 내구도 초과(일반 피해) → 골절까지만 · 자동 분리 없음 (${dm.partState.armR}, broken=${!!dm.rd.broken.armR})`);
 
   // 한쪽 다리 골절 → 절뚝이며 걷기
   const sb2 = new Sandbox({ seed: 31 });
@@ -354,13 +354,18 @@ section('6. 부위별 부상 상태 · 절뚝임 · 기어가기 · 팔 축늘�
   const woke = stepUntil(sb3, () => d3.rd.state === 'kin' || d3.rd.state === 'stand', 7);
   check(woke && d3.alive && d3.faint === 0 && d3.hp > 0, '기절 시간이 지나면 스스로 깨어나 일어남');
 
-  // 머리 파손 → 즉시 KO
+  // v8: 머리 내구도 초과(일반 피해) → 골절까지만, 잘리지 않고 살아 있음
   const sb4 = new Sandbox({ seed: 43, autoRespawn: false });
   run(sb4, 0.8);
   const d4 = sb4.dummies[0];
   hitPart(sb4, d4, 'head', 45, { impulse: 2, noCrit: true });
-  check(d4.partState.head === 'destroyed' && d4.rd.broken.head === true, '머리 내구도 초과 → 머리 분리');
-  check(!d4.alive && d4.hp === 0, '머리가 떨어지면 즉시 KO');
+  check(d4.partState.head === 'fractured' && d4.rd.broken.head !== true && d4.alive, `머리 내구도 초과(일반 피해) → 골절까지만 · 분리 안 됨 (alive=${d4.alive}, state=${d4.partState.head})`);
+  // 절단 전용 무기(dismember)로 베어낸 머리만 분리 + 즉시 KO
+  const sb4b = new Sandbox({ seed: 44, autoRespawn: false });
+  run(sb4b, 0.8);
+  const d4b = sb4b.dummies[0];
+  const r4b = hitPart(sb4b, d4b, 'head', 20, { impulse: 8, dismember: true, source: 'chainsaw' });
+  check(r4b.broke === 'head' && d4b.rd.broken.head === true && !d4b.alive && d4b.partState.head === 'destroyed', '전기톱(dismember)으로 머리를 베면 → 머리 분리 + 즉시 KO');
 }
 
 // ── 7. 무기 17종 동작 ────────────────────────────────────────
@@ -399,7 +404,7 @@ section('7. 무기 17종 동작 + KO 가능');
       check(!s._bh && (hp0 - dm.hp > 10), `🌀 블랙홀 방출 폭발 데미지 ${(hp0 - dm.hp).toFixed(1)}`);
     } else if (id === 'freeze') {
       const res = s.useWeapon(id, aim);
-      check(res.shatter === true && (dm.frozen || !dm.alive || dm.rd.broken.armL) && hp0 - dm.hp > 20, `🧊 냉동 → 산산조각 (데미지 ${(hp0 - dm.hp).toFixed(1)}, broken ${Object.keys(dm.rd.broken).length})`);
+      check(res.shatter === true && hp0 - dm.hp > 20 && Object.keys(dm.rd.broken).length === 0, `🧊 냉동 → 산산조각 보너스 데미지 (데미지 ${(hp0 - dm.hp).toFixed(1)}, 자동 분리 ${Object.keys(dm.rd.broken).length}개)`);
     } else if (id === 'flame') {
       const res = s.useWeapon(id, aim);
       const afterSpray = dm.hp;
@@ -551,7 +556,7 @@ section('8. 상태이상 (전기 경련 · 냉동 강체 · 화염 · 냉동 산
   check(Math.abs(d2.rd.node('head').y - before) < 0.06, '냉동 중 자세 고정(강체)');
   const hpF = d2.hp;
   const sh = s2.applyHit(d2, { point: aimChest(d2), dir: { x: 0, y: 0, z: -1 }, damage: 11, impulse: 11, up: 3, source: 'punch' });
-  check(sh.shatter === true && d2.hp < hpF - 20 && Object.keys(d2.rd.broken).length >= 2, `얼음 타격 → 산산조각 보너스 데미지 ${(hpF - d2.hp).toFixed(1)} · 부위 분리 ${Object.keys(d2.rd.broken).length}`);
+  check(sh.shatter === true && d2.hp < hpF - 20 && Object.keys(d2.rd.broken).length === 0, `얼음 타격 → 산산조각 보너스 데미지 ${(hpF - d2.hp).toFixed(1)} · 자동 분리 없음(broken ${Object.keys(d2.rd.broken).length})`);
   // 화염 도트
   const s3 = new Sandbox({ seed: 5, autoRespawn: false });
   run(s3, 0.4);
@@ -645,9 +650,9 @@ section('11. 🩹 구급상자 · 전체 부활');
   const sb = new Sandbox({ seed: 47, autoRespawn: false });
   run(sb, 0.8);
   const dm = sb.dummies[0];
-  // 다치게 + 팔 분리 + 기절 상태 만들기
-  hitPart(sb, dm, 'armL', 45, { impulse: 3 });
-  hitPart(sb, dm, 'legL', 30, { impulse: 1 });
+  // 다치게 + (절단 무기로) 팔 분리 + 다리 타박 상태 만들기
+  hitPart(sb, dm, 'armL', 20, { impulse: 3, dismember: true, source: 'katana' });
+  hitPart(sb, dm, 'legL', 20, { impulse: 1 });
   dm.hp = 40;
   check(!dm.alive || (dm.partState.armL === 'destroyed' && dm.partState.legL === 'bruised'), '더미가 팔 분리·다리 타박 상태');
   sb.player.x = dm.ai.x; sb.player.z = dm.ai.z - 1.6;
@@ -1154,6 +1159,104 @@ section('21. 🦖 우리 문 열기 → 공룡 탈출/포식 · 보안요원 열
   sb.resetAll({ drop: true });
   check(sb.gates.every((g) => !g.open && g.obstacle.enabled !== false) && sb.gates.filter((g) => g.locked).length === 2 && sb.dinos.every((d) => d.state === 'pen') && sb.keys === 0 && sb.keyDrops.length === 0 && sb.wanted.star === 0,
     '🔄 리셋 → 공룡 전원 우리 복귀 · 게이트 10개 닫힘 · 잠긴 우리 재잠금 · 열쇠·지명수배 초기화');
+}
+
+// ── 20. v8 신규 무기 10종 — 설정·상점 구매·장착·발사/타격·KO 시 몸 분리 없음 ──
+section('20. v8 신규 무기 10종 (전기톱·도끼·광선검·철퇴·기관단총·미니건·유탄·플라즈마·공중폭격·C4)');
+{
+  const NEW = ['chainsaw', 'axe', 'lightsaber', 'mace', 'smg', 'minigun', 'glauncher', 'plasma', 'airstrike', 'c4'];
+  check(NEW.every((id) => WEAPON_BY_ID[id] && WEAPON_IDS.includes(id)), `신규 무기 10종 모두 WEAPONS 에 등록: ${NEW.join(', ')}`);
+  check(NEW.every((id) => WEAPON_BY_ID[id].price > 0 && WEAPON_BY_ID[id].name && WEAPON_BY_ID[id].emoji && WEAPON_BY_ID[id].desc && WEAPON_BY_ID[id].cat), '신규 무기 10종 모두 가격>0 · 이름·이모지·설명·상점 카테고리 보유');
+  check(['chainsaw', 'axe', 'lightsaber'].every((id) => WEAPON_BY_ID[id].dismember === true) && !WEAPON_BY_ID.mace.dismember && !WEAPON_BY_ID.smg.dismember && !WEAPON_BY_ID.minigun.dismember && !WEAPON_BY_ID.c4.dismember,
+    '절단(dismember)은 전기톱·양손 도끼·광선검 3종만 · 철퇴·총기·폭발물은 절단 없음');
+  check(WEAPON_BY_ID.chainsaw.grind === true && WEAPON_BY_ID.chainsaw.kind === 'instant' && WEAPON_BY_ID.chainsaw.cooldown <= 0.15, `🪚 전기톱: 지속 갈아대기(cooldown ${WEAPON_BY_ID.chainsaw.cooldown}s)`);
+  check(WEAPON_BY_ID.smg.auto && WEAPON_BY_ID.smg.hitscan && WEAPON_BY_ID.smg.cooldown <= 0.08 && WEAPON_BY_ID.smg.impulse < 18, `💢 기관단총: 초고속 연사·약한 반동(impulse ${WEAPON_BY_ID.smg.impulse} < 넘어짐 18) → 움찔 위주`);
+  check(WEAPON_BY_ID.minigun.auto && WEAPON_BY_ID.minigun.spin === true && WEAPON_BY_ID.minigun.cooldown <= 0.04 && WEAPON_BY_ID.minigun.cooldown < WEAPON_BY_ID.smg.cooldown, `🛞 미니건: 6총열 회전(spin)·최속 연사(cooldown ${WEAPON_BY_ID.minigun.cooldown}s)`);
+  check(WEAPON_BY_ID.glauncher.kind === 'projectile' && WEAPON_BY_ID.glauncher.bounces >= 1 && WEAPON_BY_ID.glauncher.fuse > 0.5, `🎳 유탄발사기: 포물선 발사 → ${WEAPON_BY_ID.glauncher.bounces}회 바운드 후 폭발(fuse ${WEAPON_BY_ID.glauncher.fuse}s)`);
+  check(WEAPON_BY_ID.plasma.kind === 'projectile' && WEAPON_BY_ID.plasma.speed >= 30 && WEAPON_BY_ID.plasma.radius >= 3, `🔮 플라즈마 캐논: 발광 구체(speed ${WEAPON_BY_ID.plasma.speed}m/s) → 광역(${WEAPON_BY_ID.plasma.radius}m) 폭발`);
+  check(WEAPON_BY_ID.airstrike.kind === 'sky' && WEAPON_BY_ID.airstrike.strikes >= 4 && WEAPON_BY_ID.airstrike.interval > 0, `🛩️ 공중 폭격: 신호탄 → ${WEAPON_BY_ID.airstrike.strikes}연발 연속 폭격`);
+  check(WEAPON_BY_ID.c4.kind === 'place' && WEAPON_BY_ID.c4.max >= 5 && WEAPON_BY_ID.c4.damage >= 100, `📟 C4: 최대 ${WEAPON_BY_ID.c4.max}개 설치 → 일괄 대폭발(damage ${WEAPON_BY_ID.c4.damage})`);
+  check(WEAPON_CATS.length === 4 && WEAPON_CATS.every((c) => WEAPONS.some((w) => w.cat === c.id)) && WEAPONS.every((w) => WEAPON_CATS.some((c) => c.id === w.cat)), '상점 카테고리 4종에 모든 무기 분류');
+
+  // 상점 구매 → equipWeapon → 4칸 장착
+  const sv = defaultSave(); sv.coins = 99999;
+  const bought = NEW.filter((id) => buyWeapon(sv, id).ok);
+  check(bought.length === 10, `상점 구매 10종 모두 성공 (보유 ${sv.unlocked.length}종)`);
+  const eq = equipWeapon(sv, 'minigun', 0);
+  check(eq.ok && sv.equipped[0] === 'minigun' && sv.equipped.length === SLOT_COUNT, '신규 무기 장착(미니건 → 1번 칸) · 4칸 인벤토리 유지');
+  const sv2 = W2 => W2;
+  void sv2;
+  // 두 계열 무기는 각각 발사·타격이 정상 동작하고 더미 HP를 깎는다
+  for (const id of ['chainsaw', 'axe', 'lightsaber', 'mace']) {
+    const sb = new Sandbox({ seed: 61, autoRespawn: false });
+    run(sb, 0.6);
+    const dm = sb.dummies[0]; dm.ai.state = 'idle'; dm.ai.waitT = 9; dm.ai.fleeT = 0; dm.grace = 99;
+    placeNear(sb, dm, 1.5);
+    const n = dm.rd.node('chest');
+    const before = dm.hp;
+    const res = sb.useWeapon(id, { x: n.x, y: n.y, z: n.z });
+    const w = WEAPON_BY_ID[id];
+    check(res.dealt > 0 && dm.hp < before, `${w.emoji} ${w.name}: 근접 타격 성공 (데미지 ${(before - dm.hp).toFixed(1)}, ${res.hits}명)`);
+    if (id === 'chainsaw' || id === 'axe' || id === 'lightsaber') {
+      const hitRes = res.results && res.results[0] && res.results[0].res;
+      const cut = !!(hitRes && hitRes.broke);
+      check(Object.keys(dm.rd.broken).length >= 1 && cut, `${w.emoji} ${w.name}: 맞은 부위 절단 발생 (broken: ${Object.keys(dm.rd.broken).join(',') || '없음'})`);
+    } else {
+      check(Object.keys(dm.rd.broken).length === 0, `${w.emoji} ${w.name}: 절단 없음 · 일반 피해(넉백 ${w.impulse})`);
+    }
+  }
+  for (const id of ['smg', 'minigun']) {
+    const sb = new Sandbox({ seed: 62, autoRespawn: false });
+    run(sb, 0.6);
+    const dm = sb.dummies[0]; dm.ai.state = 'idle'; dm.ai.waitT = 9; dm.ai.fleeT = 0; dm.grace = 99;
+    placeNear(sb, dm, 4.0);
+    const n = dm.rd.node('chest');
+    const before = dm.hp; const wasKin = dm.rd.state;
+    const res = sb.useWeapon(id, { x: n.x, y: n.y, z: n.z });
+    const w = WEAPON_BY_ID[id];
+    check(res.hits >= 1 && dm.hp < before, `${w.emoji} ${w.name}: 히트스캔 명중 (데미지 ${(before - dm.hp).toFixed(1)})`);
+    check(dm.rd.state === wasKin && dm.alive && Object.keys(dm.rd.broken).length === 0, `${w.emoji} ${w.name}: 약한 반동 → 넘어지지 않고 움찔(kin 유지) · 분리 없음 (${dm.rd.state})`);
+  }
+  for (const id of ['glauncher', 'plasma', 'airstrike', 'c4']) {
+    const sb = new Sandbox({ seed: 63, autoRespawn: false });
+    run(sb, 0.6);
+    const dm = sb.dummies[0]; dm.ai.state = 'idle'; dm.ai.waitT = 9; dm.ai.fleeT = 0; dm.grace = 99;
+    dm.hp = Math.max(dm.hp, 200);
+    const n = dm.rd.center();
+    placeNear(sb, dm, 3.0);
+    const before = dm.hp;
+    const res = sb.useWeapon(id, { x: n.x, y: 0.5, z: n.z });
+    const w = WEAPON_BY_ID[id];
+    check(res.dealt > 0 && res.hits >= 1 && dm.hp < before, `${w.emoji} ${w.name}: 폭발 명중 (데미지 ${(before - dm.hp).toFixed(1)}, ${res.hits}명)`);
+    check(Object.keys(dm.rd.broken).length === 0, `${w.emoji} ${w.name}: 강한 폭발에도 몸 분리 0개 (broken ${Object.keys(dm.rd.broken).length})`);
+  }
+  // 🚫 v8 요청: 강한 충격·폭발·해머·총격으로 KO 되어도 몸·팔다리가 자동 분리되지 않고 온전한 한 덩어리
+  {
+    const sb = new Sandbox({ seed: 71, autoRespawn: false });
+    run(sb, 0.6);
+    const dm = sb.dummies[0]; dm.ai.state = 'idle'; dm.ai.waitT = 9; dm.ai.fleeT = 0; dm.grace = 99;
+    dm.hp = 30;
+    sb.explode({ x: dm.rd.center().x, y: 0.6, z: dm.rd.center().z, radius: 4, damage: 120, impulse: 48, source: 'c4' });
+    check(!dm.alive && dm.hp === 0 && Object.keys(dm.rd.broken).length === 0 && dm.rd.constraints.every((c) => c.enabled), '💥 대폭발 KO → 분리된 파츠 0개 · 모든 관절 연결 유지(온전한 래그돌)');
+    const sb2 = new Sandbox({ seed: 72, autoRespawn: false });
+    run(sb2, 0.6);
+    const dm2 = sb2.dummies[0]; dm2.ai.state = 'idle'; dm2.ai.waitT = 9; dm2.ai.fleeT = 0; dm2.grace = 99;
+    for (let i = 0; i < 30 && dm2.alive; i++) hitPart(sb2, dm2, 'body', 12, { impulse: 30, up: 12, source: 'hammer' });
+    check(!dm2.alive && Object.keys(dm2.rd.broken).length === 0, `🔨 해머로 내려쳐 KO → 분리 0개 (broken ${Object.keys(dm2.rd.broken).length})`);
+    const sb3 = new Sandbox({ seed: 73, autoRespawn: false });
+    run(sb3, 0.6);
+    const dm3 = sb3.dummies[0]; dm3.ai.state = 'idle'; dm3.ai.waitT = 9; dm3.ai.fleeT = 0; dm3.grace = 99;
+    let guard = 0;
+    while (dm3.alive && guard++ < 200) { const n = dm3.rd.node('head'); sb3.applyHit(dm3, { point: { x: n.x, y: n.y, z: n.z }, dir: { x: 0, y: 0.05, z: 1 }, damage: 10, impulse: 4, radius: 0.4, source: 'smg', noCrit: true, part: 'head' }); }
+    check(!dm3.alive && Object.keys(dm3.rd.broken).length === 0, `💢 총격 연사로 머리를 맞아 KO → 분리 0개 (${guard}발, broken ${Object.keys(dm3.rd.broken).length})`);
+    // 절단 무기로 이미 잘린 부위는 유지
+    const sb4 = new Sandbox({ seed: 74, autoRespawn: false });
+    run(sb4, 0.6);
+    const dm4 = sb4.dummies[0]; dm4.ai.state = 'idle'; dm4.ai.waitT = 9; dm4.ai.fleeT = 0; dm4.grace = 99;
+    hitPart(sb4, dm4, 'armL', 20, { impulse: 4, dismember: true, source: 'katana' });
+    for (let i = 0; i < 30 && dm4.alive; i++) hitPart(sb4, dm4, 'body', 20, { impulse: 30, source: 'hammer' });
+    check(!dm4.alive && dm4.rd.broken.armL === true && Object.keys(dm4.rd.broken).length === 1, '절단으로 이미 베어낸 팔 1개만 유지 · 나머지 몸은 온전히 쓰러짐');
+  }
 }
 
 console.log(`\n결과: ${pass} 통과 / ${fail} 실패`);

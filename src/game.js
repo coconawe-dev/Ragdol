@@ -4,15 +4,15 @@ import {
   WEAPON_BY_ID, WEAPON_IDS, SKINS, STAGES, SAVE_KEY, sanitizeSave, saveToString,
   buyWeapon, buySkin, selectSkin, selectStage, comboMult, PART_LABEL, PLAYER, DISASTERS,
   equipWeapon, unequipWeapon, isRangedWeapon, SLOT_COUNT, CAMERA_PITCH, DINO_SPECIES,
-} from './config.js?v=7';
-import { Sandbox } from './combat.js?v=7';
-import { Ragdoll, clamp, lerp } from './physics.js?v=7';
-import { AudioEngine } from './audio.js?v=7';
-import { Vfx, makeLightningPoints } from './effects.js?v=7';
-import { DummyView, ViewModel, HandTool, LionView, DinoView, HeliView } from './models.js?v=7';
-import { buildStage } from './stages.js?v=7';
-import { writeHumanPose, lerpAngle } from './humanoid.js?v=7';
-import { Party, normalizeRoomCode, isValidRoomCode } from './party.js?v=7';
+} from './config.js?v=8';
+import { Sandbox } from './combat.js?v=8';
+import { Ragdoll, clamp, lerp } from './physics.js?v=8';
+import { AudioEngine } from './audio.js?v=8';
+import { Vfx, makeLightningPoints } from './effects.js?v=8';
+import { DummyView, ViewModel, HandTool, LionView, DinoView, HeliView } from './models.js?v=8';
+import { buildStage, buildStageEnvironment } from './stages.js?v=8';
+import { writeHumanPose, lerpAngle } from './humanoid.js?v=8';
+import { Party, normalizeRoomCode, isValidRoomCode } from './party.js?v=8';
 
 const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3();
 const _camEuler = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -50,27 +50,38 @@ export class Game {
     renderer.shadowMap.enabled = !this.qaNoShadow;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.04;
+    renderer.toneMappingExposure = 1.02;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer = renderer;
+    this.maxAniso = Math.min(16, renderer.capabilities.getMaxAnisotropy() || 1);
+    this.pmrem = new THREE.PMREMGenerator(renderer);
+    this._envRT = null;
+    this.scene = new THREE.Scene();
 
     // ── 씬/카메라 ──
-    this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(62, 1, 0.08, 430);
     this.scene.add(this.camera);
     this.baseFov = 62;
     this._pv = new THREE.Vector3();
 
-    // ── 조명 ──
+    // ── 조명 (따뜻한 주 태양광 + 시원한 하늘/잔디 Hemisphere + 은은한 역광 rim) ──
     this.hemi = new THREE.HemisphereLight(0xffffff, 0x9fb4c8, 0.9);
     this.scene.add(this.hemi);
     this.sun = new THREE.DirectionalLight(0xfff4e0, 2.4);
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(2048, 2048); // 그림자 해상도 2배 — 계단·줄무늬 감소
+    // 그림자 해상도: 아이패드(넓은 화면)=4096, 아이폰(작은 화면)=2048, 데스크톱=4096 (과도한 메모리 방지)
+    const touchDev = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+    const smallScreen = Math.min(window.innerWidth || 1000, window.innerHeight || 700) < 600;
+    const shadowRes = this.qaNoShadow ? 1024 : (touchDev && smallScreen ? 2048 : 4096);
+    this.sun.shadow.mapSize.set(shadowRes, shadowRes);
     this.sun.shadow.camera.left = -8; this.sun.shadow.camera.right = 8;
     this.sun.shadow.camera.top = 9; this.sun.shadow.camera.bottom = -6;
     this.sun.shadow.camera.near = 0.5; this.sun.shadow.camera.far = 60;
-    this.sun.shadow.bias = -0.00035; this.sun.shadow.normalBias = 0.028;
+    this.sun.shadow.bias = -0.00025; this.sun.shadow.normalBias = 0.02;
     this.scene.add(this.sun); this.scene.add(this.sun.target);
+    // 은은한 역광 (rim) — 더미·공룡·건물·플레이어 실루엣에 하늘빛 테두리
+    this.rim = new THREE.DirectionalLight(0xbfe4ff, 0.55);
+    this.scene.add(this.rim); this.scene.add(this.rim.target);
     this.fill = new THREE.PointLight(0x9ad8ff, 0, 30, 1.6);
     this.scene.add(this.fill);
     this._sunBase = new THREE.Vector3(14, 24, 12);
@@ -94,6 +105,7 @@ export class Game {
     this.viewMode = 'third';
 
     this.stage = null; this.stageInfo = null;
+    this.weaponDefs = WEAPON_BY_ID; // 무기 정의 참조 (QA·디버그에서 현재 도구의 실제 수치 확인용)
     this.tool = null;
     this.slot = 0;
     this.ads = false; this.adsT = 0; this._adsMousePid = null;
@@ -101,6 +113,8 @@ export class Game {
     this.pendingStrikes = [];
     this.projectiles = [];
     this.dynamites = [];
+    this.c4s = [];
+    this.flares = [];
     this.meteors = [];
     this.pendingMeteorsVisual = [];
     this.stuck = [];
@@ -172,6 +186,14 @@ export class Game {
           }
         });
         this.stageInfo?.retexture?.();
+        // PMREM 환경맵도 컨텍스트 복구 후 다시 생성 (예전 GPU 텍스처는 사라졌다)
+        try {
+          if (this._envRT) { this._envRT.dispose(); this._envRT = null; }
+          this._envRT = buildStageEnvironment(this.pmrem, this.sandbox.stage.id);
+          this.scene.environment = this._envRT ? this._envRT.texture : null;
+          this.scene.environmentIntensity = this.stageInfo?.envIntensity ?? 0.3;
+          this._applyAnisotropy(this.stage.group);
+        } catch { /* ignore */ }
         this.sun.shadow.needsUpdate = true;
       } catch (err) { console.warn('context restore', err); }
     }, false);
@@ -204,18 +226,45 @@ export class Game {
     this._sunBase.set(inf.sunPos[0], inf.sunPos[1], inf.sunPos[2]);
     if (inf.fill) { this.fill.color.setHex(inf.fill[0]); this.fill.intensity = inf.fill[1]; this.fill.position.set(inf.fill[2][0], inf.fill[2][1], inf.fill[2][2]); }
     else { this.fill.intensity = 0; }
+    // 역광(rim) — 태양 반대쪽에서 시원한 하늘빛으로 실루엣을 살린다
+    this.rim.color.setHex(inf.rimColor ?? 0xbfe4ff); this.rim.intensity = inf.rimIntensity ?? 0.55;
     const ss = inf.shadowSize ?? 8;
     this.sun.shadow.camera.left = -ss; this.sun.shadow.camera.right = ss;
     this.sun.shadow.camera.top = ss; this.sun.shadow.camera.bottom = -ss * 0.75;
     this.sun.shadow.camera.updateProjectionMatrix();
     this.scene.background = new THREE.Color(inf.bg);
     this.scene.fog = inf.fog ? new THREE.Fog(inf.fog[0], inf.fog[1], inf.fog[2]) : null;
+    // PMREM 절차적 환경맵 (하늘·태양·지평선·지면을 담은 IBL) — 금속·유리·물·도로에 실제 하늘빛 반사
+    try {
+      if (this._envRT) { this._envRT.dispose(); this._envRT = null; }
+      this._envRT = buildStageEnvironment(this.pmrem, id);
+      this.scene.environment = this._envRT ? this._envRT.texture : null;
+      this.scene.environmentIntensity = inf.envIntensity ?? 0.55;
+    } catch (err) { console.warn('env', err); this.scene.environment = null; }
+    // 모든 텍스처에 최대 이방성 필터링(최대 16) — 도로·잔디·건물 원근 질감 선명하게
+    this._applyAnisotropy(this.stage.group);
     this.vfx.floorY = 0;
     this.vfx.clearAll();
     this.cam.zoomMul = 1;
     this.syncLionViews();
     this.syncStageExtras();
     this.warmup();
+  }
+  _applyAnisotropy(root) {
+    try {
+      const seen = new Set();
+      root.traverse((o) => {
+        if (!o.material) return;
+        const mats = Array.isArray(o.material) ? o.material : [o.material];
+        for (const m of mats) {
+          if (!m || seen.has(m)) continue; seen.add(m);
+          for (const k of ['map', 'bumpMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'normalMap']) {
+            const t = m[k];
+            if (t && t.isTexture && t.anisotropy !== this.maxAniso) { t.anisotropy = this.maxAniso; t.needsUpdate = true; }
+          }
+        }
+      });
+    } catch { /* ignore */ }
   }
 
   // 공룡·헬기·열쇠 드롭 3D 뷰를 시뮬레이션 상태에 맞춘다 (스테이지 전환·리셋 때 호출)
@@ -326,6 +375,11 @@ export class Game {
     this.projectiles.length = 0;
     for (const d of this.dynamites) this.removeObj(d.mesh);
     this.dynamites.length = 0;
+    for (const d of this.c4s) this.removeObj(d.mesh);
+    this.c4s.length = 0;
+    for (const f of this.flares) this.removeObj(f.mesh);
+    this.flares.length = 0;
+    this.spinT = 0;
     for (const m of this.meteors) this.removeObj(m.mesh);
     this.meteors.length = 0;
     this.pendingMeteorsVisual.length = 0;
@@ -378,7 +432,9 @@ export class Game {
     const w = this.canvas.clientWidth || window.innerWidth;
     const h = this.canvas.clientHeight || window.innerHeight;
     const touch = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
-    const dpr = Math.max(0.5, Math.min(window.devicePixelRatio || 1, touch ? 2.0 : 2.25) * this.renderScale);
+    // v8 화질 업그레이드: 픽셀 비율 상한 상향 (터치 2.5 · 데스크톱 3) — 과부하는 적응형 renderScale 이 자동으로 낮춤
+    const dprCap = touch ? 2.5 : 3;
+    const dpr = Math.max(0.5, Math.min(window.devicePixelRatio || 1, dprCap) * this.renderScale);
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / Math.max(1, h);
@@ -870,6 +926,9 @@ export class Game {
     this.tool = id;
     this.handTool.setTool(id);
     this.viewModel.setTool(id);
+    // 광선검을 장착하면 부드러운 저역 험(루프)이 은은하게 흐르고, 다른 도구로 바꾸면 즉시 꺼진다
+    this.audio.setLoop('saber', id === 'lightsaber', 0.55);
+    if (isRangedWeapon(id) === false && id !== 'lightsaber') this.audio.setLoop('chainsaw', false);
     if (!isRangedWeapon(id)) this.setAds(false); // 근접/도구로 전환하면 조준 자동 해제
     this.dirty = true;
     if (!silent) this.audio.equip();
@@ -989,11 +1048,19 @@ export class Game {
     this.attackHeld = true;
     this.playerFacing = this.camFaceYaw();
     if (this.ui && this.ui.el.attackBtn) this.ui.el.attackBtn.classList.add('holding');
+    if (w.id === 'c4' && this.c4s && this.c4s.length) {
+      // 기폭 직후 버튼을 누르고 있어도 새 C4 가 곧바로 던져지지 않게 (짧은 쿨다운 + 누름 해제)
+      this.attackHeld = false;
+      if (this.ui && this.ui.el.attackBtn) this.ui.el.attackBtn.classList.remove('holding');
+      this.cooldowns.c4 = Math.max(this.cooldowns.c4 || 0, 0.5);
+      this.detonateC4(); return;
+    }
     if (w.kind === 'grab') {
       if (!this.tryStartGrab(this.aimInfo)) this.doShove();
     } else if (w.kind === 'beam') {
       this.startBeam(w.id);
     } else {
+      if (w.id === 'chainsaw') this.audio.setLoop('chainsaw', true, 0.95);
       this.fireTool();
     }
   }
@@ -1003,11 +1070,13 @@ export class Game {
     if (this.ui && this.ui.el.attackBtn) this.ui.el.attackBtn.classList.remove('holding');
     if (this.beam) this.stopBeam();
     if (this.grab) this.endGrab(true);
+    if (this.tool === 'chainsaw') this.audio.setLoop('chainsaw', false);
   }
 
   onAttackTap(x, y) {
     const w = WEAPON_BY_ID[this.tool]; if (!w) return;
     this.playerFacing = this.camFaceYaw();
+    if (w.id === 'c4' && this.c4s && this.c4s.length) { this.cooldowns.c4 = Math.max(this.cooldowns.c4 || 0, 0.5); this.detonateC4(); return; }
     if (w.kind === 'grab') {
       if (!this.tryStartGrab(this.aimInfo)) this.doShove();
       return;
@@ -1280,20 +1349,24 @@ export class Game {
     const vm = this.handTool, vmf = this.viewModel, au = this.audio, vfx = this.vfx;
     const anim = (type, dur) => { this.playerAnim = { type, t: 0, dur }; };
     switch (w.id) {
-      case 'punch': case 'hammer': case 'bat': case 'katana': {
+      case 'punch': case 'hammer': case 'bat': case 'katana': case 'chainsaw': case 'axe': case 'lightsaber': case 'mace': {
         const type = w.id;
-        anim(type, w.id === 'punch' ? 0.26 : w.id === 'katana' ? 0.24 : w.id === 'hammer' ? 0.42 : 0.34);
-        const trig = type === 'punch' ? 'swing' : type === 'hammer' ? 'chop' : type === 'katana' ? 'slash' : 'sweep';
+        const isSlash = type === 'katana' || type === 'lightsaber';
+        const isChop = type === 'hammer' || type === 'axe' || type === 'mace';
+        const animDur = { punch: 0.26, katana: 0.24, lightsaber: 0.28, hammer: 0.42, axe: 0.52, mace: 0.56, bat: 0.34, chainsaw: 0.16 }[type] || 0.32;
+        anim(type === 'lightsaber' ? 'katana' : type === 'axe' || type === 'mace' ? 'hammer' : type, animDur);
+        const trig = type === 'punch' ? 'swing' : isChop ? 'chop' : isSlash ? 'slash' : type === 'chainsaw' ? 'grind' : 'sweep';
         vm.trigger(trig); vmf.trigger(trig);
-        const arcColor = w.id === 'katana' ? 0x9ff6ff : w.id === 'bat' ? 0xffffff : w.id === 'hammer' ? 0xffd9a0 : 0xfff0d0;
+        const arcColor = type === 'katana' ? 0x9ff6ff : type === 'lightsaber' ? 0x6feaff : type === 'bat' ? 0xffffff : type === 'hammer' ? 0xffd9a0 : type === 'axe' ? 0xffe6c0 : type === 'mace' ? 0xffc48a : type === 'chainsaw' ? 0xffd27a : 0xfff0d0;
         let spin = 1;
-        if (w.id === 'katana') { this.slashDir = -(this.slashDir || 1); spin = this.slashDir; }
-        vfx.swingArc({ x: pl.x + fwd.x * 0.55, y: 1.08 + pl.y, z: pl.z + fwd.z * 0.55 }, this.playerFacing + (w.id === 'katana' || w.id === 'bat' ? -0.45 : 0), {
-          color: arcColor, r0: w.id === 'punch' ? 0.55 : 0.8, r1: w.id === 'punch' ? 1.15 : w.id === 'hammer' ? 1.75 : 2.0,
-          dur: w.id === 'katana' ? 0.16 : 0.2, tilt: w.id === 'hammer' ? 0.95 : (w.id === 'punch' ? 0.35 : 0), spin, peak: w.id === 'katana' ? 0.95 : 0.7,
+        if (isSlash) { this.slashDir = -(this.slashDir || 1); spin = this.slashDir; }
+        const arcR1 = type === 'punch' ? 1.15 : type === 'chainsaw' ? 1.35 : type === 'hammer' ? 1.75 : type === 'axe' || type === 'mace' ? 2.05 : 2.0;
+        vfx.swingArc({ x: pl.x + fwd.x * 0.55, y: 1.08 + pl.y, z: pl.z + fwd.z * 0.55 }, this.playerFacing + (isSlash || type === 'bat' ? -0.45 : 0), {
+          color: arcColor, r0: type === 'punch' || type === 'chainsaw' ? 0.55 : 0.8, r1: arcR1,
+          dur: isSlash ? 0.16 : type === 'chainsaw' ? 0.12 : 0.2, tilt: isChop ? 0.95 : (type === 'punch' ? 0.35 : 0), spin, peak: isSlash ? 0.95 : 0.7,
         });
-        if (w.id === 'katana' && this.viewMode === 'first') vmf.playArc(0x9ff6ff, 0.18, false);
-        au.swing(w.id);
+        if (isSlash && this.viewMode === 'first') vmf.playArc(arcColor, 0.18, false);
+        if (type === 'lightsaber') this.audio.saberSwing(); else if (type === 'axe') this.audio.axeSwing(); else if (type === 'mace') this.audio.maceSwing(); else if (type === 'chainsaw') this.audio.chainsawRev(); else au.swing(w.id);
         this.pendingStrikes.push({
           t: w.contact || 0.06, fn: () => {
             let dirH = { x: Math.sin(this.playerFacing), z: Math.cos(this.playerFacing) };
@@ -1306,7 +1379,24 @@ export class Game {
             this._netAct({ k: 'melee', tool: w.id, ox: originH.x, oy: originH.y, oz: originH.z, dx: dirH.x, dz: dirH.z });
             if (hits.length) {
               this.hitstop = Math.max(this.hitstop, w.hitstop); this.fovKick = Math.max(this.fovKick, w.fov); this.addShake(w.shake * 0.5);
-              if (w.id === 'katana') this.addShake(0.12);
+              if (isSlash) this.addShake(0.12);
+            }
+            if (type === 'chainsaw') {
+              // 톱날이 맞물리는 불똥 — 바라보는 지점에 부딪힘 스파크
+              const tip = { x: pl.x + dirH.x * Math.min(w.range * 0.8, 1.9), y: 1.05 + pl.y, z: pl.z + dirH.z * Math.min(w.range * 0.8, 1.9) };
+              if (aim.point) { tip.x = aim.point.x; tip.y = aim.point.y; tip.z = aim.point.z; }
+              vfx.burst(tip, { count: hits.length ? 7 : 2, speed: 4.5, c0: [1, 0.9, 0.55], c1: [1, 0.45, 0.12], life: 0.28, size: 0.07, sizeEnd: 0.01, gravity: 8, drag: 1.6, pool: 'sparks', jitter: 0.18 });
+              if (hits.length) vfx.soft.spawn({ x: tip.x, y: tip.y, z: tip.z, vx: 0, vy: 0, vz: 0, life: 0.12, s0: 0.5, s1: 0.2, c0: [1, 0.8, 0.45], c1: [1, 0.4, 0.1], gravity: 0, drag: 0, alpha: 0.8, pool: 'soft' });
+            }
+            if (type === 'lightsaber') {
+              const tip = aim.point ? { x: aim.point.x, y: aim.point.y, z: aim.point.z } : { x: pl.x + dirH.x * 2.2, y: 1.1 + pl.y, z: pl.z + dirH.z * 2.2 };
+              vfx.lightFlash(tip, { color: 0x6feaff, intensity: hits.length ? 26 : 12, dur: 0.12, distance: 9 });
+              vfx.flash(tip, { star: true, color: 0xaef6ff, from: 0.2, to: hits.length ? 1.5 : 0.7, dur: 0.12 });
+            }
+            if (type === 'axe' || type === 'mace') {
+              const tip = aim.point ? { x: aim.point.x, y: aim.point.y, z: aim.point.z } : { x: pl.x + dirH.x * 2.2, y: 0.9 + pl.y, z: pl.z + dirH.z * 2.2 };
+              if (hits.length) vfx.ring({ x: tip.x, y: tip.y, z: tip.z }, { billboard: true, color: type === 'mace' ? 0xffc48a : 0xffe6c0, from: 0.3, to: 1.8, dur: 0.24 });
+              if (!hits.length && (aim.kind === 'ground' || aim.kind === 'obstacle' || aim.kind === 'breakable')) this.impactAtAim(aim, type === 'mace' ? 0.8 : 0.6, [0.85, 0.82, 0.78], type === 'mace');
             }
           },
         });
@@ -1403,6 +1493,81 @@ export class Game {
         if (adsOn) { this.addAdsRecoil(w); this.addShake(w.shake * 0.55); this.hitstop = Math.max(this.hitstop, w.hitstop); this.fovKick = Math.max(this.fovKick, w.fov * 0.2); }
         else { this.addShake(w.shake); this.hitstop = Math.max(this.hitstop, w.hitstop); this.fovKick = Math.max(this.fovKick, w.fov); }
         if (res.hits.length === 0) { this.impactAtAim(aim, 0.85, [1, 0.9, 0.6], false); if (aim.kind === 'breakable' || aim.kind === 'obstacle' || aim.kind === 'ground') au.bulletHit({ power: 0.5 }); }
+        break;
+      }
+      case 'smg': {
+        // 기관단총: 초고속 연사·약한 반동(플린치 위주) · 조준 시 집탄률 상승
+        const adsOn = this.adsActive;
+        if (adsOn) { anim('adsRecoil', 0.06); vm.trigger('kickback'); vmf.trigger('kickback'); }
+        else { anim('recoil', 0.085); vm.trigger('recoil'); vmf.trigger('recoil'); }
+        au.smgShot();
+        const muzzle = this.muzzleWorld(new THREE.Vector3());
+        const dir = this.aimDirFrom(muzzle, aim);
+        const spread = this.adsSpreadFor(w);
+        this._netAct({ k: 'hitscan', tool: w.id, ox: muzzle.x, oy: muzzle.y, oz: muzzle.z, dx: dir.x, dy: dir.y, dz: dir.z, spread });
+        const res = this.sandbox.hitscanShot(muzzle, dir, w, { spread });
+        for (const end of res.tracers) vfx.tracer(muzzle, end, 0xffe7ad, 0.038, 0.75);
+        vfx.flash(muzzle, { star: true, color: 0xffe2a0, from: 0.2, to: 0.8, dur: 0.05 });
+        vfx.sparks.spawn({ x: muzzle.x, y: muzzle.y, z: muzzle.z, vx: 0, vy: 0, vz: 0, life: 0.04, s0: 0.4, s1: 0.14, c0: [1, 0.86, 0.5], c1: [1, 0.5, 0.15], gravity: 0, drag: 0, pool: 'soft', alpha: 0.85 });
+        if (res.hits.length === 0 && aim.kind !== 'none') { if (Math.random() < 0.5) this.impactAtAim(aim, 0.26, [1, 0.88, 0.55], false); }
+        vmf.muzzleFlash(0.72);
+        if (adsOn) { this.addAdsRecoil(w); this.addShake(w.shake * 0.5); } else { this.addShake(w.shake); this.fovKick = Math.max(this.fovKick, w.fov); }
+        this.hitstop = Math.max(this.hitstop, w.hitstop);
+        if (res.hits.length === 0 && (aim.kind === 'breakable' || aim.kind === 'obstacle' || aim.kind === 'ground') && Math.random() < 0.35) au.bulletHit({ power: 0.18 });
+        break;
+      }
+      case 'minigun': {
+        // 미니건: 6총열 회전 + 초고속 폭풍 연사
+        const adsOn = this.adsActive;
+        if (adsOn) { anim('adsRecoil', 0.055); vm.trigger('kickback'); vmf.trigger('kickback'); }
+        else { anim('recoil', 0.075); vm.trigger('recoil'); vmf.trigger('recoil'); }
+        au.minigunShot();
+        this.spinT = Math.min(1, (this.spinT || 0) + 0.34);
+        const muzzle = this.muzzleWorld(new THREE.Vector3());
+        const dir = this.aimDirFrom(muzzle, aim);
+        const spread = this.adsSpreadFor(w);
+        this._netAct({ k: 'hitscan', tool: w.id, ox: muzzle.x, oy: muzzle.y, oz: muzzle.z, dx: dir.x, dy: dir.y, dz: dir.z, spread });
+        const res = this.sandbox.hitscanShot(muzzle, dir, w, { spread });
+        for (const end of res.tracers) vfx.tracer(muzzle, end, 0xffd98a, 0.045, 0.9);
+        vfx.flash(muzzle, { star: true, color: 0xffd27a, from: 0.28, to: 1.2, dur: 0.055 });
+        vfx.sparks.spawn({ x: muzzle.x, y: muzzle.y, z: muzzle.z, vx: 0, vy: 0, vz: 0, life: 0.05, s0: 0.55, s1: 0.18, c0: [1, 0.85, 0.5], c1: [1, 0.45, 0.12], gravity: 0, drag: 0, pool: 'soft', alpha: 0.9 });
+        if (res.hits.length === 0 && aim.kind !== 'none' && Math.random() < 0.55) this.impactAtAim(aim, 0.3, [1, 0.86, 0.5], false);
+        vmf.muzzleFlash(0.95);
+        if (adsOn) { this.addAdsRecoil(w); this.addShake(w.shake * 0.55); } else { this.addShake(w.shake); this.fovKick = Math.max(this.fovKick, w.fov); }
+        this.hitstop = Math.max(this.hitstop, w.hitstop);
+        break;
+      }
+      case 'glauncher': {
+        anim('recoil', 0.3); vm.trigger('launch'); vmf.trigger('launch'); au.grenadeLaunch();
+        const muzzle = this.muzzleWorld(new THREE.Vector3());
+        vfx.flash(muzzle, { star: true, color: 0xffd9a0, from: 0.25, to: 1.0, dur: 0.1 });
+        vfx.burst(muzzle, { count: 6, speed: 2.4, c0: [0.82, 0.82, 0.84], c1: [0.55, 0.55, 0.58], life: 0.5, size: 0.2, sizeEnd: 0.7, gravity: -0.4, drag: 2.4, alpha: 0.32, pool: 'smoke', jitter: 0.06 });
+        this.launchGrenade(w, aim, muzzle);
+        vmf.muzzleFlash(1.1);
+        this.addShake(w.shake * 0.45); this.fovKick = Math.max(this.fovKick, 1.4);
+        break;
+      }
+      case 'plasma': {
+        anim('recoil', 0.32); vm.trigger('recoil'); vmf.trigger('recoil'); au.plasmaShot();
+        const muzzle = this.muzzleWorld(new THREE.Vector3());
+        vfx.flash(muzzle, { star: true, color: 0x8ff2ff, from: 0.3, to: 1.5, dur: 0.14 });
+        vfx.lightFlash(muzzle, { color: 0x62e6ff, intensity: 26, dur: 0.16, distance: 10 });
+        vfx.burst(muzzle, { count: 8, speed: 4.6, c0: [0.78, 0.98, 1], c1: [0.32, 0.72, 1], life: 0.32, size: 0.085, sizeEnd: 0.01, gravity: 1.5, drag: 2, pool: 'sparks', jitter: 0.05 });
+        this.launchPlasma(w, aim, muzzle);
+        vmf.muzzleFlash(1.25);
+        this.addShake(w.shake * 0.45); this.hitstop = Math.max(this.hitstop, w.hitstop * 0.5); this.fovKick = Math.max(this.fovKick, 1.8);
+        break;
+      }
+      case 'airstrike': {
+        anim('cast', 0.34); vm.trigger('cast'); vmf.trigger('cast'); au.flareShot();
+        const muzzle = this.muzzleWorld(new THREE.Vector3());
+        vfx.flash(muzzle, { star: true, color: 0xff6a4a, from: 0.25, to: 1.2, dur: 0.12 });
+        this.pendingStrikes.push({ t: 0.12, fn: () => this.callAirstrike(w, aim) });
+        break;
+      }
+      case 'c4': {
+        anim('throw', 0.3); vm.trigger('throw'); vmf.trigger('throw'); au.c4Place();
+        this.pendingStrikes.push({ t: 0.08, fn: () => this.throwC4(w, aim) });
         break;
       }
       case 'shuriken': {
@@ -1558,6 +1723,133 @@ export class Game {
     }
     this.scene.add(mesh);
     this.dynamites.push({ mesh, pos: mesh.position.clone(), dm, nodeIdx, ox, oy, oz, fuse: w.fuse, w, exploded: false, sparkT: 0 });
+  }
+
+  // ── v8 신규 무기: 유탄 · 플라즈마 · 공중 폭격 · C4 ─────────────────
+  launchGrenade(w, aim, muzzle) {
+    const st = this.sandbox.stage;
+    const target = aim.point.clone();
+    if (aim.dummy) { const n = aim.dummy.rd.nodes[aim.nodeIndex]; target.set(n.x, n.y + 0.05, n.z); }
+    target.x = clamp(target.x, -st.halfX + 0.4, st.halfX - 0.4);
+    target.z = clamp(target.z, -st.halfZ + 0.4, st.halfZ - 0.4);
+    if (target.y < 0.2) target.y = 0.2;
+    const T = w.flight ?? 0.55;
+    const g = st.gravity;
+    const vel = target.clone().sub(muzzle).divideScalar(T);
+    vel.y += 0.5 * g * T;
+    const mesh = new THREE.Group();
+    const shell = new THREE.Mesh(new THREE.SphereGeometry(0.1, 14, 12), new THREE.MeshStandardMaterial({ color: 0x3d4a3a, roughness: 0.45, metalness: 0.5 }));
+    shell.scale.set(1, 1.25, 1); shell.castShadow = true; mesh.add(shell);
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.102, 0.102, 0.05, 12), new THREE.MeshStandardMaterial({ color: 0xe0a52a, roughness: 0.5, metalness: 0.3, emissive: 0x3a2600, emissiveIntensity: 0.6 }));
+    mesh.add(band);
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.14, 10), new THREE.MeshStandardMaterial({ color: 0xb9c2cc, roughness: 0.3, metalness: 0.85 }));
+    tip.position.y = 0.15; mesh.add(tip);
+    mesh.position.copy(muzzle);
+    this.scene.add(mesh);
+    this.projectiles.push({ type: 'grenade', mesh, pos: muzzle.clone(), vel, fuse: w.fuse ?? 0.95, w, spin: 12, bounces: w.bounces ?? 2, armed: false });
+  }
+
+  launchPlasma(w, aim, muzzle) {
+    const st = this.sandbox.stage;
+    const target = aim.point.clone();
+    if (aim.dummy) { const n = aim.dummy.rd.nodes[aim.nodeIndex]; target.set(n.x, n.y, n.z); }
+    target.x = clamp(target.x, -st.halfX + 0.3, st.halfX - 0.3);
+    target.z = clamp(target.z, -st.halfZ + 0.3, st.halfZ - 0.3);
+    target.y = clamp(target.y, 0.15, st.height - 0.5);
+    const dir = target.clone().sub(muzzle).normalize();
+    const mesh = new THREE.Group();
+    const core = new THREE.Mesh(new THREE.SphereGeometry(0.17, 14, 12), new THREE.MeshBasicMaterial({ color: 0xdffbff, toneMapped: false }));
+    mesh.add(core);
+    const halo = new THREE.Mesh(new THREE.SphereGeometry(0.34, 14, 12), new THREE.MeshBasicMaterial({ color: 0x62e6ff, transparent: true, opacity: 0.45, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+    mesh.add(halo);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.26, 0.035, 8, 20), new THREE.MeshBasicMaterial({ color: 0x8ff2ff, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+    ring.rotation.x = Math.PI / 2; mesh.add(ring);
+    mesh.userData.halo = halo; mesh.userData.ring = ring;
+    mesh.position.copy(muzzle);
+    this.scene.add(mesh);
+    this.projectiles.push({ type: 'plasma', mesh, pos: muzzle.clone(), vel: dir.multiplyScalar(w.speed ?? 38), target, w, life: w.life ?? 3.0, trails: 0 });
+  }
+
+  throwC4(w, aim) {
+    const pl = this.sandbox.player;
+    const st = this.sandbox.stage;
+    const max = w.max ?? 8;
+    if (this.c4s.length >= max) { // 오래된 것부터 회수해 새로 놓는다
+      const old = this.c4s.shift(); this.removeObj(old.mesh);
+      if (this.ui) this.ui.toast(`📟 C4는 최대 ${max}개까지 설치할 수 있어요`);
+    }
+    const origin = new THREE.Vector3(pl.x + Math.sin(this.playerFacing) * 0.45, pl.y + 1.45, pl.z + Math.cos(this.playerFacing) * 0.45);
+    const target = aim.point.clone();
+    if (aim.dummy) { const n = aim.dummy.rd.nodes[aim.nodeIndex]; target.set(n.x, n.y + 0.05, n.z); }
+    target.x = clamp(target.x, -st.halfX + 0.4, st.halfX - 0.4);
+    target.z = clamp(target.z, -st.halfZ + 0.4, st.halfZ - 0.4);
+    target.y = Math.max(0.12, Math.min(target.y, st.height - 0.4));
+    const T = clamp(Math.hypot(target.x - origin.x, target.z - origin.z) / 14, 0.28, 0.7);
+    const vel = target.clone().sub(origin).divideScalar(T); vel.y += 0.5 * st.gravity * T;
+    const mesh = new THREE.Group();
+    const brick = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.1, 0.2), new THREE.MeshStandardMaterial({ color: 0xd9c79a, roughness: 0.78, metalness: 0.05 })); brick.castShadow = true; mesh.add(brick);
+    const tape = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.02, 0.225), new THREE.MeshStandardMaterial({ color: 0x23262b, roughness: 0.6 })); tape.position.y = 0.0; mesh.add(tape);
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.06, 0.09), new THREE.MeshStandardMaterial({ color: 0x2f333b, roughness: 0.5, metalness: 0.4 })); pad.position.set(0.05, 0.07, 0); mesh.add(pad);
+    const led = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 6), new THREE.MeshBasicMaterial({ color: 0xff3b30, toneMapped: false })); led.position.set(0.05, 0.105, 0.02); mesh.add(led);
+    mesh.userData.led = led;
+    mesh.position.copy(origin);
+    this.scene.add(mesh);
+    this.c4s.push({ mesh, pos: origin.clone(), vel, resting: false, led, t: 0, w });
+  }
+
+  detonateC4() {
+    if (!this.c4s.length) return;
+    const list = this.c4s.splice(0, this.c4s.length);
+    const w = WEAPON_BY_ID.c4;
+    this.playerFacing = this.camFaceYaw();
+    this.playerAnim = { type: 'cast', t: 0, dur: 0.28 };
+    this.handTool.trigger('cast'); this.viewModel.trigger('cast');
+    this.audio.c4Detonate();
+    // 여러 개를 한꺼번에 기폭 — 살짝 시간차를 두어 연쇄 폭발하는 박진감
+    list.forEach((c, i) => {
+      this.pendingStrikes.push({
+        t: 0.02 + i * 0.055, fn: () => {
+          const p = c.mesh.position.clone();
+          this.removeObj(c.mesh);
+          this.explodeAt(p, w, 'c4');
+        },
+      });
+    });
+    this._netAct({ k: 'blast', tool: 'c4', x: this.sandbox.player.x, y: 0.5, z: this.sandbox.player.z });
+    if (this.ui) this.ui.toast(`💥 C4 ${list.length}개 일괄 기폭!`);
+  }
+
+  callAirstrike(w, aim) {
+    const st = this.sandbox.stage;
+    const target = aim.point.clone();
+    target.x = clamp(target.x, -st.halfX + 1.5, st.halfX - 1.5);
+    target.z = clamp(target.z, -st.halfZ + 1.5, st.halfZ - 1.5);
+    target.y = 0.06;
+    // 붉은 신호탄 (연기 기둥 + 붉은 빛)
+    const mesh = new THREE.Group();
+    const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.34, 8), new THREE.MeshStandardMaterial({ color: 0x3a3f47, roughness: 0.5, metalness: 0.5 })); stick.position.y = 0.17; mesh.add(stick);
+    const glow = new THREE.Mesh(new THREE.SphereGeometry(0.12, 10, 8), new THREE.MeshBasicMaterial({ color: 0xff5a3a, transparent: true, opacity: 0.9, toneMapped: false })); glow.position.y = 0.35; mesh.add(glow);
+    mesh.position.copy(target);
+    this.scene.add(mesh);
+    this.flares.push({ mesh, t: 0, dur: (w.delay ?? 0.9) + (w.strikes ?? 5) * (w.interval ?? 0.22) + 0.5, glow });
+    this.vfx.ring({ x: target.x, y: 0.06, z: target.z }, { floor: true, color: 0xff5a3a, from: 0.4, to: w.spreadR * 2.2 + 1.5, dur: 0.7, ease: 1.5 });
+    this.vfx.flash({ x: target.x, y: 0.8, z: target.z }, { color: 0xff6a4a, from: 0.4, to: 2.6, dur: 0.5 });
+    this.audio.airstrikeWhistle();
+    const n = w.strikes ?? 5;
+    const delay = w.delay ?? 0.9, interval = w.interval ?? 0.22, R = w.spreadR ?? 2.2;
+    for (let i = 0; i < n; i++) {
+      const off = i === 0 ? { x: 0, z: 0 } : { x: (Math.random() - 0.5) * 2 * R, z: (Math.random() - 0.5) * 2 * R };
+      const px = clamp(target.x + off.x, -st.halfX + 1.5, st.halfX - 1.5), pz = clamp(target.z + off.z, -st.halfZ + 1.5, st.halfZ - 1.5);
+      this.pendingStrikes.push({
+        t: delay + i * interval, fn: () => {
+          const p = { x: px, y: 0.2, z: pz };
+          this.explodeAt(p, w, 'airstrike');
+          this.vfx.ring({ x: p.x, y: 0.06, z: p.z }, { floor: true, color: 0xffd9a0, from: 0.3, to: 4.5, dur: 0.5, ease: 2.2 });
+          this.vfx.debrisBurst(p, { count: 8, speed: 9, colors: [0x5a4a3a, 0x3a3028, 0x8a7a66], size: 0.16, life: 2.4, up: 6, spread: 1.0, gravity: st.gravity, bounce: 0.4 });
+          this.vfx.smoke.spawn({ x: p.x, y: 0.5, z: p.z, vx: 0, vy: 1.4, vz: 0, life: 1.8, s0: 1.2, s1: 3.6, c0: [0.32, 0.3, 0.28], c1: [0.6, 0.58, 0.56], gravity: -0.6, drag: 0.8, alpha: 0.42, pool: 'smoke' });
+        },
+      });
+    }
   }
 
   callMeteor(w, aim) {
@@ -1731,6 +2023,74 @@ export class Game {
           this.explodeAt(pr.pos, w, 'rocket');
           remove = true;
         }
+      } else if (pr.type === 'grenade') {
+        // 유탄: 포물선 낙하 → 바닥·더미에 튕김 → 신관이 닳으면 폭발
+        pr.fuse -= dt;
+        pr.vel.y -= st.gravity * dt;
+        pr.pos.addScaledVector(pr.vel, dt);
+        if (pr.pos.y < 0.12) {
+          pr.pos.y = 0.12;
+          if (pr.vel.y < -1.4) { pr.vel.y = -pr.vel.y * 0.42; this.audio.grenadeBounce(); pr.bounces--; }
+          else pr.vel.y = 0;
+          pr.vel.x *= 0.68; pr.vel.z *= 0.68;
+          if (pr.bounces < 0 && pr.fuse > 0.12) pr.fuse = 0.1;
+        }
+        if (Math.abs(pr.pos.x) > st.halfX - 0.14) { pr.pos.x = Math.sign(pr.pos.x) * (st.halfX - 0.14); pr.vel.x *= -0.45; }
+        if (Math.abs(pr.pos.z) > st.halfZ - 0.14) { pr.pos.z = Math.sign(pr.pos.z) * (st.halfZ - 0.14); pr.vel.z *= -0.45; }
+        if (pr.pos.y > st.height - 0.14) { pr.pos.y = st.height - 0.14; pr.vel.y = -Math.abs(pr.vel.y) * 0.4; }
+        outerG: for (const dm of dummies) {
+          const rd = dm.rd;
+          for (let ni = 0; ni < rd.nodes.length; ni++) {
+            const n = rd.nodes[ni];
+            const dx = pr.pos.x - n.x, dy = pr.pos.y - n.y, dz = pr.pos.z - n.z;
+            const dd = Math.hypot(dx, dy, dz);
+            if (dd < n.r + 0.16) {
+              const push = 0.07;
+              pr.pos.x += (dx / (dd || 1)) * push; pr.pos.y += (dy / (dd || 1)) * push; pr.pos.z += (dz / (dd || 1)) * push;
+              pr.vel.x *= -0.32; pr.vel.z *= -0.32; pr.vel.y = Math.abs(pr.vel.y) * 0.25 + 0.6;
+              if (pr.fuse > 0.16) { pr.fuse = Math.min(pr.fuse, 0.14); this.audio.grenadeBounce(); }
+              break outerG;
+            }
+          }
+        }
+        pr.mesh.position.copy(pr.pos);
+        pr.mesh.rotation.x += pr.spin * dt; pr.mesh.rotation.z += pr.spin * 0.7 * dt;
+        pr.trails = (pr.trails || 0) - dt;
+        if (pr.trails <= 0) { pr.trails = 0.05; this.vfx.smoke.spawn({ x: pr.pos.x, y: pr.pos.y, z: pr.pos.z, vx: 0, vy: 0.4, vz: 0, life: 0.4, s0: 0.1, s1: 0.36, c0: [0.85, 0.85, 0.88], c1: [0.62, 0.62, 0.66], gravity: -0.3, drag: 1, alpha: 0.24, pool: 'smoke' }); }
+        if (pr.fuse < 0.4 && Math.random() < dt * 45) this.vfx.sparks.spawn({ x: pr.pos.x, y: pr.pos.y + 0.1, z: pr.pos.z, vx: (Math.random() - 0.5) * 2, vy: 1.5 + Math.random() * 2, vz: (Math.random() - 0.5) * 2, life: 0.28, s0: 0.07, s1: 0.01, c0: [1, 0.9, 0.6], c1: [1, 0.4, 0.1], gravity: 8, drag: 1, pool: 'sparks' });
+        if (pr.fuse <= 0) { this.explodeAt(pr.pos, w, 'grenade'); remove = true; }
+      } else if (pr.type === 'plasma') {
+        // 플라즈마 구체: 직선 비행 → 더미·바닥·장애물에 닿으면 광역 충격파 폭발
+        pr.life -= dt;
+        pr.pos.addScaledVector(pr.vel, dt);
+        pr.mesh.position.copy(pr.pos);
+        const halo = pr.mesh.userData.halo, ring = pr.mesh.userData.ring;
+        if (halo) halo.scale.setScalar(1 + Math.sin(this.time * 40) * 0.12);
+        if (ring) ring.rotation.z += dt * 9;
+        pr.trails -= dt;
+        if (pr.trails <= 0) {
+          pr.trails = 0.018;
+          this.vfx.soft.spawn({ x: pr.pos.x, y: pr.pos.y, z: pr.pos.z, vx: (Math.random() - 0.5) * 0.6, vy: (Math.random() - 0.5) * 0.6, vz: (Math.random() - 0.5) * 0.6, life: 0.28, s0: 0.5, s1: 0.12, c0: [0.75, 0.97, 1], c1: [0.25, 0.6, 1], gravity: 0, drag: 1.5, alpha: 0.85, pool: 'soft' });
+          this.vfx.sparks.spawn({ x: pr.pos.x, y: pr.pos.y, z: pr.pos.z, vx: (Math.random() - 0.5) * 1.5, vy: (Math.random() - 0.5) * 1.5, vz: (Math.random() - 0.5) * 1.5, life: 0.3, s0: 0.07, s1: 0.01, c0: [0.8, 0.98, 1], c1: [0.3, 0.65, 1], gravity: 0, drag: 2, pool: 'sparks' });
+        }
+        let hit = false;
+        for (const dm of dummies) {
+          const rd = dm.rd;
+          for (let ni = 0; ni < rd.nodes.length; ni++) {
+            const n = rd.nodes[ni];
+            if (Math.hypot(pr.pos.x - n.x, pr.pos.y - n.y, pr.pos.z - n.z) < n.r + 0.34) { hit = true; break; }
+          }
+          if (hit) break;
+        }
+        const dir = pr.vel.clone().normalize();
+        const passed = (pr.pos.x - pr.target.x) * dir.x + (pr.pos.y - pr.target.y) * dir.y + (pr.pos.z - pr.target.z) * dir.z;
+        const blocked = this._pointBlocked(pr.pos.x, pr.pos.y, pr.pos.z);
+        if (hit || passed > 0.35 || blocked || pr.pos.y < 0.12 || Math.abs(pr.pos.x) > st.halfX || Math.abs(pr.pos.z) > st.halfZ || pr.pos.y > st.height || pr.life <= 0) {
+          this.explodeAt(pr.pos, w, 'plasma');
+          this.vfx.ring({ x: pr.pos.x, y: Math.max(0.1, pr.pos.y), z: pr.pos.z }, { billboard: true, color: 0x8ff2ff, from: 0.5, to: 5.2, dur: 0.5 });
+          this.vfx.lightFlash(pr.pos, { color: 0x62e6ff, intensity: 48, dur: 0.3, distance: 18 });
+          remove = true;
+        }
       }
       if (remove) this.removeFromProjectiles(i, true);
     }
@@ -1757,6 +2117,34 @@ export class Game {
         this.dynamites.splice(i, 1);
         this.explodeAt(p, d.w, 'dynamite');
       }
+    }
+
+    // C4 원격폭탄 (투척 → 바닥에 안착 → 재클릭 시 일괄 기폭)
+    for (let i = 0; i < this.c4s.length; i++) {
+      const c = this.c4s[i]; c.t += dt;
+      if (!c.resting) {
+        c.vel.y -= st.gravity * dt;
+        c.pos.addScaledVector(c.vel, dt);
+        if (c.pos.y < 0.06) {
+          c.pos.y = 0.06;
+          if (c.vel.y < -1.6) { c.vel.y = -c.vel.y * 0.32; this.audio.grenadeBounce(); } else c.vel.y = 0;
+          c.vel.x *= 0.55; c.vel.z *= 0.55;
+          if (Math.hypot(c.vel.x, c.vel.y, c.vel.z) < 0.7) { c.resting = true; c.vel.set(0, 0, 0); c.mesh.rotation.set(0, this.playerFacing, 0); }
+        }
+        if (Math.abs(c.pos.x) > st.halfX - 0.2) { c.pos.x = Math.sign(c.pos.x) * (st.halfX - 0.2); c.vel.x *= -0.4; }
+        if (Math.abs(c.pos.z) > st.halfZ - 0.2) { c.pos.z = Math.sign(c.pos.z) * (st.halfZ - 0.2); c.vel.z *= -0.4; }
+        c.mesh.position.copy(c.pos);
+        c.mesh.rotation.x += dt * 7; c.mesh.rotation.z += dt * 5;
+      }
+      if (c.led) c.led.visible = ((c.t * 3.2) % 1) < 0.6;
+      if (Math.random() < dt * 2.2) this.vfx.sparks.spawn({ x: c.pos.x, y: c.pos.y + 0.1, z: c.pos.z, vx: 0, vy: 0.5, vz: 0, life: 0.2, s0: 0.08, s1: 0.01, c0: [1, 0.35, 0.25], c1: [0.6, 0.1, 0.05], gravity: 0, drag: 0, pool: 'sparks' });
+    }
+    // 공중 폭격 신호탄 연기
+    for (let i = this.flares.length - 1; i >= 0; i--) {
+      const f = this.flares[i]; f.t += dt;
+      if (f.glow) { f.glow.scale.setScalar(1 + Math.sin(this.time * 22) * 0.25); f.glow.material.opacity = 0.7 + Math.sin(this.time * 22) * 0.2; }
+      if (Math.random() < dt * 28) this.vfx.smoke.spawn({ x: f.mesh.position.x + (Math.random() - 0.5) * 0.2, y: f.mesh.position.y + 0.4, z: f.mesh.position.z + (Math.random() - 0.5) * 0.2, vx: (Math.random() - 0.5) * 0.8, vy: 1.2 + Math.random() * 1.2, vz: (Math.random() - 0.5) * 0.8, life: 1.6 + Math.random() * 0.8, s0: 0.28, s1: 1.8, c0: [0.95, 0.32, 0.22], c1: [0.5, 0.16, 0.12], gravity: -0.5, drag: 0.9, alpha: 0.5, pool: 'smoke' });
+      if (f.t >= f.dur) { this.removeObj(f.mesh); this.flares.splice(i, 1); }
     }
 
     // 운석 (무기 + 운석 비)
@@ -1831,7 +2219,7 @@ export class Game {
         case 'hit': {
           const fx = SKIN_FX[ev.skinId] || SKIN_FX.crash;
           const src = ev.source;
-          const power = src === 'hammer' ? 1.45 : src === 'bat' ? 1.25 : src === 'gun' ? 1.1 : src === 'ar' ? 0.85 : src === 'railgun' ? 1.7 : src === 'shuriken' ? 0.8 : src === 'katana' ? 1.15 : src === 'collision' ? 0.65 : src === 'shatter' ? 1.5 : src === 'shove' ? 0.45 : 0.95;
+          const power = src === 'hammer' ? 1.45 : src === 'bat' ? 1.25 : src === 'gun' ? 1.1 : src === 'ar' ? 0.85 : src === 'railgun' ? 1.7 : src === 'shuriken' ? 0.8 : src === 'katana' ? 1.15 : src === 'collision' ? 0.65 : src === 'shatter' ? 1.5 : src === 'shove' ? 0.45 : src === 'chainsaw' ? 0.7 : src === 'axe' ? 1.5 : src === 'lightsaber' ? 1.2 : src === 'mace' ? 1.6 : src === 'smg' ? 0.45 : src === 'minigun' ? 0.4 : src === 'glauncher' ? 1.2 : src === 'plasma' ? 1.6 : src === 'airstrike' ? 1.5 : src === 'c4' ? 1.6 : 0.95;
           if (!['burn', 'dot', 'taser', 'flame', 'freeze', 'shove'].includes(src)) {
             vfx.impact({ x: ev.x, y: ev.y, z: ev.z }, { x: ev.dx, y: ev.dy + 0.25, z: ev.dz }, { power, palette: fx.palette, debrisColors: fx.debrisColors });
           }
@@ -1843,14 +2231,18 @@ export class Game {
             ui.damage(ev.x, ev.y + 0.25, ev.z, ev.dealt, { crit: false, part: ev.part, source: src });
           }
           // 총기 적중음 (샷건·AR·레일건·저격총) — 저~중음 묵직한 타격음, 산탄이 동시에 맞아도 게이트로 한 번만
-          if (ev.dealt > 0 && (src === 'gun' || src === 'ar' || src === 'railgun' || src === 'sniper')) {
-            au.bulletHit({ part: ev.part, power: src === 'sniper' ? 1.12 : src === 'railgun' ? 1.0 : src === 'gun' ? 0.85 : 0.6 });
+          if (ev.dealt > 0 && (src === 'gun' || src === 'ar' || src === 'railgun' || src === 'sniper' || src === 'smg' || src === 'minigun')) {
+            au.bulletHit({ part: ev.part, power: src === 'sniper' ? 1.12 : src === 'railgun' ? 1.0 : src === 'gun' ? 0.85 : src === 'ar' ? 0.6 : src === 'smg' ? 0.32 : 0.3 });
           }
           if (src === 'punch') au.punch();
           else if (src === 'hammer') au.hammer();
           else if (src === 'bat') au.bat();
           else if (src === 'shuriken') au.shurikenHit();
           else if (src === 'katana') au.bat();
+          else if (src === 'chainsaw') au.chainsawRev();
+          else if (src === 'axe') au.axeHit();
+          else if (src === 'lightsaber') au.saberHit();
+          else if (src === 'mace') au.maceSlam();
           else if (src === 'shove') au.thud(8);
           break;
         }
@@ -2239,6 +2631,14 @@ export class Game {
           lean: track([[0, 0], [0.1, -0.07], [0.21, 0.15], [0.4, 0.1], [1, 0]]),
         };
       }
+      case 'chainsaw': {
+        // 전기톱으로 갈아댈 때의 잔근 거림 포즈 — 양손으로 앞에 내민 자세
+        const vib = Math.sin(k * 42) * 0.02;
+        return {
+          armR: { swing: 1.22 + vib, spread: 0.14, bend: 0.42 }, armL: { swing: 1.18 - vib, spread: 0.22, bend: 0.5 },
+          lean: 0.08 + Math.sin(k * 26) * 0.012,
+        };
+      }
       case 'adsRecoil': {
         // 조준(ADS) 중 반동: 팔·총은 거의 고정 — 위로 젖혀지지 않고 아주 미세한 뒤쪽 킥백만 (시선 상승은 카메라 pitch 반동이 담당)
         const r = Math.pow(1 - clamp(k / 0.5, 0, 1), 2.0);
@@ -2319,7 +2719,7 @@ export class Game {
     this.playerView.root.visible = show;
     this.viewModel.root.visible = !show;
     if (show) { this.viewModel.arc.visible = false; this.viewModel.muzzleSprite.visible = false; }
-    this.handTool.update(realDt, { ads: this.adsT });
+    this.handTool.update(realDt, { ads: this.adsT, firing: this.attackHeld && (this.tool === 'chainsaw' || this.tool === 'minigun'), spin: this.spinT || 0 });
     // 저격총 스코프 조준 중에는 1인칭 총 모델을 숨겨 스코프 화면을 깔끔하게
     if (!show) { if (this.tool === 'sniper' && this.adsT > 0.55) this.viewModel.root.visible = false; return; }
     // 플레이어 뷰 동기화(포즈 리그 → 모델)
@@ -2506,7 +2906,8 @@ export class Game {
     // 플레이어 포즈 & 손 무기 & 뷰모델
     this.updatePlayerVisual(realDt);
     this.updateHandTool(realDt);
-    this.viewModel.update(realDt, { firing: !!this.beam, dragging: !!this.grab, ads: this.adsT });
+    this.spinT = Math.max(0, (this.spinT || 0) - realDt * (this.tool === 'minigun' && this.attackHeld ? 0.2 : 2.6));
+    this.viewModel.update(realDt, { firing: !!this.beam || (this.attackHeld && (this.tool === 'chainsaw' || this.tool === 'minigun')), dragging: !!this.grab, ads: this.adsT, spin: this.spinT || 0 });
 
     // 더미 뷰 + FX
     this.syncDummyViews(dt);
@@ -2523,11 +2924,14 @@ export class Game {
     this._nearGate = this.getNearGate();
     if (this.ui && this.ui.refreshInteract) this.ui.refreshInteract();
 
-    // 그림자 태양이 플레이어를 따라가게
+    // 그림자 태양이 플레이어를 따라가게 + 역광(rim)은 반대쪽에서 비춘다
     const pl = this.sandbox.player;
     this.sun.position.set(pl.x + this._sunBase.x, this._sunBase.y, pl.z + this._sunBase.z);
     this.sun.target.position.set(pl.x, 0, pl.z);
     this.sun.target.updateMatrixWorld();
+    this.rim.position.set(pl.x - this._sunBase.x * 0.9, this._sunBase.y * 0.72, pl.z - this._sunBase.z * 0.9);
+    this.rim.target.position.set(pl.x, 1.2, pl.z);
+    this.rim.target.updateMatrixWorld();
 
     if (this.stageInfo?.update) this.stageInfo.update(dt, this.time);
     this.vfx.update(dt);
@@ -2709,9 +3113,9 @@ export class Game {
   _syncRemoteDead(dm) {
     const sb = this.sandbox;
     dm.alive = false; dm.hp = 0; dm.frozen = false; dm.burning = 0; dm.faint = 0;
-    dm.rd.autoGetUp = false; dm.rd.breakAll();
+    dm.rd.autoGetUp = false;
+    // v8: 죽을 때 몸 분리 없음 — 온전한 한 덩어리 래그돌로 쓰러짐 (호스트와 동일)
     dm.koTimer = 0; dm.corpseT = 0;
-    for (const g of ['head', 'armL', 'armR', 'legL', 'legR']) { dm.partDmg[g] = Math.max(dm.partDmg[g] || 0, sb.partMax(dm, g)); dm.partState[g] = 'destroyed'; }
     const c = dm.rd.center();
     sb.events.push({ type: 'ko', id: dm.id, skinId: dm.skinId, x: c.x, y: 0.8, z: c.z, reward: 0, source: 'sync' });
   }
@@ -2796,7 +3200,7 @@ export class Game {
   updateRemoteAvatars(dt) {
     if (!this.remoteAvatars.size) return;
     const stageId = this.sandbox.stage.id;
-    const apMap = { punch: 'swing', hammer: 'chop', bat: 'sweep', katana: 'slash', recoil: 'recoil', adsRecoil: 'kickback', throw: 'throw', place: 'place', cast: 'cast', heal: 'heal', push: 'push', reach: 'reach', hold: 'cast' };
+    const apMap = { punch: 'swing', hammer: 'chop', bat: 'sweep', katana: 'slash', chainsaw: 'grind', axe: 'chop', mace: 'chop', lightsaber: 'slash', recoil: 'recoil', adsRecoil: 'kickback', throw: 'throw', place: 'place', cast: 'cast', heal: 'heal', push: 'push', reach: 'reach', hold: 'cast' };
     for (const a of this.remoteAvatars.values()) {
       const st = a.st; if (!st) continue;
       const same = st.s === stageId;

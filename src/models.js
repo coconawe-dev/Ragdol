@@ -1,6 +1,6 @@
 // models.js — 3D 휴먼 모델(스킨·히어로·표정·재질 틴트) + 손에 든 무기 모델(3인칭) + 1인칭 뷰모델
 import * as THREE from '../vendor/three.module.js';
-import { SKINS, SKIN_LOOKS } from './config.js?v=7';
+import { SKINS, SKIN_LOOKS } from './config.js?v=8';
 
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
 const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3();
@@ -11,6 +11,18 @@ function stdMat(color, o = {}) {
     color: new THREE.Color(color), roughness: o.roughness ?? 0.42, metalness: o.metalness ?? 0.08,
     emissive: new THREE.Color(o.emissive ?? 0x000000), emissiveIntensity: o.emissiveIntensity ?? 1,
   });
+}
+
+// v8: 더미 피부 미세 질감용 공용 그레인 bump 텍스처 (과한 플라스틱 광택 완화)
+let _skinGrain = null;
+function skinGrainTex() {
+  if (_skinGrain) return _skinGrain;
+  const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d');
+  g.fillStyle = '#808080'; g.fillRect(0, 0, 128, 128);
+  let a = 1337; const r = () => { a = (a * 1664525 + 1013904223) >>> 0; return a / 4294967296; };
+  for (let i = 0; i < 2600; i++) { const v = r() < 0.5 ? 200 + r() * 40 : 40 + r() * 60; g.fillStyle = `rgba(${v},${v},${v},0.35)`; g.beginPath(); g.arc(r() * 128, r() * 128, 0.6 + r() * 1.6, 0, 6.283); g.fill(); }
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(3, 3); t.anisotropy = 8;
+  _skinGrain = t; return t;
 }
 
 // ── 외형별 재질 ──────────────────────────────────────────────
@@ -31,7 +43,12 @@ function makeLookMats(skin) {
     cyanBasic: new THREE.MeshBasicMaterial({ color: 0x67f0ff }),
     visorBasic: new THREE.MeshBasicMaterial({ color: 0x06222b }),
   };
-  for (const m of Object.values(mats)) {
+  // v8: 피부 미세 그레인 bump + 환경 반사(IBL) 세기 조정 — 금속/광택 스킨은 반사가 또렷하게, 천·플라스틱은 부드럽게
+  for (const [k, m] of Object.entries(mats)) {
+    if (['body', 'joint', 'pad'].includes(k) && m.isMeshStandardMaterial) {
+      m.bumpMap = skinGrainTex(); m.bumpScale = id === 'wood' ? 0.09 : 0.045;
+      m.envMapIntensity = id === 'gold' ? 1.5 : id === 'robot' ? 1.15 : id === 'wood' ? 0.35 : 0.75;
+    }
     if (m.color) m.userData.baseColor = m.color.clone();
     if (m.emissive) m.userData.baseEmissive = m.emissive.clone();
     m.userData.baseRough = m.roughness ?? 0;
@@ -469,12 +486,12 @@ export class DummyView {
 
 // ── 도구 3D 모델 빌더 (1인칭 뷰모델 + 3인칭 손 무기 공용) ─────
 function toolMat(color, o = {}) {
-  return new THREE.MeshStandardMaterial({ color, roughness: o.rough ?? 0.45, metalness: o.metal ?? 0.3, emissive: o.emissive ?? 0x000000, emissiveIntensity: o.emissiveIntensity ?? 1 });
+  return new THREE.MeshStandardMaterial({ color, roughness: o.rough ?? 0.45, metalness: o.metal ?? 0.3, emissive: o.emissive ?? 0x000000, emissiveIntensity: o.emissiveIntensity ?? 1, envMapIntensity: 1.25 });
 }
 
 export function buildToolModels() {
   const M = {
-    wood: toolMat(0x9a6634, { rough: 0.75, metal: 0.05 }), steel: toolMat(0xb9c2cc, { rough: 0.3, metal: 0.85 }),
+    wood: toolMat(0x9a6634, { rough: 0.72, metal: 0.05 }), steel: toolMat(0xc4cdd8, { rough: 0.22, metal: 0.95 }),
     dark: toolMat(0x2a2f3a, { rough: 0.5, metal: 0.5 }), red: toolMat(0xe63946, { rough: 0.4, metal: 0.2 }),
     orange: toolMat(0xff8c1a, { rough: 0.4, metal: 0.2 }), yellow: toolMat(0xffd23f, { rough: 0.4, metal: 0.15 }),
     cyan: toolMat(0x5fe0ff, { rough: 0.25, metal: 0.2, emissive: 0x1b6f86, emissiveIntensity: 0.8 }),
@@ -700,7 +717,191 @@ export function buildToolModels() {
     const hand = new THREE.Mesh(new THREE.SphereGeometry(0.085, 12, 10), M.white); hand.scale.set(1, 0.8, 1.1); hand.position.set(0.02, -0.06, 0.12); g.add(hand);
     add('medkit', g);
   }
+  // ══════════════════════════════════════════════════════════════
+  // v8: 신규 무기 10종 3D 모델 (1인칭 뷰모델 + 3인칭 손 무기 공용)
+  // ══════════════════════════════════════════════════════════════
+  // 🪚 전기톱 — 주황 몸통 + 긴 가이드 바 + 움직이는 톱날 체인 텍스처
+  {
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.18, 0.34), M.orange); body.position.set(0, 0.0, 0.06); g.add(body);
+    const cover = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.09, 0.16), M.dark); cover.position.set(0, 0.06, 0.0); g.add(cover);
+    const handleTop = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.045, 0.26), M.black); handleTop.position.set(0, 0.15, 0.08); g.add(handleTop);
+    const rearHandle = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.16, 0.05), M.black); rearHandle.position.set(0, -0.03, 0.25); g.add(rearHandle);
+    const guard = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.035, 0.03), M.dark); guard.position.set(0, 0.1, -0.13); g.add(guard);
+    const sprocket = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.05, 14), M.steel); sprocket.rotation.z = Math.PI / 2; sprocket.position.set(0, -0.01, -0.13); g.add(sprocket);
+    // 가이드 바 (강철) + 체인 텍스처가 흘러가는 얇은 띠
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.11, 0.7), M.steel); bar.position.set(0, -0.02, -0.52); g.add(bar);
+    const chainCan = document.createElement('canvas'); chainCan.width = 64; chainCan.height = 64;
+    const cg = chainCan.getContext('2d');
+    cg.fillStyle = '#2c3038'; cg.fillRect(0, 0, 64, 64);
+    cg.fillStyle = '#c9d2dc'; for (let i = 0; i < 8; i++) { cg.beginPath(); cg.moveTo(i * 8 + 1, 2); cg.lineTo(i * 8 + 5, 2); cg.lineTo(i * 8 + 8, 10); cg.lineTo(i * 8 + 4, 10); cg.closePath(); cg.fill(); cg.fillRect(i * 8 + 1, 58, 4, 5); }
+    cg.fillStyle = '#8a94a0'; cg.fillRect(0, 28, 64, 6);
+    const chainTex = new THREE.CanvasTexture(chainCan); chainTex.wrapS = chainTex.wrapT = THREE.RepeatWrapping; chainTex.repeat.set(1, 10); chainTex.anisotropy = 8;
+    const chainMat = new THREE.MeshStandardMaterial({ map: chainTex, roughness: 0.35, metalness: 0.9 });
+    const chain = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.155, 0.74), chainMat); chain.position.set(0, -0.02, -0.52); g.add(chain);
+    g.userData.chainTex = chainTex; g.userData.chain = chain;
+    add('chainsaw', g);
+  }
+  // 🪓 양손 도끼 — 긴 나무 자루 + 넓은 강철 날(베벨) +어깨등 판
+  {
+    const g = new THREE.Group();
+    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.036, 0.92, 12), M.wood); handle.position.set(0, 0.14, 0); g.add(handle);
+    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.042, 0.24, 12), M.dark); grip.position.set(0, -0.16, 0); g.add(grip);
+    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 8), M.dark); knob.position.set(0, -0.31, 0); g.add(knob);
+    const shape = new THREE.Shape();
+    shape.moveTo(0, -0.075); shape.quadraticCurveTo(0.14, -0.2, 0.3, -0.17); shape.quadraticCurveTo(0.355, 0, 0.3, 0.17); shape.quadraticCurveTo(0.14, 0.2, 0, 0.075); shape.closePath();
+    const bladeGeo = new THREE.ExtrudeGeometry(shape, { depth: 0.022, bevelEnabled: true, bevelThickness: 0.008, bevelSize: 0.008, bevelSegments: 1 });
+    bladeGeo.translate(0, 0, -0.011);
+    bladeGeo.rotateY(Math.PI / 2); // 날이 앞쪽(-Z)으로 뻗게
+    const blade = new THREE.Mesh(bladeGeo, toolMat(0xd5dde6, { rough: 0.2, metal: 0.95 })); blade.position.set(0, 0.56, 0); g.add(blade);
+    const poll = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.13, 0.08), M.dark); poll.position.set(0, 0.56, 0.05); g.add(poll);
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.1, 12), M.dark); collar.position.set(0, 0.56, 0.0); g.add(collar);
+    add('axe', g);
+  }
+  // ⚔️ 광선검 — 은색 힐트 + 발광 블레이드 + 부드러운 네온 글로우
+  {
+    const g = new THREE.Group();
+    const hilt = new THREE.Mesh(new THREE.CylinderGeometry(0.027, 0.03, 0.3, 12), toolMat(0xcfd6e0, { rough: 0.22, metal: 0.95 })); hilt.position.set(0, -0.02, 0); g.add(hilt);
+    for (const y of [-0.12, -0.03, 0.06]) { const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.025, 12), M.black); ring.position.set(0, y, 0); g.add(ring); }
+    const emitter = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.03, 0.05, 12), M.dark); emitter.position.set(0, 0.15, 0); g.add(emitter);
+    const coreMat = new THREE.MeshBasicMaterial({ color: 0xdffbff, toneMapped: false });
+    const blade = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 1.2, 10), coreMat); blade.position.set(0, 0.17 + 0.6, 0); g.add(blade);
+    const glowMat = new THREE.MeshBasicMaterial({ color: 0x62e6ff, transparent: true, opacity: 0.4, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+    const glow = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.05, 1.26, 12, 1, true), glowMat); glow.position.set(0, 0.19 + 0.6, 0); g.add(glow);
+    const glow2 = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.09, 1.3, 12, 1, true), new THREE.MeshBasicMaterial({ color: 0x3fb8ff, transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false })); glow2.position.set(0, 0.2 + 0.6, 0); g.add(glow2);
+    g.userData.saber = { core: blade, glow, glow2, coreMat, glowMat };
+    add('lightsaber', g);
+  }
+  // ⚒️ 철퇴 — 나무 손잡이 + 가시 돋은 강철 공 머리
+  {
+    const g = new THREE.Group();
+    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.034, 0.86, 12), M.wood); handle.position.set(0, 0.14, 0); g.add(handle);
+    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.039, 0.042, 0.22, 12), M.dark); grip.position.set(0, -0.14, 0); g.add(grip);
+    const pommel = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 8), M.steel); pommel.position.set(0, -0.3, 0); g.add(pommel);
+    const head = new THREE.Group(); head.position.set(0, 0.56, 0); g.add(head);
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.135, 16, 12), toolMat(0x9aa4b0, { rough: 0.26, metal: 0.95 })); head.add(ball);
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 0.07, 12), M.dark); collar.position.y = -0.14; head.add(collar);
+    const spikeGeo = new THREE.ConeGeometry(0.036, 0.15, 6);
+    for (let i = 0; i < 5; i++) { const a = (i / 5) * Math.PI * 2; const sp = new THREE.Mesh(spikeGeo, M.steel); sp.position.set(Math.cos(a) * 0.14, 0, Math.sin(a) * 0.14); sp.rotation.z = -Math.cos(a) * 1.57; sp.rotation.x = Math.sin(a) * 1.57; head.add(sp); }
+    for (const sx of [-1, 1]) { const sp = new THREE.Mesh(spikeGeo, M.steel); sp.position.set(sx * 0.14, 0, 0); sp.rotation.z = sx * 1.57; head.add(sp); }
+    const top = new THREE.Mesh(spikeGeo, M.steel); top.position.y = 0.14; head.add(top);
+    add('mace', g);
+  }
+  // 💢 기관단총 — 콤팩트 바디 + 짧은 총열 + 탄창 · 도트 사이트
+  {
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.095, 0.32), M.black); body.position.set(0, 0, 0.02); g.add(body);
+    const upper = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.032, 0.26), M.dark); upper.position.set(0, 0.062, -0.01); g.add(upper);
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.015, 0.26), M.steel); rail.position.set(0, 0.085, -0.02); g.add(rail);
+    const sight = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.05, 0.06), M.dark); sight.position.set(0, 0.118, 0.03); g.add(sight);
+    const dot = new THREE.Mesh(new THREE.CircleGeometry(0.01, 10), new THREE.MeshBasicMaterial({ color: 0xff5a3a, toneMapped: false })); dot.position.set(0, 0.12, 0.061); g.add(dot);
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.2, 10), M.steel); barrel.rotation.x = Math.PI / 2; barrel.position.set(0, 0.03, -0.24); g.add(barrel);
+    const muzzle = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.02, 0.05, 10), M.black); muzzle.rotation.x = Math.PI / 2; muzzle.position.set(0, 0.03, -0.35); g.add(muzzle);
+    const mag = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.19, 0.05), M.dark); mag.position.set(0, -0.125, -0.02); mag.rotation.x = 0.14; g.add(mag);
+    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.12, 0.055), M.black); grip.position.set(0, -0.095, 0.125); grip.rotation.x = -0.28; g.add(grip);
+    const stock = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.075, 0.16), M.dark); stock.position.set(0, -0.005, 0.255); g.add(stock);
+    const stockPad = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.095, 0.025), M.black); stockPad.position.set(0, -0.01, 0.34); g.add(stockPad);
+    add('smg', g);
+  }
+  // 🛞 미니건 — 회전하는 6총열 다발 + 탄통 + 묵직한 하우징
+  {
+    const g = new THREE.Group();
+    const housing = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.15, 0.32), M.dark); housing.position.set(0, 0.0, 0.08); g.add(housing);
+    const topGrip = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.045, 0.2), M.black); topGrip.position.set(0, 0.1, 0.12); g.add(topGrip);
+    const rearGrip = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.12, 0.055), M.black); rearGrip.position.set(0, -0.02, 0.27); rearGrip.rotation.x = -0.2; g.add(rearGrip);
+    const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.105, 0.18, 16), M.green); drum.rotation.z = Math.PI / 2; drum.position.set(0.12, -0.07, 0.08); g.add(drum);
+    const barrels = new THREE.Group(); barrels.position.set(0, 0.02, -0.1); g.add(barrels);
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const b = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.017, 0.66, 8), M.steel); b.rotation.x = Math.PI / 2; b.position.set(Math.cos(a) * 0.046, Math.sin(a) * 0.046, -0.33); barrels.add(b);
+    }
+    const clampRing = new THREE.Mesh(new THREE.TorusGeometry(0.06, 0.014, 6, 16), M.dark); clampRing.position.set(0, 0.02, -0.42); g.add(clampRing);
+    const clampRing2 = new THREE.Mesh(new THREE.TorusGeometry(0.06, 0.014, 6, 16), M.dark); clampRing2.position.set(0, 0.02, -0.1); g.add(clampRing2);
+    const muzzleRing = new THREE.Mesh(new THREE.TorusGeometry(0.062, 0.016, 6, 16), toolMat(0x8a94a0, { rough: 0.3, metal: 0.9 })); muzzleRing.position.set(0, 0.02, -0.64); g.add(muzzleRing);
+    g.userData.spin = [barrels];
+    add('minigun', g);
+  }
+  // 🎳 유탄발사기 — 굵은 총열 + 원통형 드럼 탄창 + 개머리판
+  {
+    const g = new THREE.Group();
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.066, 0.34, 16), M.green); barrel.rotation.x = Math.PI / 2; barrel.position.set(0, 0.03, -0.2); g.add(barrel);
+    const flair = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.066, 0.07, 16), M.dark); flair.rotation.x = Math.PI / 2; flair.position.set(0, 0.03, -0.39); g.add(flair);
+    const bore = new THREE.Mesh(new THREE.CircleGeometry(0.058, 16), M.black); bore.position.set(0, 0.03, -0.425); bore.rotation.y = Math.PI; g.add(bore);
+    const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.15, 14), M.dark); drum.rotation.x = Math.PI / 2; drum.position.set(0, -0.02, 0.04); g.add(drum);
+    for (let i = 0; i < 6; i++) { const a = (i / 6) * Math.PI * 2; const round = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.16, 8), M.steel); round.rotation.x = Math.PI / 2; round.position.set(Math.cos(a) * 0.052, Math.sin(a) * 0.052, 0.04); drum.add(round); }
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.1, 0.26), M.green); body.position.set(0, 0.01, 0.16); g.add(body);
+    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.13, 0.06), M.black); grip.position.set(0, -0.1, 0.16); grip.rotation.x = -0.3; g.add(grip);
+    const stock = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.11, 0.28), M.green); stock.position.set(0, -0.02, 0.42); g.add(stock);
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.12, 0.03), M.black); pad.position.set(0, -0.02, 0.57); g.add(pad);
+    const sight = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.07, 0.1), M.black); sight.position.set(0, 0.1, 0.1); g.add(sight);
+    add('glauncher', g);
+  }
+  // 🔮 플라즈마 캐논 — 발광 코일 링 + 에너지 코어
+  {
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.1, 0.46), M.white); body.position.set(0, 0.0, 0.04); g.add(body);
+    const top = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.035, 0.3), M.dark); top.position.set(0, 0.065, 0.0); g.add(top);
+    const core = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.36, 12), new THREE.MeshBasicMaterial({ color: 0xaef6ff, toneMapped: false })); core.rotation.x = Math.PI / 2; core.position.set(0, 0.01, -0.32); g.add(core);
+    const coilMat = new THREE.MeshStandardMaterial({ color: 0x62e6ff, roughness: 0.25, metalness: 0.4, emissive: 0x2ab8e6, emissiveIntensity: 1.4 });
+    const coils = [];
+    for (const z of [-0.16, -0.26, -0.36, -0.46]) { const c = new THREE.Mesh(new THREE.TorusGeometry(0.062, 0.016, 8, 18), coilMat); c.position.set(0, 0.01, z); g.add(c); coils.push(c); }
+    const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.036, 0.08, 14), M.dark); nozzle.rotation.x = Math.PI / 2; nozzle.position.set(0, 0.01, -0.5); g.add(nozzle);
+    for (const sx of [-1, 1]) { const cap = new THREE.Mesh(new THREE.SphereGeometry(0.032, 10, 8), M.purple); cap.position.set(sx * 0.045, 0.03, 0.1); g.add(cap); }
+    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.13, 0.06), M.black); grip.position.set(0, -0.1, 0.18); grip.rotation.x = -0.3; g.add(grip);
+    const stock = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.1, 0.3), M.dark); stock.position.set(0, -0.02, 0.42); g.add(stock);
+    const lens = new THREE.Mesh(new THREE.CircleGeometry(0.034, 14), new THREE.MeshBasicMaterial({ color: 0xdffbff, toneMapped: false })); lens.position.set(0, 0.01, -0.541); lens.rotation.y = Math.PI; g.add(lens);
+    g.userData.plasma = { coils, coilMat, core, lens };
+    add('plasma', g);
+  }
+  // 🛩️ 공중 폭격 리모컨 — 안테나 + 빨간 신호등 비콘 + 발사 버튼
+  {
+    const g = new THREE.Group();
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.095, 12, 10), M.white); hand.scale.set(1, 0.85, 1.15); hand.position.set(0, -0.05, 0.09); g.add(hand);
+    const dev = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.085, 0.2), M.dark); dev.position.set(0, 0.05, -0.04); g.add(dev);
+    const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.2, 10), M.red); tube.rotation.x = Math.PI / 2; tube.position.set(-0.055, 0.09, -0.13); g.add(tube);
+    const btn = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.028, 12), M.red); btn.position.set(0.02, 0.1, -0.01); g.add(btn);
+    const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.007, 0.24, 6), M.steel); ant.position.set(0.045, 0.2, 0.04); g.add(ant);
+    const beaconMat = new THREE.MeshBasicMaterial({ color: 0xff4a3a, toneMapped: false });
+    const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.032, 10, 8), beaconMat); beacon.position.set(0.045, 0.33, 0.04); g.add(beacon);
+    const glow = new THREE.Mesh(new THREE.SphereGeometry(0.075, 10, 8), new THREE.MeshBasicMaterial({ color: 0xff4a3a, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false })); glow.position.copy(beacon.position); g.add(glow);
+    const led = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.02, 0.008), new THREE.MeshBasicMaterial({ color: 0x8dff6a, toneMapped: false })); led.position.set(0.02, 0.075, 0.062); g.add(led);
+    g.userData.beacon = { beacon, glow, beaconMat, led };
+    add('airstrike', g);
+  }
+  // 📟 C4 원격폭탄 — 송신기(안테나·화면·기폭 버튼)
+  {
+    const g = new THREE.Group();
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.09, 12, 10), M.white); hand.scale.set(1.05, 0.9, 1.1); hand.position.set(0.02, -0.05, 0.11); g.add(hand);
+    const det = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.13, 0.04), M.dark); det.position.set(0, 0.04, 0); g.add(det);
+    const screen = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.035, 0.01), new THREE.MeshBasicMaterial({ color: 0x8dff6a, toneMapped: false })); screen.position.set(0, 0.075, 0.022); g.add(screen);
+    const btn = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.02, 12), M.red); btn.rotation.x = Math.PI / 2; btn.position.set(0, 0.01, 0.026); g.add(btn);
+    const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.16, 6), M.steel); ant.position.set(0.03, 0.18, 0); g.add(ant);
+    const led = new THREE.Mesh(new THREE.SphereGeometry(0.012, 8, 6), new THREE.MeshBasicMaterial({ color: 0xff3b30, toneMapped: false })); led.position.set(-0.028, 0.09, 0.022); g.add(led);
+    g.userData.c4 = { led, screen };
+    add('c4', g);
+  }
   return models;
+}
+
+// v8 신규 무기 공통 연출 (전기톱 체인·미니건 총열·광선검 험·플라즈마 코일·비콘 깜빡임)
+function animateToolExtras(m, tool, dt, time, firing, spin = 0) {
+  if (tool === 'minigun' && m.userData.spin) m.userData.spin[0].rotation.z += dt * (5 + (spin || (firing ? 1 : 0)) * 48);
+  if (tool === 'chainsaw' && m.userData.chainTex) m.userData.chainTex.offset.y -= dt * (firing ? 7.5 : 0.9);
+  if (tool === 'lightsaber' && m.userData.saber) {
+    const s = m.userData.saber; const fl = 1 + Math.sin(time * 31) * 0.04 + Math.sin(time * 7.3) * 0.03;
+    s.glow.scale.set(fl, 1, fl); s.glowMat.opacity = 0.36 + Math.sin(time * 23) * 0.05;
+  }
+  if (tool === 'plasma' && m.userData.plasma) {
+    const p = m.userData.plasma; const pu = 0.75 + Math.sin(time * 8) * 0.35;
+    p.coilMat.emissiveIntensity = 0.9 + pu * 0.9; p.core.scale.set(1 + pu * 0.08, 1, 1 + pu * 0.08);
+  }
+  if (tool === 'airstrike' && m.userData.beacon) {
+    const b = m.userData.beacon; const bl = (time * 2.4) % 1 < 0.5;
+    b.beaconMat.color.setHex(bl ? 0xff5a44 : 0x551510); b.glow.visible = bl;
+  }
+  if (tool === 'c4' && m.userData.c4) {
+    const c = m.userData.c4; c.led.visible = (time * 3) % 1 < 0.5; c.screen.material.color.setHex(c.led.visible ? 0x8dff6a : 0x2a4a20);
+  }
 }
 
 // ── 1인칭 도구 뷰모델(카메라 부착) ───────────────────────────
@@ -755,6 +956,9 @@ export class ViewModel {
       rocket: [0.03, 0.08, 0.05], taser: [0.02, 0.12, 0.02], freeze: [0.02, 0.1, 0.02], flame: [0.02, 0.1, 0.02],
       bomb: [0.08, 0.2, 0.05], dynamite: [0.1, 0.2, 0.05], blackhole: [0.05, 0.2, 0.02], meteor: [0.1, 0.25, 0.05],
       medkit: [0.1, 0.2, 0.05],
+      chainsaw: [0.12, 0.18, 0.08], axe: [0.52, 0.18, -0.42], lightsaber: [0.34, 0.2, -0.5], mace: [0.5, 0.2, -0.42],
+      smg: [0.02, 0.08, 0], minigun: [0.02, 0.08, 0], glauncher: [0.02, 0.08, 0], plasma: [0.02, 0.08, 0],
+      airstrike: [0.1, 0.22, 0.05], c4: [0.08, 0.2, 0.05],
     };
   }
 
@@ -773,7 +977,7 @@ export class ViewModel {
   }
 
   trigger(type) {
-    const dur = { swing: 0.24, chop: 0.32, sweep: 0.28, recoil: 0.26, kickback: 0.16, launch: 0.34, throw: 0.3, place: 0.22, cast: 0.32, slash: 0.22, heal: 0.3, push: 0.26, reach: 0.22 }[type] || 0.25;
+    const dur = { swing: 0.24, chop: 0.32, sweep: 0.28, recoil: 0.26, kickback: 0.16, launch: 0.34, throw: 0.3, place: 0.22, cast: 0.32, slash: 0.22, heal: 0.3, push: 0.26, reach: 0.22, grind: 0.14 }[type] || 0.25;
     this.anim = { type, t: 0, dur };
     if (type === 'throw') this.hideT = 0.3;
   }
@@ -802,7 +1006,7 @@ export class ViewModel {
     return m.localToWorld(out);
   }
 
-  update(dt, { firing = false, dragging = false, ads = 0 } = {}) {
+  update(dt, { firing = false, dragging = false, ads = 0, spin = 0 } = {}) {
     this.time += dt;
     const m = this.models[this.tool];
     if (!m) return;
@@ -865,16 +1069,20 @@ export class ViewModel {
         scale = 1 + s * 0.12;
       } else if (A.type === 'push' || A.type === 'reach') {
         pos[2] -= Math.sin(Math.min(1, k / 0.5) * Math.PI) * 0.24;
+      } else if (A.type === 'grind') {
+        // 전기톱: 앞으로 밀어내며 잔근 잔근 진동
+        pos[2] -= 0.07 + Math.sin(this.time * 64) * 0.012; pos[1] += Math.sin(this.time * 51) * 0.008; rot[0] += Math.sin(this.time * 47) * 0.02; rot[2] += 0.05;
       }
     }
     if (this.tool === 'blackhole' && m.userData.spin) {
       m.userData.spin[0].rotation.z += dt * 6; m.userData.spin[1].rotation.z -= dt * 4;
     }
     if (this.tool === 'shuriken' && m.children[0]) m.rotation.z += dt * 0.8;
+    animateToolExtras(m, this.tool, dt, this.time, firing, spin);
     m.rotation.set(rot[0], rot[1], rot[2]);
-    const gunLike = ['gun', 'ar', 'railgun', 'sniper', 'rocket', 'taser', 'freeze', 'flame'].includes(this.tool);
+    const gunLike = ['gun', 'ar', 'railgun', 'sniper', 'rocket', 'taser', 'freeze', 'flame', 'smg', 'minigun', 'glauncher', 'plasma'].includes(this.tool);
     if (!gunLike) m.position.set(pos[0], pos[1], pos[2]);
-    else m.position.set(((this.tool === 'gun' || this.tool === 'ar' || this.tool === 'sniper') ? 0 : 0.02) + pos[0], 0.08 + pos[1], ((this.tool === 'gun' || this.tool === 'ar' || this.tool === 'sniper') ? 0.05 : 0.02) + pos[2]);
+    else m.position.set(((this.tool === 'gun' || this.tool === 'ar' || this.tool === 'sniper' || this.tool === 'smg' || this.tool === 'minigun' || this.tool === 'glauncher' || this.tool === 'plasma') ? 0 : 0.02) + pos[0], 0.08 + pos[1], ((this.tool === 'gun' || this.tool === 'ar' || this.tool === 'sniper' || this.tool === 'smg' || this.tool === 'minigun' || this.tool === 'glauncher' || this.tool === 'plasma') ? 0.05 : 0.02) + pos[2]);
     m.scale.setScalar(scale);
     if (dragging) { m.rotation.x += Math.sin(this.time * 20) * 0.03; }
 
@@ -961,11 +1169,14 @@ export class HandTool {
         const s = Math.sin(Math.min(1, k / 0.5) * Math.PI); pos[1] -= s * 0.12; rot[0] += s * 0.3;
       } else if (A.type === 'cast' || A.type === 'heal') {
         const s = Math.sin(Math.min(1, k / 0.5) * Math.PI); pos[1] += s * 0.12; rot[0] -= s * 0.35; scale = 1 + s * 0.1;
+      } else if (A.type === 'grind') {
+        pos[2] -= 0.06 + Math.sin(this.time * 60) * 0.012; rot[0] += Math.sin(this.time * 45) * 0.02;
       }
     }
     if (this.tool === 'blackhole' && m.userData.spin) {
       m.userData.spin[0].rotation.z += dt * 6; m.userData.spin[1].rotation.z -= dt * 4;
     }
+    animateToolExtras(m, this.tool, dt, this.time, !!opts.firing, opts.spin || 0);
     m.rotation.set(rot[0], rot[1], rot[2]);
     m.position.set(pos[0], pos[1], pos[2]);
     m.scale.setScalar(scale);
@@ -1052,32 +1263,33 @@ function makeDinoNameplate(sp) {
   const locked = !!sp.locked;
   const c = document.createElement('canvas');
   const g0 = c.getContext('2d');
-  const font = '900 56px "Noto Sans KR", "Noto Sans CJK KR", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif';
+  const font = '900 96px "Noto Sans KR", "Noto Sans CJK KR", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif';
   g0.font = font;
   const tw = Math.ceil(g0.measureText(label).width);
-  const H = 128, W = Math.max(180, Math.min(1024, tw + 104));
+  // v8: 이름표 캔버스 1.5배 고해상도(96px 폰트) + 최대 이방성 — 멀리서도 글씨가 또렷하게
+  const H = 192, W = Math.max(280, Math.min(1536, tw + 176));
   c.width = W; c.height = H;
   const x = c.getContext('2d');
   x.font = font; x.textAlign = 'center'; x.textBaseline = 'middle'; x.lineJoin = 'round';
   // 반투명 어두운 알약 배경 + 테두리 (잠긴 특수 공룡은 금색 테두리·따뜻한 배경으로 강조)
-  const r = H / 2 - 9;
+  const r = H / 2 - 13;
   x.beginPath();
-  x.moveTo(12 + r, 7); x.arcTo(W - 7, 7, W - 7, H - 7, r); x.arcTo(W - 7, H - 7, 7, H - 7, r);
-  x.arcTo(7, H - 7, 7, 7, r); x.arcTo(7, 7, W - 7, 7, r); x.closePath();
-  x.fillStyle = locked ? 'rgba(40,15,10,0.84)' : 'rgba(10,13,20,0.80)';
+  x.moveTo(18 + r, 10); x.arcTo(W - 10, 10, W - 10, H - 10, r); x.arcTo(W - 10, H - 10, 10, H - 10, r);
+  x.arcTo(10, H - 10, 10, 10, r); x.arcTo(10, 10, W - 10, 10, r); x.closePath();
+  x.fillStyle = locked ? 'rgba(40,15,10,0.86)' : 'rgba(10,13,20,0.82)';
   x.fill();
-  x.lineWidth = locked ? 8 : 5;
-  x.strokeStyle = locked ? '#ffc94d' : 'rgba(255,255,255,0.78)';
-  if (locked) { x.shadowColor = 'rgba(255,120,50,0.9)'; x.shadowBlur = 16; }
+  x.lineWidth = locked ? 12 : 8;
+  x.strokeStyle = locked ? '#ffc94d' : 'rgba(255,255,255,0.8)';
+  if (locked) { x.shadowColor = 'rgba(255,120,50,0.9)'; x.shadowBlur = 24; }
   x.stroke();
   x.shadowBlur = 0;
   // 글자
-  x.shadowColor = 'rgba(0,0,0,0.85)'; x.shadowBlur = 6; x.shadowOffsetY = 2;
+  x.shadowColor = 'rgba(0,0,0,0.85)'; x.shadowBlur = 9; x.shadowOffsetY = 3;
   x.fillStyle = locked ? '#ffe9a8' : '#ffffff';
-  x.fillText(label, W / 2, H / 2 + 2);
+  x.fillText(label, W / 2, H / 2 + 3);
   x.shadowBlur = 0; x.shadowOffsetY = 0;
   const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4; tex.needsUpdate = true;
+  tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 16; tex.needsUpdate = true;
   const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, toneMapped: false, fog: false });
   const sprite = new THREE.Sprite(mat);
   const hLocal = 0.64; // 루트 스케일 전 높이 — 공룡 덩치(scale)에 비례해 커진다

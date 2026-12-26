@@ -502,6 +502,103 @@ export class AudioEngine {
     this._noise({ type: 'bandpass', freq: 1400, q: 0.9, dur: 0.9, gain: 0.1, attack: 0.25, delay: 0.2 });
   }
 
+  // ── v8 신규 무기 효과음 (고음 "띵" 금지 — 모두 450Hz 이하의 저·중음 + 노이즈 계열) ──
+  chainsawRev() {
+    if (!this._gate('chainsawRev', 110)) return;
+    this._tone({ type: 'sawtooth', freq: 62, freqTo: 92, dur: 0.11, gain: 0.26, lp: 520 });
+    this._noise({ type: 'bandpass', freq: 620, freqTo: 980, q: 0.8, dur: 0.11, gain: 0.26, attack: 0.01 });
+    this._tone({ type: 'square', freq: 96, freqTo: 128, dur: 0.09, gain: 0.1, lp: 420 });
+  }
+  axeSwing() {
+    if (!this._gate('axeSwing', 60)) return;
+    this._noise({ type: 'bandpass', freq: 200, freqTo: 620, q: 1.0, dur: 0.26, gain: 0.34, attack: 0.06 });
+    this._tone({ type: 'sine', freq: 120, freqTo: 70, dur: 0.2, gain: 0.16, attack: 0.05 });
+  }
+  axeHit() {
+    if (!this._gate('axeHit', 60)) return;
+    this._tone({ type: 'sine', freq: 118, freqTo: 40, dur: 0.26, gain: 0.85 });
+    this._noise({ type: 'lowpass', freq: 520, freqTo: 110, dur: 0.2, gain: 0.6 });
+    this._noise({ type: 'bandpass', freq: 340, q: 3.2, dur: 0.12, gain: 0.42 });
+    this._noise({ type: 'bandpass', freq: 180, q: 2, dur: 0.16, gain: 0.3, delay: 0.01 });
+  }
+  saberSwing() {
+    if (!this._gate('saberSwing', 70)) return;
+    this._noise({ type: 'bandpass', freq: 170, freqTo: 440, q: 1.4, dur: 0.24, gain: 0.3, attack: 0.04 });
+    this._tone({ type: 'sawtooth', freq: 96, freqTo: 132, dur: 0.22, gain: 0.16, lp: 360, attack: 0.03 });
+  }
+  saberHit() {
+    if (!this._gate('saberHit', 60)) return;
+    this._noise({ type: 'bandpass', freq: 260, freqTo: 130, q: 1.2, dur: 0.16, gain: 0.4 });
+    this._tone({ type: 'sawtooth', freq: 110, freqTo: 60, dur: 0.2, gain: 0.24, lp: 420 });
+    this._tone({ type: 'sine', freq: 140, freqTo: 55, dur: 0.18, gain: 0.4 });
+  }
+  maceSwing() {
+    if (!this._gate('maceSwing', 70)) return;
+    this._noise({ type: 'bandpass', freq: 160, freqTo: 460, q: 0.9, dur: 0.3, gain: 0.32, attack: 0.08 });
+    this._tone({ type: 'sine', freq: 104, freqTo: 66, dur: 0.24, gain: 0.16, attack: 0.06 });
+  }
+  maceSlam() {
+    if (!this._gate('maceSlam', 80)) return;
+    this._tone({ type: 'sine', freq: 98, freqTo: 34, dur: 0.32, gain: 1.0 });
+    this._tone({ type: 'triangle', freq: 62, freqTo: 28, dur: 0.38, gain: 0.5, delay: 0.01 });
+    this._noise({ type: 'lowpass', freq: 480, freqTo: 100, dur: 0.24, gain: 0.62 });
+    this._noise({ type: 'bandpass', freq: 300, q: 4, dur: 0.14, gain: 0.38 });
+    this._noise({ type: 'bandpass', freq: 180, q: 2.5, dur: 0.2, gain: 0.3, delay: 0.015 });
+  }
+  smgShot() {
+    if (!this._gate('smg', 26)) return;
+    this._noise({ type: 'highpass', freq: 420, dur: 0.035, gain: 0.42 });
+    this._noise({ type: 'lowpass', freq: 880, freqTo: 180, dur: 0.085, gain: 0.62 });
+    this._tone({ type: 'sine', freq: 128, freqTo: 50, dur: 0.08, gain: 0.55 });
+    this._noise({ type: 'bandpass', freq: 280, q: 1.1, dur: 0.07, gain: 0.3, delay: 0.008 });
+  }
+  minigunShot() {
+    if (!this._gate('minigun', 18)) return;
+    this._noise({ type: 'bandpass', freq: 320, q: 0.7, dur: 0.05, gain: 0.5 });
+    this._noise({ type: 'lowpass', freq: 1020, freqTo: 220, dur: 0.075, gain: 0.6 });
+    this._tone({ type: 'sine', freq: 98, freqTo: 40, dur: 0.075, gain: 0.62 });
+    this._tone({ type: 'sawtooth', freq: 72, freqTo: 58, dur: 0.05, gain: 0.16, lp: 300 });
+  }
+  grenadeLaunch() {
+    if (!this._gate('grenadeL', 90)) return;
+    this._tone({ type: 'sine', freq: 128, freqTo: 46, dur: 0.2, gain: 0.78 });
+    this._noise({ type: 'lowpass', freq: 760, freqTo: 180, dur: 0.18, gain: 0.5 });
+    this._tone({ type: 'square', freq: 86, freqTo: 60, dur: 0.08, gain: 0.12, lp: 340 });
+  }
+  grenadeBounce() {
+    if (!this._gate('grenadeB', 55)) return;
+    this._tone({ type: 'sine', freq: 150, freqTo: 66, dur: 0.09, gain: 0.4 });
+    this._noise({ type: 'bandpass', freq: 300, q: 3.4, dur: 0.07, gain: 0.3 });
+  }
+  plasmaShot() {
+    if (!this._gate('plasmaS', 80)) return;
+    this._tone({ type: 'sawtooth', freq: 190, freqTo: 74, dur: 0.22, gain: 0.26, lp: 620 });
+    this._tone({ type: 'sine', freq: 120, freqTo: 52, dur: 0.24, gain: 0.5 });
+    this._noise({ type: 'bandpass', freq: 360, freqTo: 160, q: 1.6, dur: 0.2, gain: 0.32, attack: 0.01 });
+  }
+  flareShot() {
+    if (!this._gate('flare', 90)) return;
+    this._tone({ type: 'sine', freq: 140, freqTo: 58, dur: 0.2, gain: 0.72 });
+    this._noise({ type: 'lowpass', freq: 620, freqTo: 160, dur: 0.16, gain: 0.46 });
+  }
+  airstrikeWhistle() {
+    if (!this._gate('airW', 200)) return;
+    // 내려꽂히는 저음 흼 — 450Hz 이하
+    this._tone({ type: 'sine', freq: 430, freqTo: 110, dur: 0.85, gain: 0.2, attack: 0.1 });
+    this._noise({ type: 'bandpass', freq: 420, freqTo: 130, q: 1.8, dur: 0.85, gain: 0.3, attack: 0.1 });
+  }
+  c4Place() {
+    if (!this._gate('c4p', 60)) return;
+    this._noise({ type: 'lowpass', freq: 560, freqTo: 200, dur: 0.06, gain: 0.2 });
+    this._tone({ type: 'sine', freq: 160, freqTo: 96, dur: 0.07, gain: 0.18 });
+  }
+  c4Detonate() {
+    if (!this._gate('c4d', 120)) return;
+    this._tone({ type: 'square', freq: 300, freqTo: 420, dur: 0.22, gain: 0.09, lp: 800 });
+    this._noise({ type: 'lowpass', freq: 900, freqTo: 120, dur: 0.4, gain: 0.5, delay: 0.2 });
+    this._tone({ type: 'sine', freq: 82, freqTo: 30, dur: 0.5, gain: 0.6, delay: 0.2 });
+  }
+
   // ── 지속형 루프 (전기·냉동·화염·블랙홀) ────────────────────
   setLoop(name, on, intensity = 1) {
     if (!this._ok()) return;
@@ -601,6 +698,38 @@ export class AudioEngine {
         }
       }, 70);
       timer = makeTimer();
+    } else if (name === 'chainsaw') {
+      // 전기톱 엔진: 낮은 톱니 엔진 웅웅 + 거친 그라인드 노이즈
+      const o1 = ctx.createOscillator(); o1.type = 'sawtooth'; o1.frequency.value = 58;
+      const o2 = ctx.createOscillator(); o2.type = 'square'; o2.frequency.value = 87;
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 420; lp.Q.value = 1.4;
+      const g1 = ctx.createGain(); g1.gain.value = 0.2;
+      o1.connect(lp); o2.connect(lp); lp.connect(g1);
+      const ns = ctx.createBufferSource(); ns.buffer = this.noiseBuf; ns.loop = true;
+      const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 640; bp.Q.value = 0.7;
+      const ng = ctx.createGain(); ng.gain.value = 0.3;
+      ns.connect(bp); bp.connect(ng);
+      // 톱니 회전 변조(24Hz)
+      const lfo = ctx.createOscillator(); lfo.type = 'sawtooth'; lfo.frequency.value = 24;
+      const lg = ctx.createGain(); lg.gain.value = 0.12;
+      lfo.connect(lg); lg.connect(ng.gain); lg.connect(g1.gain);
+      const o3 = ctx.createOscillator(); o3.type = 'sine'; o3.frequency.value = 116;
+      const g3 = ctx.createGain(); g3.gain.value = 0.08;
+      o3.connect(g3);
+      g1.connect(out); ng.connect(out); g3.connect(out);
+      nodes.push(o1, o2, o3, lfo, ns);
+    } else if (name === 'saber') {
+      // 광선검 험: 낮고 부드러운 웅웅 (86Hz + 129Hz) + 느린 숨쉬는 변조
+      const o1 = ctx.createOscillator(); o1.type = 'sawtooth'; o1.frequency.value = 86;
+      const o2 = ctx.createOscillator(); o2.type = 'sine'; o2.frequency.value = 129;
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 340; lp.Q.value = 2.2;
+      const g1 = ctx.createGain(); g1.gain.value = 0.5;
+      o1.connect(lp); o2.connect(lp); lp.connect(g1);
+      const lfo = ctx.createOscillator(); lfo.type = 'sine'; lfo.frequency.value = 3.4;
+      const lg = ctx.createGain(); lg.gain.value = 0.16;
+      lfo.connect(lg); lg.connect(g1.gain);
+      g1.connect(out);
+      nodes.push(o1, o2, lfo);
     } else if (name === 'blackhole') {
       const o1 = ctx.createOscillator(); o1.type = 'sine'; o1.frequency.value = 46;
       const o2 = ctx.createOscillator(); o2.type = 'sawtooth'; o2.frequency.value = 69;

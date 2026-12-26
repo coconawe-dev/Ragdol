@@ -79,108 +79,171 @@ export const CAMERA_PITCH = { min: -Math.PI, max: 1.12 };
 // hitscan 총기: pellets(산탄 수) · spread(집탄 반경 rad) · adsSpread(조준 시 집탄 반경) · ads:{ fov }(조준 FOV) · auto(누르고 있으면 연사)
 export const WEAPONS = [
   {
-    id: 'grab', emoji: '✋', name: '잡기/던지기', short: '잡기', price: 0, kind: 'grab', cooldown: 0,
+    id: 'grab', emoji: '✋', name: '잡기/던지기', short: '잡기', price: 0, kind: 'grab', cooldown: 0, cat: 'melee',
     range: 5.0,
     desc: '더미를 꾹 잡아 휘두르고 던지기 · 우클릭/점프 버튼으로 강하게 던지기',
   },
   {
-    id: 'punch', emoji: '👊', name: '주먹 펀치', short: '펀치', price: 0, kind: 'instant', cooldown: 0.15,
+    id: 'punch', emoji: '👊', name: '주먹 펀치', short: '펀치', price: 0, kind: 'instant', cooldown: 0.15, cat: 'melee',
     damage: 11, impulse: 11, up: 3.0, radius: 0.5, shake: 0.22, hitstop: 0.028, fov: 0.9, swing: 0.16, contact: 0.055,
     range: 2.25, cone: 0.8, maxTargets: 2,
     desc: '빠르고 경쾌한 잽! 연타로 콤보를 쌓으세요',
   },
   {
-    id: 'hammer', emoji: '🔨', name: '나무 망치', short: '망치', price: 0, kind: 'instant', cooldown: 0.42,
+    id: 'hammer', emoji: '🔨', name: '나무 망치', short: '망치', price: 0, kind: 'instant', cooldown: 0.42, cat: 'melee',
     damage: 25, impulse: 22, up: 8.0, radius: 0.65, shake: 0.5, hitstop: 0.06, fov: 1.6, swing: 0.3, contact: 0.115,
     range: 2.55, cone: 0.85, maxTargets: 3,
     desc: '묵직한 내려찍기 · 큰 충격과 파편 · 머리 강타 시 기절',
   },
   {
-    id: 'bat', emoji: '⚾', name: '야구 배트', short: '배트', price: 0, kind: 'instant', cooldown: 0.36,
+    id: 'bat', emoji: '⚾', name: '야구 배트', short: '배트', price: 0, kind: 'instant', cooldown: 0.36, cat: 'melee',
     damage: 18, impulse: 32, up: 16.0, radius: 0.7, shake: 0.42, hitstop: 0.055, fov: 1.4, swing: 0.26, contact: 0.095,
     range: 2.9, cone: 1.1, maxTargets: 4,
     desc: '홈런 스윕! 여러 더미를 한꺼번에 멀리 날려 보내기',
   },
   {
-    id: 'katana', emoji: '🗡️', name: '카타나', short: '카타나', price: 320, kind: 'instant', cooldown: 0.2,
+    id: 'katana', emoji: '🗡️', name: '카타나', short: '카타나', price: 320, kind: 'instant', cooldown: 0.2, cat: 'melee',
     damage: 20, impulse: 14, up: 4.0, radius: 0.7, shake: 0.28, hitstop: 0.035, fov: 1.2, swing: 0.2, contact: 0.05,
     range: 2.85, cone: 0.95, maxTargets: 3, slash: true, dismember: true, // 맞은 부위(머리·팔·다리)를 베어 낸다
     desc: '날렵한 연속 베기 · 맞은 부위(머리·팔·다리)를 깔끔하게 절단 · 약한 넉백이라 팔이 잘려도 서서 움직임',
   },
   {
-    id: 'bomb', emoji: '💣', name: '폭탄', short: '폭탄', price: 200, kind: 'projectile', cooldown: 0.42,
+    id: 'bomb', emoji: '💣', name: '폭탄', short: '폭탄', price: 200, kind: 'projectile', cooldown: 0.42, cat: 'blast',
     damage: 50, radius: 2.9, impulse: 30, shake: 0.8, hitstop: 0.07, fov: 3, flight: 0.72, fuse: 0.5, expSize: 1.0,
     desc: '포물선으로 날아가 쾅! 범위 폭발',
   },
   {
-    id: 'dynamite', emoji: '🧨', name: '다이너마이트', short: '다이너마이트', price: 330, kind: 'place', cooldown: 0.2,
+    id: 'dynamite', emoji: '🧨', name: '다이너마이트', short: '다이너마이트', price: 330, kind: 'place', cooldown: 0.2, cat: 'blast',
     damage: 62, radius: 3.2, impulse: 34, shake: 0.85, hitstop: 0.075, fov: 3.2, fuse: 1.7, expSize: 1.1,
     desc: '여러 개를 놓고 연쇄 폭발!',
   },
   {
-    id: 'shuriken', emoji: '🔪', name: '칼/수리검', short: '수리검', price: 260, kind: 'projectile', cooldown: 0.15,
+    id: 'shuriken', emoji: '🔪', name: '칼/수리검', short: '수리검', price: 260, kind: 'projectile', cooldown: 0.15, cat: 'melee',
     damage: 15, impulse: 8, radius: 0.42, shake: 0.18, hitstop: 0.025, fov: 0.7, speed: 46, life: 2.2,
     desc: '빠르게 날아가 더미에 박히는 투척 무기',
   },
   {
-    id: 'taser', emoji: '⚡', name: '전기 충격기', short: '전기', price: 380, kind: 'beam', cooldown: 0,
+    id: 'taser', emoji: '⚡', name: '전기 충격기', short: '전기', price: 380, kind: 'beam', cooldown: 0, cat: 'special',
     dps: 30, range: 15, shake: 0.1, desc: '지직거리는 번개로 더미를 경련시키기',
   },
   {
-    id: 'freeze', emoji: '🧊', name: '냉동 광선', short: '냉동', price: 450, kind: 'beam', cooldown: 0,
+    id: 'freeze', emoji: '🧊', name: '냉동 광선', short: '냉동', price: 450, kind: 'beam', cooldown: 0, cat: 'special',
     freezeRate: 0.62, dps: 5, range: 15, desc: '얼려서 꽁꽁! 얼어붙은 더미는 한 방에 산산조각',
   },
   {
-    id: 'flame', emoji: '🔥', name: '화염 방사기', short: '화염', price: 520, kind: 'beam', cooldown: 0,
+    id: 'flame', emoji: '🔥', name: '화염 방사기', short: '화염', price: 520, kind: 'beam', cooldown: 0, cat: 'special',
     dps: 34, burnDps: 12, burnTime: 3.4, shake: 0.08, range: 5.2, cone: 0.42,
     desc: '활활! 불을 붙여 계속 타오르게 하기',
   },
   {
-    id: 'gun', emoji: '🔫', name: '샷건', short: '샷건', price: 380, kind: 'instant', cooldown: 0.62,
+    id: 'gun', emoji: '🔫', name: '샷건', short: '샷건', price: 380, kind: 'instant', cooldown: 0.62, cat: 'gun',
     damage: 13, pellets: 8, spread: 0.105, adsSpread: 0.05, falloff: 0.45, pelletExpand: 1.28,
     impulse: 4.2, up: 1.1, radius: 0.4, shake: 0.68, hitstop: 0.065, fov: 2.4, swing: 0.24, contact: 0.015,
     range: 26, hitscan: true, ads: { fov: 48 }, adsKick: 0.092, topple: true, // 샷건 산탄은 한 방에 여럿 맞아 넘어뜨린다 · 조준 중 반동: 시선이 위로 크게 (약 5.3°)
     desc: '산탄 8발이 부채꼴로 퍼지는 샷건! 근거리 폭딜 · 조준하면 탄 퍼짐이 좁아짐 · 조준 사격 시 화면이 위로 크게 튀어 오름',
   },
   {
-    id: 'ar', emoji: '🪖', name: '돌격소총', short: '소총', price: 560, kind: 'instant', cooldown: 0.105,
+    id: 'ar', emoji: '🪖', name: '돌격소총', short: '소총', price: 560, kind: 'instant', cooldown: 0.105, cat: 'gun',
     damage: 11, impulse: 5.5, up: 1.2, radius: 0.4, shake: 0.14, hitstop: 0.018, fov: 0.7, swing: 0.11, contact: 0.012,
     range: 46, hitscan: true, auto: true, spread: 0.032, adsSpread: 0.0085, ads: { fov: 44 }, adsKick: 0.012, // 조준 중 반동: 발당 아주 살짝 (약 0.7°)
     desc: '누르고 있으면 풀오토 연사! 조준(ADS)으로 집탄률을 높이세요',
   },
   {
-    id: 'railgun', emoji: '🎯', name: '스나이퍼 레일건', short: '레일건', price: 720, kind: 'instant', cooldown: 0.8,
+    id: 'railgun', emoji: '🎯', name: '스나이퍼 레일건', short: '레일건', price: 720, kind: 'instant', cooldown: 0.8, cat: 'gun',
     damage: 75, impulse: 24, up: 3.5, radius: 0.6, shake: 0.55, hitstop: 0.06, fov: 2.6, swing: 0.22, contact: 0.02,
     range: 60, pierceRadius: 0.55, maxPierce: 4, hitscan: true, rail: true, spread: 0, adsSpread: 0, ads: { fov: 26 }, adsKick: 0.105, // 조준 중 반동: 시선이 위로 아주 크게 (약 6°)
     desc: '강력한 관통 레이저! 일직선 위의 여러 더미를 꿰뚫기 · 조준 시 깊게 확대 · 조준 사격 시 화면이 위로 크게 튀어 오름',
   },
   {
-    id: 'sniper', emoji: '🎯', name: '저격총', short: '저격', price: 660, kind: 'instant', cooldown: 1.08,
+    id: 'sniper', emoji: '🎯', name: '저격총', short: '저격', price: 660, kind: 'instant', cooldown: 1.08, cat: 'gun',
     damage: 120, impulse: 46, up: 9, radius: 0.55, shake: 0.95, hitstop: 0.085, fov: 3.4, swing: 0.3, contact: 0.02,
     range: 210, hitscan: true, topple: true, adsKick: 0.115, ads: { fov: 17 }, scope: true, // 조준 사격 시 화면이 크게 튀어 오름 (약 6.6°)
     desc: '정통 실탄 볼트액션 저격총! 조준하면 스코프로 깊게 확대(스코프 오버레이) · 맵 끝까지 한 방 · 헤드샷 특대 데미지 · 조준 사격 시 화면이 크게 튀어 오름',
   },
   {
-    id: 'blackhole', emoji: '🌀', name: '블랙홀', short: '블랙홀', price: 760, kind: 'place', cooldown: 3.4,
+    id: 'blackhole', emoji: '🌀', name: '블랙홀', short: '블랙홀', price: 760, kind: 'place', cooldown: 3.4, cat: 'blast',
     damage: 55, radius: 3.8, impulse: 38, shake: 0.9, hitstop: 0.06, fov: 3.4, duration: 3.0, expSize: 1.15,
     attract: { strength: 78, spin: 5.4, radius: 12 },
     desc: '모든 것을 빨아들였다가 강력하게 뿜어내는 특이점',
   },
   {
-    id: 'meteor', emoji: '☄️', name: '운석', short: '운석', price: 900, kind: 'sky', cooldown: 2.8,
+    id: 'meteor', emoji: '☄️', name: '운석', short: '운석', price: 900, kind: 'sky', cooldown: 2.8, cat: 'blast',
     damage: 118, radius: 4.3, impulse: 44, shake: 1.25, hitstop: 0.1, fov: 4.5, expSize: 1.35, fall: 0.72,
     desc: '하늘에서 떨어지는 거대 운석! 초대형 폭발',
   },
   {
-    id: 'rocket', emoji: '🚀', name: '로켓 발사기', short: '로켓', price: 650, kind: 'projectile', cooldown: 0.85,
+    id: 'rocket', emoji: '🚀', name: '로켓 발사기', short: '로켓', price: 650, kind: 'projectile', cooldown: 0.85, cat: 'blast',
     damage: 66, radius: 3.3, impulse: 37, shake: 0.9, hitstop: 0.07, fov: 3.2, speed: 20, expSize: 1.15,
     desc: '연기 궤적을 그리며 날아가 펑!',
   },
   {
-    id: 'medkit', emoji: '🩹', name: '구급상자', short: '구급상자', price: 0, kind: 'heal', cooldown: 0.7,
+    id: 'medkit', emoji: '🩹', name: '구급상자', short: '구급상자', price: 0, kind: 'heal', cooldown: 0.7, cat: 'special',
     heal: 45, range: 3.4, cone: 0.9,
     desc: '다친 더미를 치료하고 일으켜 세우기 · 쓰러진 더미도 부활',
   },
+  // ── v8: 개성 있는 신규 무기 10종 ──────────────────────────────
+  {
+    id: 'chainsaw', emoji: '🪚', name: '전기톱', short: '전기톱', price: 480, kind: 'instant', cooldown: 0.11, cat: 'melee',
+    damage: 15, impulse: 5, up: 1.2, radius: 0.55, shake: 0.16, hitstop: 0.02, fov: 0.6, swing: 0.12, contact: 0.02,
+    range: 2.7, cone: 0.95, maxTargets: 2, dismember: true, slash: true, grind: true, // 근접 지속 갈아대기 — 맞은 부위(머리·팔·다리)를 잘라 낸다
+    desc: '누르고 있으면 윙윙 갈아대는 지속 절단! 닿은 부위(머리·팔·다리)를 잘라 냄 · 약한 넉백이라 서서 버팀',
+  },
+  {
+    id: 'axe', emoji: '🪓', name: '양손 도끼', short: '도끼', price: 420, kind: 'instant', cooldown: 0.58, cat: 'melee',
+    damage: 78, impulse: 34, up: 12, radius: 0.7, shake: 0.72, hitstop: 0.085, fov: 2.2, swing: 0.38, contact: 0.16,
+    range: 2.95, cone: 0.9, maxTargets: 3, dismember: true, topple: true,
+    desc: '양손으로 치켜들어 내려찍는 묵직한 도끼! 강한 넉백과 절단 · 머리 강타 시 기절',
+  },
+  {
+    id: 'lightsaber', emoji: '⚔️', name: '광선검', short: '광선검', price: 620, kind: 'instant', cooldown: 0.27, cat: 'melee',
+    damage: 34, impulse: 9, up: 2.5, radius: 0.65, shake: 0.24, hitstop: 0.035, fov: 1.2, swing: 0.24, contact: 0.06,
+    range: 3.0, cone: 0.95, maxTargets: 4, slash: true, dismember: true, light: true, glow: 0x62e6ff,
+    desc: '네온빛 발광 블레이드! 부드러운 웅웅 험과 함께 부위를 깔끔하게 절단 · 약한 넉백이라 서서 움직임',
+  },
+  {
+    id: 'mace', emoji: '⚒️', name: '철퇴', short: '철퇴', price: 540, kind: 'instant', cooldown: 0.72, cat: 'melee',
+    damage: 66, impulse: 46, up: 16, radius: 0.75, shake: 0.95, hitstop: 0.1, fov: 3.0, swing: 0.42, contact: 0.2,
+    range: 3.05, cone: 0.95, maxTargets: 3, topple: true,
+    desc: '뾰족 못이 박힌 철퇴! 강력한 골절과 거대한 날리기 넉백 · 닿으면 웬만하면 넘어짐',
+  },
+  {
+    id: 'smg', emoji: '💢', name: '기관단총', short: '기관단총', price: 500, kind: 'instant', cooldown: 0.062, cat: 'gun',
+    damage: 5.5, impulse: 2.4, up: 0.5, radius: 0.35, shake: 0.05, hitstop: 0.01, fov: 0.32, swing: 0.08, contact: 0.01,
+    range: 38, hitscan: true, auto: true, spread: 0.05, adsSpread: 0.018, ads: { fov: 52 }, adsKick: 0.004, falloff: 0.35,
+    desc: '초고속 연사 기관단총! 한 발은 약하지만 세차게 두들겨 움찔(플린치)만 반복 · 조준하면 집탄률 상승',
+  },
+  {
+    id: 'minigun', emoji: '🛞', name: '미니건', short: '미니건', price: 980, kind: 'instant', cooldown: 0.034, cat: 'gun',
+    damage: 5, impulse: 3.4, up: 0.7, radius: 0.35, shake: 0.085, hitstop: 0.008, fov: 0.3, swing: 0.06, contact: 0.01,
+    range: 46, hitscan: true, auto: true, spread: 0.085, adsSpread: 0.045, ads: { fov: 56 }, adsKick: 0.004, falloff: 0.45, spin: true,
+    desc: '6개 총열이 회전하며 쏟아내는 폭풍 연사! 초고속 탄막으로 주변을 갈아 버림',
+  },
+  {
+    id: 'glauncher', emoji: '🎳', name: '유탄발사기', short: '유탄', price: 600, kind: 'projectile', cooldown: 0.85, cat: 'blast',
+    damage: 72, radius: 3.4, impulse: 36, up: 10, shake: 0.85, hitstop: 0.07, fov: 2.8, expSize: 1.15, speed: 26, flight: 0.55, fuse: 0.95, bounces: 2,
+    desc: '포물선으로 굴러 떨어지는 유탄! 바닥·더미에 튕긴 뒤 퍼엉 터짐',
+  },
+  {
+    id: 'plasma', emoji: '🔮', name: '플라즈마 캐논', short: '플라즈마', price: 860, kind: 'projectile', cooldown: 0.95, cat: 'gun',
+    damage: 88, radius: 3.8, impulse: 40, up: 12, shake: 0.9, hitstop: 0.075, fov: 3.4, expSize: 1.3, speed: 38, life: 3.0, glow: 0x62e6ff,
+    desc: '번쩍이는 발광 에너지 구체를 발사! 적중하면 광역 충격파 폭발',
+  },
+  {
+    id: 'airstrike', emoji: '🛩️', name: '공중 폭격 리모컨', short: '공중폭격', price: 720, kind: 'sky', cooldown: 3.2, cat: 'blast',
+    damage: 85, radius: 3.2, impulse: 34, up: 10, shake: 0.9, hitstop: 0.06, fov: 3.0, expSize: 1.1, strikes: 5, spreadR: 2.2, delay: 0.9, interval: 0.22,
+    desc: '조준 지점에 붉은 신호탄을 쏘아 연속 공중 폭격 5연발을 부름!',
+  },
+  {
+    id: 'c4', emoji: '📟', name: 'C4 원격폭탄', short: 'C4', price: 580, kind: 'place', cooldown: 0.35, cat: 'blast',
+    damage: 110, radius: 4.2, impulse: 44, up: 14, shake: 1.1, hitstop: 0.09, fov: 3.6, expSize: 1.35, max: 8,
+    desc: '투척한 C4 폭탄을 한꺼번에 원격 기폭! 다시 누르면 설치한 C4가 일괄 대폭발',
+  },
+];
+export const WEAPON_CATS = [
+  { id: 'melee', label: '🥊 근접 · 도구' },
+  { id: 'gun', label: '🔫 총기 · 에너지' },
+  { id: 'blast', label: '💥 폭발 · 재해' },
+  { id: 'special', label: '⚡ 특수' },
 ];
 export const WEAPON_IDS = WEAPONS.map((w) => w.id);
 export const WEAPON_BY_ID = Object.fromEntries(WEAPONS.map((w) => [w.id, w]));

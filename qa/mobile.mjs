@@ -60,6 +60,7 @@ const layoutRects = (p) => p.evaluate(() => {
   };
 });
 const overlap = (a, b2, pad = 2) => !!a && !!b2 && a.l < b2.r - pad && a.r > b2.l + pad && a.t < b2.b - pad && a.b > b2.t + pad;
+const settleSheet = async (p) => { await p.waitForFunction(() => { const s = document.getElementById('sheet'); if (!s || s.classList.contains('hidden')) return true; return parseFloat(getComputedStyle(s).opacity) > 0.985; }, null, { timeout: 8000 }).catch(() => {}); await p.waitForTimeout(120); };
 const inView = (r, L) => !r || (r.l >= -1 && r.t >= -1 && r.r <= L.vw + 1 && r.b <= L.vh + 1);
 
 // ── 1. 아이패드 세로 (820×1180) ────────────────────────────
@@ -203,7 +204,7 @@ const inView = (r, L) => !r || (r.l >= -1 && r.t >= -1 && r.r <= L.vw + 1 && r.b
   check(await p.evaluate(() => __ragdol.viewMode === 'first'), 'ipad: 👁️ 시점 버튼 → 1인칭 전환');
   await p.tap('#btn-view'); await p.waitForTimeout(250);
   // 상점 시트
-  await p.tap('#btn-shop'); await p.waitForTimeout(700);
+  await p.tap('#btn-shop'); await settleSheet(p);
   const sheet = await p.evaluate(() => { const r = document.getElementById('sheet').getBoundingClientRect(); return { open: window.__ui.sheetOpen, l: r.left, r: r.right, t: r.top, b: r.bottom, vw: innerWidth, vh: innerHeight }; });
   check(sheet.open && sheet.l >= -1 && sheet.r <= sheet.vw + 1 && sheet.b <= sheet.vh + 1 && sheet.t > 20, `ipad: 상점 시트 화면 안에 표시 (t ${sheet.t.toFixed(0)}, b ${sheet.b.toFixed(0)}/${sheet.vh})`);
   await p.screenshot({ path: `${OUT}/ipad-portrait-shop.png` });
@@ -294,7 +295,7 @@ const inView = (r, L) => !r || (r.l >= -1 && r.t >= -1 && r.r <= L.vw + 1 && r.b
   await p.screenshot({ path: `${OUT}/phone-event-menu.png` });
   await p.tap('#btn-event'); await p.waitForTimeout(120);
   // 상점에서 잠긴 도구(로켓) 탭 → 구매 모달
-  await p.tap('#btn-shop'); await p.waitForTimeout(500);
+  await p.tap('#btn-shop'); await settleSheet(p);
   await p.evaluate(() => { const el = document.querySelector('.card[data-weapon="rocket"]'); el && el.scrollIntoView({ block: 'center' }); });
   await p.waitForTimeout(250);
   await p.tap('.card[data-weapon="rocket"] .card-btn'); await p.waitForTimeout(300);
@@ -315,7 +316,7 @@ const inView = (r, L) => !r || (r.l >= -1 && r.t >= -1 && r.r <= L.vw + 1 && r.b
   check(hp1 < hp0 - 3, `phone: 공격 버튼 탭 + 👊 펀치 타격 (hp ${hp0.toFixed(0)} → ${hp1.toFixed(1)})`);
   await p.screenshot({ path: `${OUT}/phone-punch.png` });
   // 상점 시트 화면 안
-  await p.tap('#btn-shop'); await p.waitForTimeout(600);
+  await p.tap('#btn-shop'); await settleSheet(p);
   const sheet = await p.evaluate(() => { const r = document.getElementById('sheet').getBoundingClientRect(); return { open: window.__ui.sheetOpen, l: r.left, r: r.right, t: r.top, b: r.bottom, vw: innerWidth, vh: innerHeight }; });
   check(sheet.open && sheet.l >= -1 && sheet.r <= sheet.vw + 1 && sheet.b <= sheet.vh + 1 && sheet.t >= 0, `phone: 상점 시트 화면 안 (t ${sheet.t.toFixed(0)}–b ${sheet.b.toFixed(0)}/${sheet.vh})`);
   await p.screenshot({ path: `${OUT}/phone-shop.png` });

@@ -5,10 +5,10 @@ import {
   PLAYER, DISASTERS, DISASTER_LOCK, SAY_LINES,
   WANTED, UNIT_TYPES, UNIT_ORDER, HELI_TIERS, DINO_SPECIES, SECURITY_KEY_DROP,
   coinGain, koReward, comboMult, defaultSave, sanitizeSave, wantedStarForScore, unitCountForStar,
-} from './config.js?v=7';
-import { Ragdoll, STEP_DT, clamp, mulberry32, lerp } from './physics.js?v=7';
-import { getLayout, resolveCircle, isCityZone } from './layout.js?v=7';
-import { writeHumanPose, writeCrawlPose, writeKneelPose, lerpAngle } from './humanoid.js?v=7';
+} from './config.js?v=8';
+import { Ragdoll, STEP_DT, clamp, mulberry32, lerp } from './physics.js?v=8';
+import { getLayout, resolveCircle, isCityZone } from './layout.js?v=8';
+import { writeHumanPose, writeCrawlPose, writeKneelPose, lerpAngle } from './humanoid.js?v=8';
 
 export const RESPAWN_DELAY = 2.6;  // KO 후 같은 자리에 새 더미가 나타나기까지(초)
 export const CORPSE_TIME = 6.0;    // KO 시체가 남아 있는 시간(초)
@@ -356,8 +356,8 @@ export class Sandbox {
   partStatus(dm, part) {
     if (part !== 'body' && dm.rd.broken[part]) return 'destroyed';
     const r = (dm.partDmg[part] || 0) / this.partMax(dm, part);
+    // v8: 부위 내구도가 다 닳아도 자동 분리·파괴되지 않는다 → '골절'까지만 (분리(destroyed)는 절단 무기로 베어낸 경우만)
     if (part === 'body') return r >= INJURY.fracture ? 'fractured' : r >= INJURY.bruise ? 'bruised' : 'normal';
-    if (r >= INJURY.destroyed) return 'destroyed';
     if (r >= INJURY.fracture) return 'fractured';
     if (r >= INJURY.bruise) return 'bruised';
     return 'normal';
@@ -810,11 +810,8 @@ export class Sandbox {
     if (!opts.noCombo) this._addCombo();
     if (opts.addPartDmg && part && dm.partDmg[part] !== undefined) {
       dm.partDmg[part] += amount;
-      if (part !== 'body' && !dm.rd.broken[part] && dm.partDmg[part] >= this.partMax(dm, part)) {
-        if (dm.rd.breakGroup(part)) {
-          this.events.push({ type: 'break', id: dm.id, part, x: dm.rd.center().x, y: dm.rd.center().y, z: dm.rd.center().z, coins: 0 });
-        }
-      }
+      // v8: 지우 님 요청 — 부위 내구도가 닳아도 몸이 자동으로 분리되지 않는다 (절단 무기의 dismember 만 예외).
+      //   타박 → 골절 상태(절뚝임·기어가기 등 부상 연출)까지만 적용된다.
       this._refreshPartState(dm, part);
     }
     const c = dm.rd.center();
@@ -905,10 +902,12 @@ export class Sandbox {
     let broke = null;
     if (dmg > 0) {
       dm.partDmg[part] = (dm.partDmg[part] || 0) + dmg;
-      if (part !== 'body' && !rd.broken[part]) {
-        const cut = !!hit.dismember && DISMEMBER_GROUPS.includes(part);
-        if (cut || dm.partDmg[part] >= this.partMax(dm, part)) {
-          if (rd.breakGroup(part)) { broke = part; if (cut) dm.partDmg[part] = Math.max(dm.partDmg[part], this.partMax(dm, part)); }
+      // v8: 부위 분리(절단)는 절단 전용 무기(dismember: 카타나·전기톱·양손 도끼·광선검)로 직접 베어낸 경우에만!
+      //   폭발·총격·해머 같은 충격 피해로는 부위 내구도가 닳아도 몸이 떨어져 나가지 않는다.
+      if (part !== 'body' && !rd.broken[part] && hit.dismember === true && DISMEMBER_GROUPS.includes(part)) {
+        if (rd.breakGroup(part)) {
+          broke = part;
+          dm.partDmg[part] = Math.max(dm.partDmg[part], this.partMax(dm, part));
         }
       }
       this._refreshPartState(dm, part, near.node, { noFaint: !heavyHit });
@@ -988,14 +987,7 @@ export class Sandbox {
     dm.hitFlash = 1;
     this._addCombo();
     const coins = this._gainCoins(coinGain(dealt, this.combo, dm.skin.coinMult) + Math.round(25 * dm.skin.coinMult), point.x, point.y, point.z);
-    const brokenNow = [];
-    for (const g of ['armL', 'armR']) if (rd.breakGroup(g)) brokenNow.push(g);
-    if (dealt > 0 && dm.hp > dm.maxHp * 0.4) { const g = this.rng() < 0.5 ? 'legL' : 'legR'; if (rd.breakGroup(g)) brokenNow.push(g); }
-    for (const g of brokenNow) {
-      dm.partDmg[g] = Math.max(dm.partDmg[g], this.partMax(dm, g));
-      dm.partState[g] = 'destroyed';
-      this.events.push({ type: 'injury', id: dm.id, part: g, prev: 'fractured', state: 'destroyed', x: point.x, y: point.y + 0.2, z: point.z });
-    }
+    // v8: 얼음이 깨질 때도 팔다리가 자동으로 분리되지 않는다 — 보너스 데미지와 함께 온몸이 그대로 무너진다.
     dm.wasRagdoll = true;
     this.events.push({
       type: 'shatter', id: dm.id, skinId: dm.skinId, x: point.x, y: point.y, z: point.z, dx: dir.x, dy: dir.y, dz: dir.z,
@@ -1015,11 +1007,8 @@ export class Sandbox {
     dm.frozen = false; dm.burning = 0; dm.freeze = 0; dm.faint = 0;
     rd.unfreezeRigid();
     rd.autoGetUp = false;
-    rd.breakAll();
-    for (const g of ['head', 'armL', 'armR', 'legL', 'legR']) {
-      dm.partDmg[g] = Math.max(dm.partDmg[g], this.partMax(dm, g));
-      dm.partState[g] = 'destroyed';
-    }
+    // v8: 지우 님 요청 "죽었을 때 몸이 분리되지 않게" — KO 순간 breakAll() 로 머리·팔·다리를 떼어내지 않고
+    //   온전한 한 덩어리 래그돌로 힘없이 쓰러진다. (절단 무기로 이미 베어낸 부위만 그대로 분리 상태 유지)
     if (this.grabbedId === dm.id) this.grabbedId = -1;
     // KO 순간 위로 튀기는 과한 넉백 임펄스 없음 — 힘이 풀려 그대로 쓰러지는 래그돌
     const reward = source === 'dino' ? 0 : koReward(dm.skin);
@@ -1539,8 +1528,10 @@ export class Sandbox {
       case 'grab':
         return { dealt: 0 };
       case 'instant': {
-        if (w.id === 'gun' || w.id === 'ar') { const r = this.hitscanShot(origin, dir3, w); return { dealt: h0 - hpBefore(), hits: r.hits.length, res: r.res, pellets: r.pellets }; }
-        if (w.id === 'railgun') { const r = this.railgunShot(origin, dir3, w); return { dealt: h0 - hpBefore(), hits: r.hits.length }; }
+        if (w.hitscan) {
+          if (w.rail) { const r = this.railgunShot(origin, dir3, w); return { dealt: h0 - hpBefore(), hits: r.hits.length }; }
+          const r = this.hitscanShot(origin, dir3, w); return { dealt: h0 - hpBefore(), hits: r.hits.length, res: r.res, pellets: r.pellets };
+        }
         const hits = this.meleeStrike(origin, dirH, w);
         return { dealt: h0 - hpBefore(), hits: hits.length, results: hits };
       }

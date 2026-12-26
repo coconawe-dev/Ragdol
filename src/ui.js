@@ -1,8 +1,8 @@
 // ui.js — HUD, 도구 바, 상점/맵/더미 시트, 구매 모달, 팝업, 말풍선, 바디 스캔 패널, 재해 메뉴
 import {
-  WEAPONS, WEAPON_BY_ID, WEAPON_IDS, SKINS, SKIN_IDS, STAGES, STAGE_IDS,
+  WEAPONS, WEAPON_BY_ID, WEAPON_IDS, WEAPON_CATS, SKINS, SKIN_IDS, STAGES, STAGE_IDS,
   PART_ORDER, PART_LABEL, PART_STATE_LABEL, comboMult, SLOT_COUNT, isRangedWeapon,
-} from './config.js?v=7';
+} from './config.js?v=8';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -577,29 +577,33 @@ export class UI {
         const w = id ? WEAPON_BY_ID[id] : null;
         return `<span class="eq-chip ${w ? '' : 'empty'}"><b>${i + 1}</b>${w ? w.emoji + ' ' + esc(w.short) : '빈 칸'}</span>`;
       }).join('') + `</div>`;
-      html += `<div class="card-grid">` + WEAPONS.map((w) => {
-        const owned = save.unlocked.includes(w.id);
-        const slotIdx = save.equipped.indexOf(w.id);
-        const equipped = slotIdx >= 0;
-        const active = equipped && g.tool === w.id;
-        const afford = save.coins >= w.price;
-        let tag;
-        if (!owned) {
-          tag = w.price === 0
-            ? `<button class="card-btn buy" data-act="weapon" data-id="${w.id}">무료 해금</button>`
-            : `<button class="card-btn ${afford ? 'buy' : 'poor'}" data-act="weapon" data-id="${w.id}">${afford ? `🪙 ${w.price} 해금` : `🔒 ${w.price} (부족)`}</button>`;
-        } else if (equipped) {
-          tag = `<div class="card-btns"><button class="card-btn active" data-act="weapon" data-id="${w.id}">✔ ${slotIdx + 1}번 칸</button><button class="card-btn unequip" data-act="unequip" data-slot="${slotIdx}">해제</button></div>`;
-        } else {
-          tag = `<button class="card-btn owned" data-act="weapon" data-id="${w.id}">${emptySlot ? '장착하기' : '슬롯 교체'}</button>`;
-        }
-        const badge = equipped ? `<span class="card-slot">${slotIdx + 1}번 장착</span>` : '';
-        return `<div class="card ${owned ? 'owned' : 'locked'} ${active ? 'active' : ''} ${w.kind === 'beam' ? 'beam' : ''}" data-weapon="${w.id}">
-          <div class="card-emoji">${w.emoji}</div>
-          <div class="card-main"><div class="card-name">${esc(w.name)}${badge}</div><div class="card-desc">${esc(w.desc)}</div></div>
-          ${tag}
-        </div>`;
-      }).join('') + `</div>`;
+      html += WEAPON_CATS.map((cat) => {
+        const list = WEAPONS.filter((w) => (w.cat || 'melee') === cat.id);
+        if (!list.length) return '';
+        return `<div class="cat-head"><span>${cat.label}</span><small>${list.length}종</small></div><div class="card-grid">` + list.map((w) => {
+          const owned = save.unlocked.includes(w.id);
+          const slotIdx = save.equipped.indexOf(w.id);
+          const equipped = slotIdx >= 0;
+          const active = equipped && g.tool === w.id;
+          const afford = save.coins >= w.price;
+          let tag;
+          if (!owned) {
+            tag = w.price === 0
+              ? `<button class="card-btn buy" data-act="weapon" data-id="${w.id}">무료 해금</button>`
+              : `<button class="card-btn ${afford ? 'buy' : 'poor'}" data-act="weapon" data-id="${w.id}">${afford ? `🪙 ${w.price} 해금` : `🔒 ${w.price} (부족)`}</button>`;
+          } else if (equipped) {
+            tag = `<div class="card-btns"><button class="card-btn active" data-act="weapon" data-id="${w.id}">✔ ${slotIdx + 1}번 칸</button><button class="card-btn unequip" data-act="unequip" data-slot="${slotIdx}">해제</button></div>`;
+          } else {
+            tag = `<button class="card-btn owned" data-act="weapon" data-id="${w.id}">${emptySlot ? '장착하기' : '슬롯 교체'}</button>`;
+          }
+          const badge = equipped ? `<span class="card-slot">${slotIdx + 1}번 장착</span>` : '';
+          return `<div class="card ${owned ? 'owned' : 'locked'} ${active ? 'active' : ''} ${w.kind === 'beam' ? 'beam' : ''}" data-weapon="${w.id}">
+            <div class="card-emoji">${w.emoji}</div>
+            <div class="card-main"><div class="card-name">${esc(w.name)}${badge}</div><div class="card-desc">${esc(w.desc)}</div></div>
+            ${tag}
+          </div>`;
+        }).join('') + `</div>`;
+      }).join('');
     } else if (this.shopTab === 'skins') {
       html = `<div class="card-grid">` + SKIN_IDS.map((id) => {
         const s = SKINS[id];
