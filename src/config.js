@@ -492,7 +492,8 @@ export const DINO_SPECIES = [
   // ── v12: 선사시대 거대 포식자 2종 — 사르코수쿠스(거대 악어 · 약 11.5m) · 티타노보아(초대형 뱀 · 약 13m) ──
   //   longBody: 몸이 아주 길어 우리 안에서도 가운데 부근만 배회(벽 뚫음 방지)
   { id: 'sarcosuchus', name: '사르코수쿠스', emoji: '🐊', feature: 'croco', color: '#55622f', belly: '#c2b37a', accent: '#2b3218', scale: 1.06, speed: 5.4, eat: 2.8, hp: 1850, locked: false, count: 1, longBody: true, skill: { id: 'deathRoll', name: '데스 롤', kind: 'aoe', cd: 5.4, dur: 1.15, hit: 0.55, range: 2.0, rangePerScale: 5.0, halfArc: 3.15, damage: 54, impulse: 74, up: 24, sound: 'roll' } },
-  { id: 'titanoboa', name: '티타노보아', emoji: '🐍', feature: 'boa', color: '#6f5b2c', belly: '#d6c48c', accent: '#30261a', scale: 1.0, speed: 5.8, eat: 3.0, hp: 1750, locked: false, count: 1, longBody: true, skill: { id: 'constrictFling', name: '휘감아 날리기', kind: 'aoe', cd: 5.0, dur: 1.05, hit: 0.56, range: 2.0, rangePerScale: 4.8, halfArc: 3.15, damage: 50, impulse: 72, up: 23, sound: 'whip' } },
+  // v14: 티타노보아 전체 크기 1/2.3배 (4.35m) — 길이·굵기·히트박스·이름표 높이·스킬 사거리가 dn.scale 에 비례해 함께 줄어든다
+  { id: 'titanoboa', name: '티타노보아', emoji: '🐍', feature: 'boa', color: '#6f5b2c', belly: '#d6c48c', accent: '#30261a', scale: 1 / 2.3, speed: 5.8, eat: 3.0, hp: 1750, locked: false, count: 1, longBody: true, skill: { id: 'constrictFling', name: '휘감아 날리기', kind: 'aoe', cd: 5.0, dur: 1.05, hit: 0.56, range: 2.0, rangePerScale: 4.8, halfArc: 3.15, damage: 50, impulse: 72, up: 23, sound: 'whip' } },
 ];
 // 🚨 v9: 공룡 난동으로 인한 경찰·군인 출동 — 탈출한 공룡이 돌아다니는 동안 천천히 오르는 지명수배 점수(초당)·탈출 순간 점수
 // v10: 공룡 고유 스킬(전부 초강력 넉백) — 종별 쿨타임·사거리·피해·임펄스·상향 (v12: 사르코수쿠스·티타노보아 추가로 12종)

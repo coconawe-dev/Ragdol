@@ -7,10 +7,10 @@ import {
   HERO, HERO_SKILL_BY_ID, HERO_SKILL_IDS, UT_CHARS, UT_BY_ID, UT_IDS, UT,
   isScaryWeapon, isGunWeapon, isDroppableWeapon, isMeleeWeapon,
   coinGain, koReward, comboMult, defaultSave, sanitizeSave, wantedStarForScore, unitCountForStar,
-} from './config.js?v=13';
-import { Ragdoll, STEP_DT, clamp, mulberry32, lerp } from './physics.js?v=13';
-import { getLayout, resolveCircle, isCityZone } from './layout.js?v=13';
-import { writeHumanPose, writeCrawlPose, writeKneelPose, writeFlailPose, lerpAngle } from './humanoid.js?v=13';
+} from './config.js?v=14';
+import { Ragdoll, STEP_DT, clamp, mulberry32, lerp } from './physics.js?v=14';
+import { getLayout, resolveCircle, isCityZone } from './layout.js?v=14';
+import { writeHumanPose, writeCrawlPose, writeKneelPose, writeFlailPose, lerpAngle } from './humanoid.js?v=14';
 
 export const RESPAWN_DELAY = 2.6;  // KO 후 같은 자리에 새 더미가 나타나기까지(초)
 export const CORPSE_TIME = 6.0;    // KO 시체가 남아 있는 시간(초)
@@ -85,6 +85,8 @@ export class Sandbox {
     this._petId = 0;
     this.utChars = [];       // v13: 언더테일 캐릭터 소환 목록 (언더테일 스테이지 전용)
     this._utId = 0;
+    // v14: 멀티플레이 게스트 — 공룡·펫 상태는 호스트 스냅샷이 기준(로컬 AI 이동 중지, 스냅샷 보간)
+    this.dinoRemote = false; this.petRemote = false;
     this.gates = [];
     this.helis = [];
     this.keyDrops = []; this.keys = 0; this._keyId = 1;
@@ -921,7 +923,9 @@ export class Sandbox {
       }
     }
     const res = resolveCircle(x, z, 0.9 * GIANT.scale, this.obstacles, this.stage.halfX - 1.4 * GIANT.scale, this.stage.halfZ - 1.4 * GIANT.scale);
-    const dm = this._freshDummy(res.x, res.z, { hp: GIANT.hp, scale: GIANT.scale, giant: true, grace: 1.4 });
+    // v14: 거인 외형 고정 — 장착한 더미 스킨(예: 강회 로봇=푸른 회색)을 따라가지 않고 항상 기본 크래시(노랑/주황)으로
+    //   소환해 내 화면·다른 사람 화면 모두 같은 색으로 보이게 한다 (멀티에서 거인이 파랗게 보이던 원인)
+    const dm = this._freshDummy(res.x, res.z, { skin: SKIN_LOOKS.crash, hp: GIANT.hp, scale: GIANT.scale, giant: true, grace: 1.4 });
     dm.ai.waitT = 0.3 + this.rng() * 0.5;
     this.dummies.push(dm);
     this.events.push({ type: 'spawn', id: dm.id, x: res.x, z: res.z, skinId: dm.skinId, drop: false, giant: true });
@@ -1019,6 +1023,7 @@ export class Sandbox {
 
   _updatePets(dt) {
     if (!this.pets.length) return;
+    if (this.petRemote) { this._updatePetsPassive(dt); return; }
     const pl = this.player;
     for (let i = this.pets.length - 1; i >= 0; i--) {
       const p = this.pets[i];
@@ -3999,8 +4004,159 @@ export class Sandbox {
     return 1;
   }
 
+  // ══════════════════════ v14: 멀티플레이 — 게스트 측 호스트 스냅샷 반영 (공룡 · 우리 · 펫 · 거인) ══════════════════════
+  // 호스트가 보낸 공룡 상태 [x, z, yaw, hp, alive, stateIdx, animIdx, skillPhase, deadT] 배열을 그대로 맞춘다.
+  // 게스트는 dinoRemote=true 라 _updateDinos 가 AI 이동 대신 보간만 수행하므로 양쪽이 같은 위치/체력/행동을 본다.
+  syncDinosFromHost(list, states, anims) {
+    if (!Array.isArray(list)) return 0;
+    const S = states || [], A = anims || [];
+    let changed = 0;
+    const n = Math.min(list.length, this.dinos.length);
+    for (let i = 0; i < n; i++) {
+      const it = list[i]; if (!Array.isArray(it)) continue;
+      const x = +it[0], z = +it[1], yaw = +it[2], hp = +it[3], alive = !!it[4];
+      const st = S[it[5]] || 'pen', an = A[it[6]] || 'idle', skp = +it[7] || 0, dt0 = +it[8] || 0;
+      const dn = this.dinos[i];
+      if (!Number.isFinite(x) || !Number.isFinite(z)) continue;
+      const now = this.time;
+      if (dn._netX !== undefined) {
+        const dts = Math.max(0.05, now - (dn._netAt || now));
+        dn._nvx = clamp((x - dn._netX) / dts, -30, 30); dn._nvz = clamp((z - dn._netZ) / dts, -30, 30);
+      } else { dn._nvx = 0; dn._nvz = 0; }
+      dn._netX = x; dn._netZ = z; dn._netYaw = yaw; dn._netAt = now; dn._netSnap = true;
+      if (alive) {
+        if (!dn.alive) {
+          // 호스트에서 다시 살아남 → 조용히 부활
+          dn.alive = true; dn.deadT = 0; dn.hp = Number.isFinite(hp) ? hp : dn.maxHp;
+          dn.state = st; dn.anim = an; dn.skillPhase = skp; dn.targetId = -1; dn.preyId = -1; dn.grabPreyId = -1; dn.roarT = 0;
+          dn.x = x; dn.z = z; dn.yaw = yaw;
+          this.events.push({ type: 'dinoSyncRevive', id: dn.id, speciesId: dn.speciesId });
+          changed++;
+        } else {
+          if (Number.isFinite(hp) && Math.abs(hp - dn.hp) > 5) dn.hp = clamp(hp, 0, dn.maxHp);
+          if (dn.state !== st) { dn.state = st; dn.targetId = -1; dn.biteT = 0.42; dn.slashT = 0.4; }
+          if (dn.anim !== an) dn.anim = an;
+          if (st === 'skill') dn.skillPhase = skp;
+        }
+      } else if (dn.alive) {
+        // 호스트에서 쓰러짐 → 게스트도 조용히 KO (코인·지명수배 중복 없음)
+        dn.alive = false; dn.hp = 0; dn.state = 'dead'; dn.anim = 'dead'; dn.deadT = dt0; dn.roarT = 0;
+        dn.grabPreyId = -1; dn.preyId = -1; dn.x = x; dn.z = z; dn.yaw = yaw;
+        this.events.push({ type: 'dinoDown', id: dn.id, speciesId: dn.speciesId, name: dn.name, x, z, scale: dn.scale, reward: 0, source: 'sync' });
+        changed++;
+      } else { dn.deadT = dt0 || dn.deadT; }
+      if (dn._netSnap && Math.hypot(dn.x - x, dn.z - z) > 60) { dn.x = x; dn.z = z; dn.yaw = yaw; } // 순간이동 보정
+    }
+    return changed;
+  }
+  // 우리 문 열림/잠금 상태 — [open(1)/locked(2) 비트]
+  syncGatesFromHost(list) {
+    if (!Array.isArray(list)) return 0;
+    let changed = 0;
+    const n = Math.min(list.length, this.gates.length);
+    for (let i = 0; i < n; i++) {
+      const g = this.gates[i]; const bits = list[i] | 0;
+      const open = !!(bits & 1), locked = !!(bits & 2);
+      if (g.open !== open) {
+        g.open = open;
+        if (g.obstacle) g.obstacle.enabled = !open;
+        this.events.push({ type: 'gateSync', penIdx: g.penIdx, open, x: g.x, z: g.z });
+        changed++;
+      }
+      g.locked = locked;
+    }
+    return changed;
+  }
+  // 거대 고양이·개 (거인의 집) — 호스트 펫 목록을 게스트 목록에 반영 (없으면 생성, 사라지면 제거)
+  syncPetsFromHost(list, states, anims) {
+    if (!Array.isArray(list)) return 0;
+    const S = states || [], A = anims || [];
+    const seen = new Set();
+    let changed = 0;
+    for (const it of list) {
+      if (!Array.isArray(it)) continue;
+      const id = it[0] | 0, kind = (it[1] | 0) === 0 ? 'cat' : 'dog';
+      const def = PET_DEFS[kind] || PET_DEFS.cat;
+      const x = +it[2], z = +it[3], yaw = +it[4], hp = +it[5], alive = !!it[6];
+      const st = S[it[7]] || 'idle', an = A[it[8]] || 'idle';
+      seen.add(id);
+      let p = this.pets.find((q) => q.id === id && q.kind === kind);
+      if (!p) {
+        // 같은 id 의 다른 종이 남아 있으면 정리
+        for (let i = this.pets.length - 1; i >= 0; i--) if (this.pets[i].id === id) this.pets.splice(i, 1);
+        p = {
+          id, kind, name: def.name, x, z, yaw, hp: Number.isFinite(hp) ? hp : def.hp, maxHp: def.hp, alive, hurtT: 0, dieT: 2.6,
+          state: st, anim: an, phase: Math.random() * 6.28, tx: x, tz: z, waitT: 1, attackCd: 1, preyId: -1, preyKind: '', stateT: 0, biteT: 0, chewT: 0, swallowT: 0,
+          biteFrom: null, stepIdx: 0, chewTick: 0, bodyR: def.bodyR, height: def.height, viewScale: def.viewScale, _net: true, _netX: x, _netZ: z, _netYaw: yaw,
+        };
+        this.pets.push(p); changed++;
+      } else {
+        p._netX = x; p._netZ = z; p._netYaw = yaw;
+        if (alive !== p.alive) {
+          p.alive = alive;
+          if (!alive) { p.hp = 0; p.state = 'dead'; p.anim = 'dead'; p.dieT = 2.6; p.preyId = -1; this.events.push({ type: 'petDown', id: p.id, kind: p.kind, name: p.name, x: p.x, z: p.z, reward: 0, source: 'sync' }); }
+          else { p.hp = def.hp; }
+          changed++;
+        }
+        if (alive) {
+          if (Number.isFinite(hp) && Math.abs(hp - p.hp) > 15) p.hp = clamp(hp, 0, def.hp);
+          if (p.state !== st) { p.state = st; p.biteT = 0; p.chewT = 0; }
+          if (p.anim !== an) p.anim = an;
+        }
+      }
+    }
+    for (let i = this.pets.length - 1; i >= 0; i--) {
+      const p = this.pets[i];
+      if (!seen.has(p.id) || !list.some((it) => Array.isArray(it) && (it[0] | 0) === p.id && ((it[1] | 0) === 0 ? 'cat' : 'dog') === p.kind)) {
+        this.events.push({ type: 'petGone', id: p.id, kind: p.kind }); this.pets.splice(i, 1); changed++;
+      }
+    }
+    return changed;
+  }
+  _updatePetsPassive(dt) {
+    for (let i = this.pets.length - 1; i >= 0; i--) {
+      const p = this.pets[i];
+      if (!p.alive) {
+        p.dieT -= dt;
+        if (p.dieT <= 0) { this.events.push({ type: 'petGone', id: p.id, kind: p.kind }); this.pets.splice(i, 1); }
+        continue;
+      }
+      if (p.hurtT > 0) p.hurtT = Math.max(0, p.hurtT - dt);
+      const run = p.anim === 'run' ? 1 : p.anim === 'walk' ? 0.45 : 0;
+      p.phase = (p.phase || 0) + dt * (run ? 8.2 : 1.5);
+      if (p.state === 'bite') p.biteT = Math.min(0.55, (p.biteT || 0) + dt);
+      if (p._netX !== undefined) {
+        const k = Math.min(1, dt * 12);
+        p.x += (p._netX - p.x) * k; p.z += (p._netZ - p.z) * k;
+        p.yaw = lerpAngle(p.yaw, p._netYaw || 0, k);
+      }
+    }
+  }
+  _updateDinosPassive(dt) {
+    for (const dn of this.dinos) {
+      if (dn.hitFlash > 0) dn.hitFlash = Math.max(0, dn.hitFlash - dt * 2.6);
+      if (dn.roarT > 0) dn.roarT -= dt;
+      if (!dn.alive) { dn.deadT = (dn.deadT || 0) + dt; dn.anim = 'dead'; continue; }
+      const anim = dn.anim || 'idle';
+      const rate = (dn.state === 'skill' || dn.state === 'bite' || dn.state === 'slash') ? 9 : anim === 'run' ? (6 + dn.scale * 3) : anim === 'walk' ? 4 : anim === 'eat' ? 4 : 1.2;
+      dn.phase = (dn.phase || 0) + dt * rate;
+      if (dn.state === 'skill') dn.skillPhase = Math.min(1, (dn.skillPhase || 0) + dt / Math.max(0.05, dn.skillDur || dn.sp?.skill?.dur || 1));
+      if (dn.state === 'slash') dn.slashT = Math.max(0, (dn.slashT || 0.4) - dt);
+      if (dn.state === 'bite') dn.biteT = Math.max(0, (dn.biteT || 0.42) - dt);
+      if (dn._netX !== undefined) {
+        const ext = Math.min(0.45, Math.max(0, this.time - (dn._netAt || this.time)));
+        const px = dn._netX + (dn._nvx || 0) * ext, pz = dn._netZ + (dn._nvz || 0) * ext;
+        const k = Math.min(1, dt * 16);
+        dn.x += (px - dn.x) * k; dn.z += (pz - dn.z) * k;
+        dn.yaw = lerpAngle(dn.yaw, dn._netYaw || 0, k);
+      }
+    }
+    this.dinoThreat = 0;
+  }
+
   _updateDinos(dt) {
     if (!this.dinos.length) return;
+    if (this.dinoRemote) { this._updateDinosPassive(dt); return; }
     let escapedAlive = 0;
     for (const dn of this.dinos) {
       if (dn.hitFlash > 0) dn.hitFlash = Math.max(0, dn.hitFlash - dt * 2.6);
@@ -4101,12 +4257,14 @@ export class Sandbox {
       }
       if (dn.state === 'bite') {
         dn.biteT -= dt; dn.anim = 'bite'; dn.phase += dt * 4;
-        dn.x += Math.sin(dn.yaw) * 2.4 * dn.scale * dt; dn.z += Math.cos(dn.yaw) * 2.4 * dn.scale * dt;
+        // v14: 작아진 티타노보아(×1/2.3)도 도망가는 먹이를 잡을 수 있게 돌진 속도·물기 판정에 하한을 둔다
+        const biteLunge = 2.4 * Math.max(1, dn.scale);
+        dn.x += Math.sin(dn.yaw) * biteLunge * dt; dn.z += Math.cos(dn.yaw) * biteLunge * dt;
         if (dn.biteT <= 0) {
           const tgt = this._dinoPreyById(dn.targetId);
           if (tgt && this._isDinoPrey(tgt)) {
             const c = tgt.rd.center();
-            if (Math.hypot(c.x - dn.x, c.z - dn.z) < 3.6 * dn.scale + 1.2) {
+            if (Math.hypot(c.x - dn.x, c.z - dn.z) < Math.max(1.6, 3.6 * dn.scale) + 1.2) {
               // v9: 먹지 않고 할퀴기만 하는 랩터(slashOnly)는 여기 들어오지 않는다
               this._startEating(dn, tgt);
               continue;

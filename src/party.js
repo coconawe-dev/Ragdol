@@ -301,8 +301,9 @@ export class Party {
   _setStatus(s) { this.status = s; try { this.onStatus(s); } catch (e) { /* noop */ } }
 
   players() {
-    const out = [{ pid: this.pid, nick: this.nick, host: this.isHost }];
-    for (const p of this.peers.values()) out.push({ pid: p.pid, nick: p.nick, host: !!p.host });
+    const mySkin = (this.local && this.local.sk) || null;
+    const out = [{ pid: this.pid, nick: this.nick, host: this.isHost, sk: mySkin }];
+    for (const p of this.peers.values()) out.push({ pid: p.pid, nick: p.nick, host: !!p.host, sk: (p.state && p.state.sk) || p.sk || null });
     return out;
   }
 
@@ -349,7 +350,9 @@ export class Party {
   }
 
   async host(nick) {
+    const keepLocal = this.local; // v14: host() 전에 넣어 둔 내 상태(커스텀 스킨 포함)를 유지
     this.leave(true);
+    this.local = keepLocal;
     this.role = 'host';
     this.nick = String(nick || '방장').slice(0, 10);
     this.roomCode = makeRoomCode(4);
@@ -364,7 +367,9 @@ export class Party {
   }
 
   async join(rawCode, nick) {
+    const keepLocal = this.local; // v14: 입장 메시지에 내 커스텀 스킨(sk)이 실리도록 유지
     this.leave(true);
+    this.local = keepLocal;
     const code = normalizeRoomCode(rawCode);
     if (!isValidRoomCode(code)) throw new Error('방 코드를 확인해 주세요 (영문·숫자 4자리).');
     this.role = 'guest';
@@ -395,7 +400,14 @@ export class Party {
     return data;
   }
 
-  _sendJoin() { this.send({ t: 'join', p: { pid: this.pid, nick: this.nick } }); }
+  // v14: 입장 메시지에도 내 커스텀 스킨을 실어 보낸다 (호스트가 새 참가자에게 바로 알려 줄 수 있게)
+  _sendJoin() { this.send({ t: 'join', p: { pid: this.pid, nick: this.nick, sk: (this.local && this.local.sk) || null } }); }
+  // v14: 스킨 변경 등 즉시 반영이 필요할 때 — 다음 tick 을 기다리지 않고 지금 내 상태를 바로 보낸다
+  flushLocal() {
+    if (!this.active || !this.local) return false;
+    this._lastSend = Date.now();
+    return this.send({ t: 'state', p: { pid: this.pid, nick: this.nick, ...this.local } });
+  }
   _clearJoinRetry() { if (this._joinRetry) { clearInterval(this._joinRetry); this._joinRetry = null; } }
 
   _stamp(text) {
@@ -494,20 +506,21 @@ export class Party {
         return;
       }
       if (isNew) {
-        this.peers.set(p.pid, { pid: p.pid, nick: String(p.nick || '플레이어').slice(0, 10), state: null, lastAt: Date.now(), host: false });
+        this.peers.set(p.pid, { pid: p.pid, nick: String(p.nick || '플레이어').slice(0, 10), state: null, sk: p.sk || null, lastAt: Date.now(), host: false });
         this._emitPeers();
       } else {
-        this.peers.get(p.pid).lastAt = Date.now();
+        const pr = this.peers.get(p.pid); pr.lastAt = Date.now(); if (p.sk) pr.sk = p.sk;
       }
       this.send({
         t: 'welcome',
         p: {
           target: p.pid, hostPid: this.hostPid, roomCode: this.roomCode,
           stage: this.stageId,
+          sk: (this.local && this.local.sk) || null, // v14: 호스트 스킨
           snap: this.snapshotProvider ? this.snapshotProvider() : null,
           players: [
-            { pid: this.pid, nick: this.nick, host: true },
-            ...[...this.peers.values()].filter((x) => x.pid !== p.pid).map((x) => ({ pid: x.pid, nick: x.nick, host: false })),
+            { pid: this.pid, nick: this.nick, host: true, sk: (this.local && this.local.sk) || null },
+            ...[...this.peers.values()].filter((x) => x.pid !== p.pid).map((x) => ({ pid: x.pid, nick: x.nick, host: false, sk: (x.state && x.state.sk) || x.sk || null })),
           ],
         },
       });
@@ -519,8 +532,10 @@ export class Party {
       if (p.target && p.target !== this.pid) return;
       for (const pl of (p.players || [])) {
         if (!pl || !pl.pid || pl.pid === this.pid) continue;
-        if (!this.peers.has(pl.pid)) this.peers.set(pl.pid, { pid: pl.pid, nick: pl.nick || '플레이어', state: null, lastAt: Date.now(), host: !!pl.host });
+        if (!this.peers.has(pl.pid)) this.peers.set(pl.pid, { pid: pl.pid, nick: pl.nick || '플레이어', state: null, sk: pl.sk || null, lastAt: Date.now(), host: !!pl.host });
+        else if (pl.sk) { const pr = this.peers.get(pl.pid); pr.sk = pl.sk; if (pr.state) pr.state.sk = pl.sk; }
       }
+      if (p.sk) this.hostSk = p.sk;
       if (this._welcome) {
         const w = this._welcome;
         this._welcome = null;
@@ -546,6 +561,7 @@ export class Party {
       const old = this.peers.get(p.pid);
       const peer = old || { pid: p.pid, nick: p.nick || '플레이어', state: null, lastAt: 0, host: false };
       peer.nick = p.nick || peer.nick;
+      if (p.sk) peer.sk = p.sk;
       peer.state = p;
       peer.lastAt = Date.now();
       this.peers.set(p.pid, peer);

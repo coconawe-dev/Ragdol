@@ -1,6 +1,6 @@
 // models.js — 3D 휴먼 모델(스킨·히어로·표정·재질 틴트) + 손에 든 무기 모델(3인칭) + 1인칭 뷰모델
 import * as THREE from '../vendor/three.module.js';
-import { SKINS, SKIN_LOOKS, sanitizePlayerSkin, PET_DEFS } from './config.js?v=13';
+import { SKINS, SKIN_LOOKS, sanitizePlayerSkin, PET_DEFS } from './config.js?v=14';
 
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
 const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3();
@@ -1257,6 +1257,57 @@ export class ViewModel {
   }
 }
 
+// ── v14: 3인칭 '손에 쥐기' 그립 표 ───────────────────────────
+//  HandTool 루트 좌표계: −Z = 정면(조준 방향), +Y = 위. 표의 g 는 모델 로컬 좌표의 '손잡이 지점'이며
+//  회전 R 뒤 p = −R·g 로 옮겨 손잡이가 정확히 손(루트 원점) 안에 들어오게 한다.
+//  r 은 무기를 자연스럽게 들기 위한 자세(총열·칼날·머리 방향).
+export const HAND_HOLDS = (() => {
+  const T = {
+    // 총기류 — 총열(−Z)을 앞으로 나란히, 손잡이가 손바닥에
+    gun: { r: [0, 0, 0], g: [0, -0.10, 0.10] },
+    ar: { r: [0, 0, 0], g: [0, -0.10, 0.14] },
+    railgun: { r: [0, 0, 0], g: [0, -0.11, 0.13] },
+    sniper: { r: [0, 0, 0], g: [0, -0.11, 0.16] },
+    smg: { r: [0, 0, 0], g: [0, -0.095, 0.125] },
+    minigun: { r: [0.06, 0, 0], g: [0, -0.02, 0.27] },
+    glauncher: { r: [0, 0, 0], g: [0, -0.10, 0.16] },
+    plasma: { r: [0, 0, 0], g: [0, -0.10, 0.18] },
+    rocket: { r: [0, 0, 0], g: [0, -0.06, 0.06] },
+    taser: { r: [0, 0, 0], g: [0, -0.11, 0.14] },
+    freeze: { r: [0, 0, 0], g: [0, -0.10, 0.12] },
+    flame: { r: [0, 0, 0], g: [0, -0.10, 0.10] },
+    // 칼·톱류
+    katana: { r: [0.22, 0, 0], g: [0, 0, 0.13] },        // 칼날(−Z)을 앞으로, 살짝 쳐들어
+    chainsaw: { r: [0, 0, 0], g: [0, -0.03, 0.25] },     // 뒤 손잡이를 쥐고 톱날은 앞으로
+    shuriken: { r: [0, 0, 0], g: [0, 0, 0.05] },
+    // 둔기·도끼·광선검 (모델 손잡이는 +Y, 머리가 위) — 손잡이를 쥐고 앞-위 대각선으로
+    hammer: { r: [-1.0, 0, 0], g: [0, -0.14, 0] },
+    bat: { r: [-1.0, 0, 0], g: [0, -0.16, 0] },
+    axe: { r: [-1.0, 0, 0], g: [0, -0.16, 0] },
+    mace: { r: [-1.0, 0, 0], g: [0, -0.14, 0] },
+    lightsaber: { r: [-1.1, 0, 0], g: [0, -0.02, 0] },
+    // 손에 쥐는 도구·폭탄 (모델에 이미 손 모양이 포함) — 손 모양이 루트 원점에 오게
+    bomb: { r: [0, 0, 0], g: [0, 0, 0] },
+    dynamite: { r: [0, 0, 0], g: [0, -0.02, 0.12] },
+    blackhole: { r: [0, 0, 0], g: [0, -0.1, 0.06] },
+    meteor: { r: [0, 0, 0], g: [0, 0, 0.02] },
+    medkit: { r: [0, 0, 0], g: [0.02, -0.06, 0.12] },
+    airstrike: { r: [0, 0, 0], g: [0, -0.05, 0.09] },
+    c4: { r: [0, 0, 0], g: [0.02, -0.05, 0.11] },
+    hero_pill: { r: [0, 0, 0], g: [0, -0.02, 0] },
+    grab: { r: [0, 0, 0], g: [0, 0, 0] },
+    punch: { r: [0, 0, 0], g: [0, 0, 0.05] },
+  };
+  const out = {};
+  const e = new THREE.Euler(), v = new THREE.Vector3();
+  for (const [id, o] of Object.entries(T)) {
+    e.set(o.r[0], o.r[1], o.r[2], 'XYZ');
+    v.set(o.g[0], o.g[1], o.g[2]).applyEuler(e); // R·g
+    out[id] = { r: o.r, p: [-v.x, -v.y, -v.z] };
+  }
+  return out;
+})();
+
 // ── 3인칭 손에 든 무기(플레이어 오른손에 부착) ────────────────
 export class HandTool {
   constructor(scene) {
@@ -1267,13 +1318,14 @@ export class HandTool {
     this.models = buildToolModels();
     for (const g of Object.values(this.models)) this.root.add(g);
     this.tool = null; this.anim = null; this.time = 0;
-    this.baseRot = ViewModel.baseRots();
+    this.baseRot = {}; // v14: 1인칭 뷰모델 회전 대신 3인칭 손 그립(HAND_HOLDS) 사용
+    for (const [id, h] of Object.entries(HAND_HOLDS)) this.baseRot[id] = h.r;
   }
   setTool(id) {
     this.tool = id; this.anim = null;
     for (const k of Object.keys(this.models)) this.models[k].visible = (k === id);
     const m = this.models[id];
-    if (m) { m.position.set(0, 0, 0); m.rotation.set(0, 0, 0); m.scale.setScalar(1); }
+    if (m) { const h = HAND_HOLDS[id]; m.position.set(h ? h.p[0] : 0, h ? h.p[1] : 0, h ? h.p[2] : 0); m.rotation.set(h ? h.r[0] : 0, h ? h.r[1] : 0, h ? h.r[2] : 0); m.scale.setScalar(1); }
   }
   trigger(type) {
     const dur = { swing: 0.24, chop: 0.32, sweep: 0.28, recoil: 0.26, kickback: 0.16, launch: 0.34, throw: 0.3, place: 0.22, cast: 0.32, slash: 0.22, heal: 0.3, push: 0.26, reach: 0.22 }[type] || 0.25;
@@ -1283,9 +1335,10 @@ export class HandTool {
     this.time += dt;
     const m = this.models[this.tool];
     if (!m) return;
-    const baseRot = this.baseRot[this.tool] || [0, 0, 0];
+    const H = HAND_HOLDS[this.tool] || { r: [0, 0, 0], p: [0, 0, 0] };
+    const baseRot = H.r; // v14: 3인칭 그립 자세
     const rot = [...baseRot];
-    const pos = [0, 0, 0];
+    const pos = [...H.p]; // v14: 손잡이 그립 오프셋
     let scale = 1;
     if (this.anim) {
       const A = this.anim;

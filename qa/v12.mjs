@@ -185,7 +185,7 @@ section('3. 🚪 우리 문 열기 → 탈출 · 보행 모션 · 데스 롤 · 
     for (const dn of sb.dinos) if (dn !== d && dn.state !== 'pen') dn.state = 'pen';
     sb.agents.length = 0; sb.dinoThreat = 0;
     d.x = 20; d.z = 30; d.state = 'hunt'; d.skillCd = 0; d.scanT = 0; d.targetId = -1;
-    for (let i = 0; i < 3; i++) { const o = sb.dummies[i]; o.alive = true; o.hp = o.maxHp = 100; o.grace = 99; o.ai.state = 'idle'; o.ai.waitT = 999; const a = i * 2.1 + 0.4; o.ai.x = 20 + Math.cos(a) * 2.2; o.ai.z = 30 + Math.sin(a) * 2.2; o.rd.reset(o.ai.x, o.ai.z, 0, false); o.rd.setKinematic(); }
+    for (let i = 0; i < 3; i++) { const o = sb.dummies[i]; o.alive = true; o.hp = o.maxHp = 100; o.grace = 99; o.ai.state = 'idle'; o.ai.waitT = 999; const a = i * 2.1 + 0.4; o.ai.x = 20 + Math.cos(a) * 1.2; o.ai.z = 30 + Math.sin(a) * 1.2; o.rd.reset(o.ai.x, o.ai.z, 0, false); o.rd.setKinematic(); }
     const pl = sb.player; pl.x = 20; pl.z = 46; pl.y = 0; pl.vx = 0; pl.vz = 0;
     g.cam.target.set(20, 1.42, 46); g.cam.yaw = 0; g.cam.pitch = 0.42; g.cam.zoomMul = 1.9;
     window.__boaSkill = { coil: 0, spread: 0, sawSkill: false };
@@ -202,7 +202,7 @@ section('3. 🚪 우리 문 열기 → 탈출 · 보행 모션 · 데스 롤 · 
     }, 16);
     window.__boaSkillIv = iv;
     window.__boaPinIv && clearInterval(window.__boaPinIv);
-    window.__boaPinIv = setInterval(() => { if (!window.__boaSkill.sawSkill && d.state === 'hunt') { for (let i = 0; i < 3; i++) { const o = sb.dummies[i]; const a = i * 2.1 + 0.4; o.ai.x = 20 + Math.cos(a) * 2.2; o.ai.z = 30 + Math.sin(a) * 2.2; o.ai.state = 'idle'; o.ai.waitT = 999; o.ai.fleeT = 0; o.rd.reset(o.ai.x, o.ai.z, 0, false); o.rd.setKinematic(); } } }, 30);
+    window.__boaPinIv = setInterval(() => { if (!window.__boaSkill.sawSkill && d.state === 'hunt') { for (let i = 0; i < 3; i++) { const o = sb.dummies[i]; const a = i * 2.1 + 0.4; o.ai.x = 20 + Math.cos(a) * 1.2; o.ai.z = 30 + Math.sin(a) * 1.2; o.ai.state = 'idle'; o.ai.waitT = 999; o.ai.fleeT = 0; o.rd.reset(o.ai.x, o.ai.z, 0, false); o.rd.setKinematic(); } } }, 30);
   });
   const sawBoaSkill = await p.waitForFunction(() => __ragdol.sandbox.dinos.find((x) => x.speciesId === 'titanoboa').state === 'skill', null, { timeout: 40000 }).then(() => true).catch(() => false);
   if (sawBoaSkill) await shot('v12-boa-fling', 250);

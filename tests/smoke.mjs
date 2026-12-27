@@ -1970,7 +1970,8 @@ section('30. 🐊 v12 사르코수쿠스 · 🐍 티타노보아 — 외형 정�
     dn.state = 'hunt'; dn.x = -60; dn.z = -20; dn.skillCd = 0; dn.scanT = 0; dn.targetId = -1;
     s2.player.x = 120; s2.player.z = 100;
     const prey = [];
-    const offs = [[2.5, 0.2], [-2.4, 0.4], [0.2, -2.6]];
+    // v14: 티타노보아가 1/2.3 크기로 작아져 스킬 사거리(≈4.1m)도 비례 축소 → 도망가기 전에 맞도록 더 가까이 배치
+    const offs = dn.speciesId === 'titanoboa' ? [[1.2, 0.1], [-1.15, 0.2], [0.1, -1.25]] : [[2.5, 0.2], [-2.4, 0.4], [0.2, -2.6]];
     for (let i = 0; i < 3; i++) {
       const p = s2.dummies[i];
       p.ai.x = -60 + offs[i][0]; p.ai.z = -20 + offs[i][1]; p.ai.state = 'idle'; p.ai.waitT = 99; p.grace = 99; p.hp = 100; p.maxHp = 100;
@@ -2006,7 +2007,7 @@ section('30. 🐊 v12 사르코수쿠스 · 🐍 티타노보아 — 외형 정�
     dn.state = 'hunt';
     const prey = sE.dummies[0];
     prey.ai.x = -60; prey.ai.z = -10; prey.ai.state = 'idle'; prey.ai.waitT = 30; prey.hp = 10; prey.grace = 99;
-    dn.x = -57.6; dn.z = -10; dn.targetId = prey.id; dn.scanT = 99; dn.skillCd = 99;
+    dn.x = species === 'titanoboa' ? -58.8 : -57.6; dn.z = -10; dn.targetId = prey.id; dn.scanT = 99; dn.skillCd = 99;
     let ate = false, didEat = false, didSwallow = false, minShrink = 1;
     for (let i = 0; i < 60 * 12; i++) {
       sE.step(1 / 60);
@@ -2423,6 +2424,124 @@ section('32. 💛 v13 언더테일 — 맵(더미 0·경찰 0) · 캐릭터 12�
     s.setStage('undertale');
     check(s.dummies.length === 0 && s.wanted.enabled === false && s.agents.length === 0, '다시 언더테일 전환: 더미 0 · 지명수배 비활성 유지');
   }
+}
+
+// ── 33. 🦕👥 v14: 멀티 공룡·우리·펫·거인 동기화 · 커스텀 스킨 전송 · 거인 색 고정 · 티타노보아 1/2.3 · 무기 손 그립 ──
+section('33. v14 — 멀티 공룡/우리/열쇠/펫/거인 동기화 · 커스텀 스킨 동기화 · 거인 색 고정 · 티타노보아 1/2.3 · 무기 3인칭 그립');
+{
+  const { Party, MemoryHub } = await import('../src/party.js');
+  const hub = new MemoryHub(); hub.delay = 0;
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const host = new Party({ hub, pid: 'HOST14', nick: '방장' });
+  const guest = new Party({ hub, pid: 'GST014', nick: '친구' });
+  const skinA = { hatStyle: 'beanie', hat: '#e63946', shirt: '#22d3ee', pants: '#111827', gloves: '#4ade80', body: '#d9a066', shoes: '#ffffff' };
+  const skinB = { hatStyle: 'cap', hat: '#ffd23f', shirt: '#8b5cf6', pants: '#1e2a44', gloves: '#ff6b35', body: '#f2c79b', shoes: '#2a2f3a' };
+  const gotState = { h: [], g: [] }, gotJoin = { h: null }, gotJoinSnap = { g: null }, gotJoinPlayers = { g: null };
+  host.onState = (p) => gotState.h.push(p);
+  guest.onState = (p) => gotState.g.push(p);
+  host.onAction = (a) => { gotJoin.h = a; };
+  guest.onSnapshot = (sn) => { gotJoinSnap.g = sn; };
+  guest.onJoined = (info) => { gotJoinSnap.g = info && info.snap; };
+  const code = await host.host('방장');
+  host.setStageId('park');
+  host.setLocal({ x: 0, y: 0, z: 0, f: 0, s: 'park', sk: skinA });
+  const snap = { st: 'park', d: [[0, 0, 100, 1, 1, 0]], dn: [[-50, 10, 0.5, 1700, 1, 1, 2, 0, 0]], gt: [1, 0], ky: 1, pt: [], gi: [[3, 4, 0.2, 900, 1, 0]] };
+  host.setSnapshotProvider(() => snap);
+  guest.setLocal({ x: 5, y: 0, z: 5, f: 0.5, s: 'park', sk: skinB });
+  host.tick(); guest.tick();
+  await wait(8);
+  let joinErr = null;
+  try { await guest.join(code, '친구'); } catch (e) { joinErr = e.message; }
+  check(!joinErr && guest.active && gotJoinSnap.g && gotJoinSnap.g.dn && gotJoinSnap.g.dn.length === 1 && gotJoinSnap.g.gt && gotJoinSnap.g.gt.length === 2 && gotJoinSnap.g.ky === 1 && gotJoinSnap.g.gi.length === 1,
+    `🦕 입장(welcome) 스냅샷에 공룡(dn ${gotJoinSnap.g?.dn?.length})·우리(gt ${gotJoinSnap.g?.gt?.length})·열쇠(ky ${gotJoinSnap.g?.ky})·거인(gi ${gotJoinSnap.g?.gi?.length})이 바로 실려 온다`);
+  // 입장 후 상태 교환 — sk(커스텀 스킨)가 상태 메시지에 실린다
+  await wait(120); host.tick(); guest.tick(); await wait(15);
+  const hState = gotState.g[gotState.g.length - 1], gState = gotState.h[gotState.h.length - 1];
+  const sameSkin = (a, b) => a && b && a.hatStyle === b.hatStyle && a.hat === b.hat && a.shirt === b.shirt && a.pants === b.pants && a.gloves === b.gloves && a.body === b.body && a.shoes === b.shoes;
+  check(sameSkin(hState && hState.sk, skinA) && sameSkin(gState && gState.sk, skinB), `🎨 상태 메시지에 커스텀 스킨(모자·옷·바지·장갑·몸·신발 + 모자 스타일)이 그대로 실려 양쪽에 도착`);
+  // 스킨 실시간 변경 → flushLocal 즉시 전송
+  const skinA2 = { ...skinA, hatStyle: 'cap', hat: '#4ade80', shirt: '#ffd23f' };
+  host.setLocal({ x: 0, y: 0, z: 0, f: 0, s: 'park', sk: skinA2 });
+  const before = gotState.g.length;
+  const flushed = host.flushLocal();
+  await wait(12);
+  const lastA = gotState.g[gotState.g.length - 1];
+  check(flushed && gotState.g.length === before + 1 && sameSkin(lastA && lastA.sk, skinA2), `🎨 스킨 변경 즉시 반영(flushLocal) — guest 가 받은 스킨 모자 ${lastA?.sk?.hat} · 옷 ${lastA?.sk?.shirt}`);
+  const pmap = host.players();
+  check(pmap.some((p) => p.pid === 'GST014' && p.sk && p.sk.shirt === skinB.shirt), '👥 참가자 목록(players)에도 각자의 스킨이 포함');
+  guest.leave(); host.leave();
+
+  // Sandbox: 게스트 측 스냅샷 반영 (공룡 위치·HP·상태·KO·우리 문·열쇠·펫·거인)
+  const gh = new Sandbox({ seed: 20261225, stage: 'giant_house' });
+  gh.dinoRemote = true; gh.petRemote = true;
+  const g0 = gh.summonGiant(4, 4);
+  const petCat = gh.summonPet('cat', 20, 0);
+  // 로컬 거인 소환은 스킨과 무관하게 항상 크래시(노랑/주황)
+  gh.setSkin('robot');
+  const g1 = gh.summonGiant(6, 6);
+  check(g1 && g1.skinId === 'crash' && g1.isGiant === true && g1.scale === GIANT.scale, `🗿 거인 외형 고정 — 강화 로봇(파란 회색) 스킨 장착 중에도 거인은 크래시(노랑/주황) 스킨 ${g1?.skinId} (같은 화면·다른 사람 화면 모두 같은 색)`);
+  check(gh.pets.length === 0 || Array.isArray(gh.pets), '펫 목록 배열 유지');
+
+  const p = new Sandbox({ seed: 20261225, stage: 'park' });
+  p.dinoRemote = true;
+  const dn0 = p.dinos[0];
+  const x0 = dn0.x, z0 = dn0.z;
+  const hp0 = dn0.hp, keys0 = p.keys, gate0 = p.gates[0].open;
+  const changed = p.syncDinosFromHost([[x0 + 20, z0 + 8, 1.2, hp0 - 300, 1, 2, 2, 0, 0]], ['pen', 'escape', 'hunt', 'skill', 'bite', 'slash', 'eat', 'dead'], ['idle', 'walk', 'run', 'bite', 'slash', 'skill', 'eat', 'dead']);
+  check(changed === 1 || Number.isFinite(dn0._netX), `🦕 게스트 스냅샷 반영: 공룡0 목표 (${dn0._netX.toFixed(1)}, ${dn0._netZ.toFixed(1)}) · 상태 ${dn0.state} · HP ${dn0.hp}/${dn0.maxHp}`);
+  // 패시브 업데이트 — AI 이동 없이 목표로 보간
+  for (let i = 0; i < 30; i++) p.step(1 / 60);
+  check(Math.hypot(dn0.x - (x0 + 20), dn0.z - (z0 + 8)) < 2.5 && dn0.state === 'hunt' && dn0.anim === 'run' && Math.abs(dn0.hp - (hp0 - 300)) < 1,
+    `🦕 게스트 공룡이 호스트 위치로 보간 이동 (${dn0.x.toFixed(1)}, ${dn0.z.toFixed(1)} ← 목표 ${(x0 + 20).toFixed(1)}, ${(z0 + 8).toFixed(1)}) · 상태 hunt · HP 동기화`);
+  // 우리 문 열림 + 열쇠
+  p.syncGatesFromHost([1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  p.keys = 1;
+  check(p.gates[0].open === true && p.gates[0].obstacle.enabled === false && p.keys === 1, '🚪 게스트 스냅샷으로 우리 문 열림 동기화(장애물 해제) · 열쇠 1개');
+  // 공룡 KO 동기화 (조용히 — 코인 중복 없음)
+  const coinsBefore = p.save.coins;
+  p.syncDinosFromHost([[dn0._netX, dn0._netZ, 1.2, 0, 0, 7, 7, 0, 1.5]], ['pen', 'escape', 'hunt', 'skill', 'bite', 'slash', 'eat', 'dead'], ['idle', 'walk', 'run', 'bite', 'slash', 'skill', 'eat', 'dead']);
+  check(dn0.alive === false && dn0.state === 'dead' && dn0.hp === 0 && p.save.coins === coinsBefore, `💀 호스트에서 공룡 KO → 게스트도 dead 동기화 (코인 중복 없음 ${coinsBefore})`);
+  const revived = p.syncDinosFromHost([[dn0._netX, dn0._netZ, 1.2, dn0.maxHp, 1, 0, 0, 0, 0]], ['pen', 'escape', 'hunt', 'skill', 'bite', 'slash', 'eat', 'dead'], ['idle', 'walk', 'run', 'bite', 'slash', 'skill', 'eat', 'dead']);
+  check(dn0.alive === true && dn0.hp === dn0.maxHp && dn0.state === 'pen', `🦕 호스트에서 공룡 부활 → 게스트도 부활(HP ${dn0.hp}/${dn0.maxHp})`);
+
+  // 펫(거대 고양이·개) 동기화 — 게스트 목록 생성·상태·제거
+  const petStates = ['idle', 'walk', 'bite', 'chew', 'swallow', 'dead'], petAnims = ['idle', 'walk', 'run', 'eat', 'dead'];
+  p.syncPetsFromHost([[1, 0, 12.5, -3.5, 0.4, 1500, 1, 1, 1], [2, 1, -8, 6, 1.1, 900, 1, 0, 0]], petStates, petAnims);
+  const pc = p.pets.find((q) => q.id === 1), pd = p.pets.find((q) => q.id === 2);
+  check(p.pets.length === 2 && pc && pc.kind === 'cat' && pd && pd.kind === 'dog' && pc._netX === 12.5 && pd.hp === 900, `🐱🐶 게스트에 호스트 거대 고양이(1) · 거대 개(2) 생성 (HP ${pc?.hp}/${pd?.hp})`);
+  p.step(1 / 60); p.step(1 / 60);
+  p.syncPetsFromHost([[1, 0, 13, -3.5, 0.4, 1500, 0, 5, 4]], petStates, petAnims); // 고양이 KO · 개 사라짐
+  check(p.pets.length === 1 && pc.alive === false && pc.state === 'dead' && pc.anim === 'dead', '🐱 호스트에서 고양이 KO·개 제거 → 게스트 동기화(고양이 dead · 개 목록에서 제거)');
+
+  // 티타노보아 1/2.3 축소
+  const spT = DINO_SPECIES.find((x) => x.id === 'titanoboa');
+  check(Math.abs(spT.scale - 1 / 2.3) < 1e-9 && spT.hp === 1750, `🐍 티타노보아 크기 ${spT.scale.toFixed(4)} (1/2.3배 · 기존 1.0) · HP ${spT.hp} 유지`);
+  const sbB = new Sandbox({ seed: 12 });
+  const tb = sbB.dinos.find((d) => d.speciesId === 'titanoboa');
+  check(Math.abs(tb.scale - 1 / 2.3) < 1e-9 && Math.abs(tb.sp.scale - 1 / 2.3) < 1e-9, `🐍 소환된 티타노보아 scale=${tb.scale.toFixed(3)} → 몸길이 약 ${(12.9 * tb.scale).toFixed(1)}m · 히트박스 반지름 ${(0.82 * tb.scale).toFixed(2)}m`);
+  // 사르코수쿠스 HP는 1850 유지 (3200 상향 요청은 취소됨)
+  const spS = DINO_SPECIES.find((x) => x.id === 'sarcosuchus');
+  check(spS.hp === 1850, `🐊 사르코수쿠스 HP ${spS.hp} 유지 (취소된 3200 상향 미적용)`);
+
+  // 3인칭 손 그립 표 — 손잡이가 정확히 손(원점)에 오는지, 총구·칼날이 앞(−Z)을 향하는지 수학적으로 검증
+  const { HAND_HOLDS } = await import('../src/models.js');
+  const THREE = await import('../vendor/three.module.js');
+  const gripIds = ['gun', 'ar', 'railgun', 'sniper', 'smg', 'minigun', 'glauncher', 'plasma', 'rocket', 'taser', 'freeze', 'flame', 'katana', 'chainsaw', 'axe', 'lightsaber', 'mace', 'bat', 'hammer', 'shuriken', 'bomb', 'dynamite', 'blackhole', 'meteor', 'medkit', 'airstrike', 'c4', 'hero_pill'];
+  const grips = { gun: [0, -0.10, 0.10], ar: [0, -0.10, 0.14], railgun: [0, -0.11, 0.13], sniper: [0, -0.11, 0.16], smg: [0, -0.095, 0.125], minigun: [0, -0.02, 0.27], glauncher: [0, -0.10, 0.16], plasma: [0, -0.10, 0.18], rocket: [0, -0.06, 0.06], taser: [0, -0.11, 0.14], freeze: [0, -0.10, 0.12], flame: [0, -0.10, 0.10], katana: [0, 0, 0.13], chainsaw: [0, -0.03, 0.25], axe: [0, -0.16, 0], lightsaber: [0, -0.02, 0], mace: [0, -0.14, 0], bat: [0, -0.16, 0], hammer: [0, -0.14, 0], shuriken: [0, 0, 0.05], bomb: [0, 0, 0], dynamite: [0, -0.02, 0.12], blackhole: [0, -0.1, 0.06], meteor: [0, 0, 0.02], medkit: [0.02, -0.06, 0.12], airstrike: [0, -0.05, 0.09], c4: [0.02, -0.05, 0.11], hero_pill: [0, -0.02, 0] };
+  let gripMaxErr = 0, missingHold = 0;
+  for (const id of gripIds) {
+    const H = HAND_HOLDS[id]; if (!H) { missingHold++; continue; }
+    const g = grips[id];
+    const v = new THREE.Vector3(g[0], g[1], g[2]).applyEuler(new THREE.Euler(H.r[0], H.r[1], H.r[2], 'XYZ')).add(new THREE.Vector3(H.p[0], H.p[1], H.p[2]));
+    gripMaxErr = Math.max(gripMaxErr, v.length());
+  }
+  check(missingHold === 0 && gripMaxErr < 1e-9, `🖐️ 3인칭 손 그립 표 ${gripIds.length}종 — 무기 손잡이가 모두 손(루트 원점)에 정확히 위치 (최대 오차 ${gripMaxErr.toExponential(1)}m)`);
+  // 총열(−Z)이 앞을 보고, 둔기 손잡이(+Y)는 앞-위 대각선으로 기울었는지
+  const gunFwd = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(...HAND_HOLDS.gun.r, 'XYZ'));
+  const hamUp = new THREE.Vector3(0, 1, 0).applyEuler(new THREE.Euler(...HAND_HOLDS.hammer.r, 'XYZ'));
+  const katFwd = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(...HAND_HOLDS.katana.r, 'XYZ'));
+  check(gunFwd.z < -0.99 && hamUp.z < -0.5 && hamUp.y > 0.3 && katFwd.z < -0.95 && katFwd.y > 0.15,
+    `🎯 그립 자세 — 총열은 정면(${gunFwd.z.toFixed(2)}), 망치는 앞-위 대각선(${hamUp.y.toFixed(2)}, ${hamUp.z.toFixed(2)}), 카타나는 살짝 쳐든 칼날(${katFwd.y.toFixed(2)})`);
 }
 
 console.log(`\n결과: ${pass} 통과 / ${fail} 실패`);

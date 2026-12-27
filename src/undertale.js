@@ -3,8 +3,8 @@
 //  · 스킬 시전 모션(팔 들기/돌진/회전/점프/부양) + 화려한 3D VFX(블래스터·뼈·창·삼지창·별·탄막·레이저·스포트라이트)
 //  · 모든 효과음은 audio.js 의 저음/신스 계열 (고음 "띵" 금지)
 import * as THREE from '../vendor/three.module.js';
-import { UT_BY_ID } from './config.js?v=13';
-import { attachDinoHpBar } from './models.js?v=13';
+import { UT_BY_ID } from './config.js?v=14';
+import { attachDinoHpBar } from './models.js?v=14';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const lerp = (a, b, t) => a + (b - a) * t;

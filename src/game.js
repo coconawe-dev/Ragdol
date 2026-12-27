@@ -6,19 +6,27 @@ import {
   equipWeapon, unequipWeapon, isRangedWeapon, SLOT_COUNT, CAMERA_PITCH, DINO_SPECIES,
   isGunWeapon, isScaryWeapon, isDroppableWeapon, GIANT, PET_DEFS, sanitizePlayerSkin, defaultPlayerSkin,
   HERO, HERO_SKILL_BY_ID, HERO_SKILL_IDS, UT_CHARS, UT_BY_ID, UT_IDS, UT,
-} from './config.js?v=13';
-import { Sandbox } from './combat.js?v=13';
-import { Ragdoll, clamp, lerp } from './physics.js?v=13';
-import { AudioEngine } from './audio.js?v=13';
-import { Vfx, makeLightningPoints } from './effects.js?v=13';
-import { DummyView, ViewModel, HandTool, LionView, DinoView, HeliView, PetView, HeroFx, applyHeroLook, buildSingleToolModel, setDinoHp } from './models.js?v=13';
-import { buildStage, buildStageEnvironment } from './stages.js?v=13';
-import { UtCharView, UtSkillFx } from './undertale.js?v=13';
-import { writeHumanPose, lerpAngle } from './humanoid.js?v=13';
-import { Party, normalizeRoomCode, isValidRoomCode } from './party.js?v=13';
+} from './config.js?v=14';
+import { Sandbox } from './combat.js?v=14';
+import { Ragdoll, clamp, lerp } from './physics.js?v=14';
+import { AudioEngine } from './audio.js?v=14';
+import { Vfx, makeLightningPoints } from './effects.js?v=14';
+import { DummyView, ViewModel, HandTool, LionView, DinoView, HeliView, PetView, HeroFx, applyHeroLook, buildSingleToolModel, setDinoHp } from './models.js?v=14';
+import { buildStage, buildStageEnvironment } from './stages.js?v=14';
+import { UtCharView, UtSkillFx } from './undertale.js?v=14';
+import { writeHumanPose, lerpAngle } from './humanoid.js?v=14';
+import { Party, normalizeRoomCode, isValidRoomCode } from './party.js?v=14';
 
 const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3();
 const _camEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+// v14: 멀티플레이 공룡·펫 스냅샷 인덱스 (페이로드 절약용 — 상태/애니메이션을 번호로 보낸다)
+const DINO_NET_STATES = ['pen', 'escape', 'hunt', 'skill', 'bite', 'slash', 'eat', 'dead'];
+const DINO_NET_ANIMS = ['idle', 'walk', 'run', 'bite', 'slash', 'skill', 'eat', 'dead'];
+const PET_NET_STATES = ['idle', 'walk', 'bite', 'chew', 'swallow', 'dead'];
+const PET_NET_ANIMS = ['idle', 'walk', 'run', 'eat', 'dead'];
+const GIANT_NET_SKINS = ['crash', 'wood', 'gold', 'robot']; // 거인 외형(스냅샷에 함께 실어 양쪽 화면 색을 맞춘다)
+const _r1 = (v) => Math.round((+v || 0) * 10) / 10;
+const _r2 = (v) => Math.round((+v || 0) * 100) / 100;
 
 const SKIN_FX = {
   crash: { palette: [1, 0.82, 0.38], debrisColors: [0xffc233, 0x2d3142, 0xff6b35, 0xf2e3c6] },
@@ -150,7 +158,7 @@ export class Game {
     this._beamT = 0; this._arcT = 0; this._sparkleT = 0; this._lightT = 0;
     this.dummyViews = new Map();
     this.pitchRecoil = 0;             // 조준 중 반동으로 아직 시선(pitch)에 얹히는 중인 양(rad)
-    this.party = null; this.partyStatus = ''; this.remoteAvatars = new Map(); this.lionViews = [];
+    this.party = null; this.partyStatus = ''; this.remoteAvatars = new Map(); this._peerSkins = new Map(); this.lionViews = [];
     this.dinoViews = []; this.heliViews = new Map(); this.keyViews = new Map(); this._nearGate = null;
     this.petViews = new Map(); this._nearPet = null; // v11: 거대 고양이·개 뷰 · 근처 펫 하우스 소환 패드
     this.utViews = new Map();                   // v13: 언더테일 캐릭터 12종 뷰
@@ -357,9 +365,9 @@ export class Game {
       const fx = Math.sin(dm.ai.facing), fz = Math.cos(dm.ai.facing);
       const s = dm.scale || 1;
       h.root.scale.setScalar(0.84 * s);
-      h.root.position.set(hn.x + fx * 0.08 * s, hn.y + 0.02 * s + (dm.isGiant ? 0 : 0), hn.z + fz * 0.08 * s);
+      h.root.position.set(hn.x + fx * 0.03 * s, hn.y + 0.02 * s + (dm.isGiant ? 0 : 0), hn.z + fz * 0.03 * s);
       h.root.up.set(0, 1, 0);
-      h.root.lookAt(hn.x + fx * 0.08 * s - fx, hn.y + 0.02 * s - 0.01, hn.z + fz * 0.08 * s - fz);
+      h.root.lookAt(hn.x + fx * 0.03 * s - fx, hn.y + 0.02 * s - 0.01, hn.z + fz * 0.03 * s - fz);
       h.update(realDt, { firing: dm.attackAnim > 0.04 });
     }
     const helis = this.sandbox.helis || [];
@@ -642,11 +650,11 @@ export class Game {
     const sb = this.sandbox;
     if (g.open) {
       const r = sb.closeGate(g.penIdx);
-      if (r.ok) { this.audio.click(); if (this.ui) this.ui.toast('🚪 우리 문을 닫았어요'); }
+      if (r.ok) { this.audio.click(); this._netAct({ k: 'gate', idx: g.penIdx, open: false }); if (this.ui) this.ui.toast('🚪 우리 문을 닫았어요'); }
       return r.ok;
     }
     const res = sb.openGate(g.penIdx);
-    if (res.ok) this.audio.equip();
+    if (res.ok) { this.audio.equip(); this._netAct({ k: 'gate', idx: g.penIdx, open: true }); }
     else if (res.reason === 'needKey') {
       this.audio.deny();
       if (this.ui) this.ui.toast(`🔒 보안 열쇠가 필요해요! (보유 ${sb.keys}개) — 쥬라기 공원 보안요원을 처치해 얻으세요`);
@@ -1109,11 +1117,22 @@ export class Game {
       this.addShake(0.12);
       return null;
     }
-    let fx = Math.sin(this.playerFacing), fz = Math.cos(this.playerFacing);
+    // v14: 멀티플레이 게스트 — 호스트가 소환하고 스냅샷으로 모두에게 거인이 보인다
+    if (this.party && this.party.active && this.party.isGuest) {
+      this._netAct({ k: 'giantSummon', x: _r1(pl.x), z: _r1(pl.z), facing: _r2(this.playerFacing) });
+      if (this.ui) this.ui.toast('🗿 거인 소환 요청!');
+      return null;
+    }
+    return this._summonGiantAt(pl.x, pl.z, this.playerFacing);
+  }
+  _summonGiantAt(x, z, facing) {
+    const sb = this.sandbox, pl = sb.player;
+    if (sb.stage.id !== 'giant_house') return null;
+    let fx = Math.sin(facing), fz = Math.cos(facing);
     if (!Number.isFinite(fx) || !Number.isFinite(fz) || Math.hypot(fx, fz) < 0.1) { fx = Math.sin(this.camFaceYaw()); fz = Math.cos(this.camFaceYaw()); }
     // v11: 거인 ×20 — 몸집(반지름)에 맞춰 앞쪽 충분한 거리에 소환 (플레이어와 겹치지 않게)
     const spawnDist = Math.max(4.0, GIANT.scale * 1.1);
-    const dm = sb.summonGiant(pl.x + fx * spawnDist, pl.z + fz * spawnDist);
+    const dm = sb.summonGiant(x + fx * spawnDist, z + fz * spawnDist);
     if (!dm) return null;
     this.audio.ensure();
     this.addShake(0.62);
@@ -1131,6 +1150,17 @@ export class Game {
       if (this.ui) this.ui.toast('🏠 고양이 집·강아지 집은 거인의 집에만 있어요!');
       return null;
     }
+    // v14: 멀티플레이 게스트 — 호스트가 소환하고 스냅샷으로 모두에게 보인다
+    if (this.party && this.party.active && this.party.isGuest) {
+      this._netAct({ k: 'petSummon', kind });
+      if (this.ui) this.ui.toast(kind === 'cat' ? '🐱 고양이 소환 요청!' : '🐶 강아지 소환 요청!');
+      return null;
+    }
+    return this._summonPetAtHouse(kind);
+  }
+  _summonPetAtHouse(kind) {
+    const sb = this.sandbox;
+    if (sb.stage.id !== 'giant_house') return null;
     const ph = (sb.petHouses || []).find((h) => h.kind === kind);
     if (!ph) return null;
     const def = PET_DEFS[kind];
@@ -1238,6 +1268,8 @@ export class Game {
     if (cfg) this.save.playerSkin = sanitizePlayerSkin(cfg);
     applyHeroLook(this.playerView, this.save.playerSkin);
     this.persist();
+    // v14: 스킨을 바꾸면 같은 방 사람들에게 바로 보이게 즉시 전송
+    if (this.party && this.party.active) { this.party.setLocal(this.netAvatarState()); this.party.flushLocal(); }
   }
 
   selectSlot(i, silent = false) {
@@ -2844,7 +2876,7 @@ export class Game {
           if (!this.keyViews.has(ev.id)) this.addKeyView({ id: ev.id, x: ev.x, z: ev.z });
           ui.toast('🔑 황금 보안 열쇠가 떨어졌어요!');
           break;
-        case 'keyPickup': ui.toast(`🔑 보안 열쇠 획득! (보유 ${ev.keys}개)`); au.heal(); break;
+        case 'keyPickup': ui.toast(`🔑 보안 열쇠 획득! (보유 ${ev.keys}개)`); au.heal(); if (this.party && this.party.active && this.party.isGuest) this._netAct({ k: 'keyGain' }); break;
         case 'dinoRoar': {
           if (au._gate && au._gate('dinoRoar', 500)) {
             au._noise({ type: 'lowpass', freq: 380, freqTo: 120, dur: 0.85, gain: 0.5, attack: 0.06 });
@@ -3651,7 +3683,7 @@ export class Game {
     const pitch = Math.asin(clamp(this.camFwd.y, -0.75, 0.75));
     const cp = Math.cos(pitch);
     const ax = fwdX * cp, ay = Math.sin(pitch), az = fwdZ * cp;
-    const px = hand.x + fwdX * 0.1, py = hand.y + 0.02, pz = hand.z + fwdZ * 0.1;
+    const px = hand.x + fwdX * 0.03, py = hand.y + 0.02, pz = hand.z + fwdZ * 0.03;
     this.handTool.root.position.set(px, py, pz);
     this.handTool.root.up.set(0, 1, 0);
     this.handTool.root.lookAt(px - ax, py - ay, pz - az); // 모델의 -Z(앞)가 조준 방향
@@ -3950,7 +3982,7 @@ export class Game {
       mode: this.netMode(),
       stageId: this.sandbox.stage.id,
       nick: nick(),
-      onStatus: (s) => { this.partyStatus = s; if (this.ui && this.ui.renderParty) this.ui.renderParty(this.partyInfo()); },
+      onStatus: (s) => { this.partyStatus = s; this.refreshNetRole(); if (this.ui && this.ui.renderParty) this.ui.renderParty(this.partyInfo()); },
       onPeers: () => { if (this.ui && this.ui.renderParty) this.ui.renderParty(this.partyInfo()); },
       onJoined: (info) => this.onPartyJoined(info),
       onState: (ps, isNew) => this.onPeerState(ps, isNew),
@@ -3961,14 +3993,23 @@ export class Game {
     });
     return this.party;
   }
+  // v14: 게스트가 된 클라이언트는 공룡·펫을 호스트 스냅샷으로만 움직인다 (AI 중지 · 보간)
+  refreshNetRole() {
+    const p = this.party;
+    const guest = !!(p && p.active && p.isGuest);
+    if (this.sandbox) { this.sandbox.dinoRemote = guest; this.sandbox.petRemote = guest; }
+    return guest;
+  }
   async hostRoom() {
     const p = this._ensureParty();
     this.partyStatus = '방을 여는 중…'; if (this.ui && this.ui.renderParty) this.ui.renderParty(this.partyInfo());
     try {
+      p.setLocal(this.netAvatarState());
       const code = await p.host((this.ui && this.ui.partyNick && this.ui.partyNick()) || '방장');
       p.setStageId(this.sandbox.stage.id);
       p.setSnapshotProvider(() => this.buildSnapshot());
       p.setLocal(this.netAvatarState());
+      this.refreshNetRole();
       this.partyStatus = `방이 열렸어요 · 코드 ${code} — 친구에게 코드를 알려 주세요!`;
     } catch (e) {
       this.partyStatus = (e && e.message) || '방을 열지 못했어요.';
@@ -3983,8 +4024,10 @@ export class Game {
     if (!isValidRoomCode(code)) { this.partyStatus = '방 코드를 확인해 주세요 (영문·숫자 4자리).'; if (this.ui && this.ui.renderParty) this.ui.renderParty(this.partyInfo()); return false; }
     this.partyStatus = `방 ${code}을 찾는 중…`; if (this.ui && this.ui.renderParty) this.ui.renderParty(this.partyInfo());
     try {
+      p.setLocal(this.netAvatarState()); // v14: 입장 메시지에 내 커스텀 스킨(sk)이 바로 실려 나가게
       await p.join(code, (this.ui && this.ui.partyNick && this.ui.partyNick()) || '플레이어');
       p.setLocal(this.netAvatarState());
+      this.refreshNetRole();
       this.partyStatus = `방 ${p.roomCode}에 들어왔어요!`;
       if (this.ui && this.ui.renderParty) this.ui.renderParty(this.partyInfo());
       return true;
@@ -3998,6 +4041,8 @@ export class Game {
   leaveRoom() {
     if (this.party) this.party.leave();
     for (const pid of [...this.remoteAvatars.keys()]) this.removeAvatar(pid);
+    if (this._peerSkins) this._peerSkins.clear();
+    this.refreshNetRole();
     this.partyStatus = '방에서 나왔어요';
     if (this.ui && this.ui.renderParty) this.ui.renderParty(this.partyInfo());
   }
@@ -4019,6 +4064,7 @@ export class Game {
       air: +this._airSmooth.toFixed(2),
       t: this.tool || '', ads: +this.adsT.toFixed(2),
       an: pa ? [pa.type, +Math.min(1, pa.t / pa.dur).toFixed(2)] : null,
+      sk: sanitizePlayerSkin(this.save.playerSkin), // v14: 내 커스텀 스킨(모자·옷·바지·장갑·피부·신발) — 다른 참가자에게도 그대로 보인다
     };
   }
   buildSnapshot() {
@@ -4031,23 +4077,60 @@ export class Game {
       for (let g = 0; g < groups.length; g++) if (dm.rd.broken && dm.rd.broken[groups[g]]) mask |= (1 << g);
       return [Math.round(c.x * 10) / 10, Math.round(c.z * 10) / 10, Math.round(dm.hp), dm.alive ? 1 : 0, dm.rd.state === 'kin' ? 1 : 0, mask];
     });
-    return { st: sb.stage.id, d, k: sb.save.kills, t: Math.round(sb.time * 10) };
+    // v14: 공룡 상태 — [x, z, yaw, hp, alive, stateIdx, animIdx, skillPhase, deadT]
+    const dn = (sb.dinos || []).map((q) => [
+      _r1(q.x), _r1(q.z), _r2(q.yaw), Math.round(q.hp), q.alive ? 1 : 0,
+      Math.max(0, DINO_NET_STATES.indexOf(q.state)), Math.max(0, DINO_NET_ANIMS.indexOf(q.anim)), _r2(q.skillPhase || 0), _r1(Math.min(20, q.deadT || 0)),
+    ]);
+    // v14: 우리 문 열림/잠금(비트 0=열림 · 비트 1=잠김) · 열쇠 보유 수
+    const gt = (sb.gates || []).map((g) => (g.open ? 1 : 0) | (g.locked ? 2 : 0));
+    // v14: 거대 고양이·개 — [id, kindIdx(0=cat,1=dog), x, z, yaw, hp, alive, stateIdx, animIdx]
+    const pt = (sb.pets || []).map((q) => [q.id, q.kind === 'cat' ? 0 : 1, _r1(q.x), _r1(q.z), _r2(q.yaw), Math.round(q.hp), q.alive ? 1 : 0, Math.max(0, PET_NET_STATES.indexOf(q.state)), Math.max(0, PET_NET_ANIMS.indexOf(q.anim))]);
+    // v14: 거인(더미) — 게스트 dummies 와 인덱스가 어긋나므로 따로 [x, z, yaw, hp, alive, skinIdx]
+    const gi = sb.dummies.filter((q) => q.isGiant).map((q) => [_r1(q.ai.x), _r1(q.ai.z), _r2(q.ai.facing), Math.round(q.hp), q.alive ? 1 : 0, Math.max(0, GIANT_NET_SKINS.indexOf(q.skinId))]);
+    return { st: sb.stage.id, d, dn, gt, ky: sb.keys | 0, pt, gi, skn: sb.skin.id, k: sb.save.kills, t: Math.round(sb.time * 10) };
   }
   onPartyJoined(info) {
     if (!info) return;
     if (info.stage && info.stage !== this.sandbox.stage.id) this.applyStageRemote(info.stage);
+    this.refreshNetRole();
     if (info.snap) this.onHostSnapshot(info.snap);
+    // v14: 방장·기존 참가자의 스킨을 바로 받아 둔다 (state 메시지가 오기 전에도 즉시 반영)
+    if (info.hostPid && info.sk) this._peerSkins.set(info.hostPid, sanitizePlayerSkin(info.sk));
+    if (Array.isArray(info.players)) for (const pl of info.players) if (pl && pl.pid && pl.sk) this._peerSkins.set(pl.pid, sanitizePlayerSkin(pl.sk));
   }
   onPeerState(ps, isNew) {
     const a = this.ensureAvatar(ps.pid, ps.nick);
     a.st = ps;
     if (isNew || !a.init) { a.x = ps.x; a.y = ps.y; a.z = ps.z; a.yaw = ps.f || 0; a.init = true; }
+    // v14: 상대의 커스텀 스킨(sk)을 원격 아바타에 그대로 적용 — 바뀌면 즉시 갱신
+    const rawSk = ps.sk || (this._peerSkins && this._peerSkins.get(ps.pid)) || null;
+    if (rawSk) {
+      const sk = sanitizePlayerSkin(rawSk);
+      const key = sk.hatStyle + '|' + sk.hat + '|' + sk.shirt + '|' + sk.pants + '|' + sk.gloves + '|' + sk.body + '|' + sk.shoes;
+      if (key !== a.skinKey) { applyHeroLook(a.view, sk); a.skinKey = key; }
+    }
   }
   onHostSnapshot(snap) {
     if (!snap || this.partyIsHost) return;
     const sb = this.sandbox;
     if (!snap.st || snap.st !== sb.stage.id) return;
     this.lastSnap = { at: this.time, snap };
+    // v14: 멀티에서 모든 참가자가 같은 더미 스킨으로 보이게 — 게스트가 다른 스킨(예: 강화 로봇의 푸른 회색)을 장착하고 있어도 호스트 스킨으로 맞춘다
+    if (snap.skn && SKINS[snap.skn] && sb.skin.id !== snap.skn) {
+      sb.setSkin(snap.skn);
+      if (this.ui) this.ui.refreshAll?.();
+    }
+    // v14: 공룡 · 우리 · 열쇠 · 거대 고양이·개 · 거인 동기화 (호스트가 기준)
+    if (snap.dn) sb.syncDinosFromHost(snap.dn, DINO_NET_STATES, DINO_NET_ANIMS);
+    if (snap.gt) { if (sb.syncGatesFromHost(snap.gt)) { for (const g of (sb.gates || [])) this.stageInfo?.setGate?.(g.penIdx, g.open); } }
+    if (snap.ky !== undefined && Number.isFinite(snap.ky)) sb.keys = snap.ky | 0;
+    if (snap.pt) sb.syncPetsFromHost(snap.pt, PET_NET_STATES, PET_NET_ANIMS);
+    if (snap.gi) this._syncGiantsFromSnap(snap.gi);
+    this._applyDummySnap(snap);
+  }
+  _applyDummySnap(snap) {
+    const sb = this.sandbox;
     const groups = ['head', 'armL', 'armR', 'legL', 'legR'];
     const n = Math.min(snap.d.length, sb.dummies.length);
     for (let i = 0; i < n; i++) {
@@ -4086,6 +4169,48 @@ export class Game {
     const c = dm.rd.center();
     sb.events.push({ type: 'ko', id: dm.id, skinId: dm.skinId, x: c.x, y: 0.8, z: c.z, reward: 0, source: 'sync' });
   }
+  // v14: 호스트 스냅샷의 거인 목록([x, z, yaw, hp, alive])을 게스트 샌드박스에 반영 — 없으면 거인 더미를 만들고, 사라지면 제거
+  _syncGiantsFromSnap(list) {
+    const sb = this.sandbox;
+    if (!Array.isArray(list)) return;
+    const mine = sb.dummies.filter((d) => d.isGiant && d._netGiant);
+    for (let i = 0; i < list.length; i++) {
+      const [x, z, yaw, hp, alive, skinIdx] = list[i];
+      let dm = mine[i];
+      if (!dm) {
+        // v14: 호스트 거인과 같은 외형으로 생성 (기본 크래시 = 노랑/주황 — 상대 스킨과 무관하게 같은 색)
+        const look = SKINS[GIANT_NET_SKINS[skinIdx | 0]] || SKINS.crash;
+        dm = sb._freshDummy(x, z, { skin: look, hp: GIANT.hp, scale: GIANT.scale, giant: true, grace: 1.4 });
+        dm._netGiant = true; dm._netX = x; dm._netZ = z; dm._netYaw = yaw || 0;
+        sb.dummies.push(dm);
+        sb.events.push({ type: 'spawn', id: dm.id, x, z, skinId: dm.skinId, drop: false, giant: true });
+        dm.rd.reset(x, z, dm.ai.facing || 0, false); dm.rd.setKinematic();
+        writeHumanPose(dm.rd, { x, z, yaw: dm.ai.facing || 0, phase: dm.ai.phase || 0, time: sb.time });
+      }
+      dm._netX = x; dm._netZ = z; dm._netYaw = yaw || 0;
+      const c = dm.rd.center();
+      if (Math.hypot(c.x - x, c.z - z) > 0.6) {
+        dm.ai.x = x; dm.ai.z = z; dm.ai.facing = yaw || dm.ai.facing;
+        dm.rd.reset(x, z, 0, false); dm.rd.setKinematic();
+        writeHumanPose(dm.rd, { x, z, yaw: dm.ai.facing, phase: dm.ai.phase || 0, time: sb.time });
+      } else { dm.ai.x = x; dm.ai.z = z; dm.ai.facing = yaw || dm.ai.facing; dm.ai.moveAmt = 0.8; dm.ai.phase = (dm.ai.phase || 0) + 0.06; }
+      if (alive) {
+        if (!dm.alive) sb.reviveDummy(dm);
+        if (Number.isFinite(hp) && Math.abs(hp - dm.hp) > 20) dm.hp = clamp(hp, 0, dm.maxHp);
+      } else if (dm.alive) this._syncRemoteDead(dm);
+    }
+    // 호스트에 없는 원격 거인은 제거
+    for (let i = mine.length - 1; i >= list.length; i--) {
+      const dm = mine[i]; this._removeNetGiant(dm);
+    }
+  }
+  _removeNetGiant(dm) {
+    const sb = this.sandbox;
+    const i = sb.dummies.indexOf(dm);
+    if (i < 0) return;
+    sb.dummies.splice(i, 1);
+    sb.events.push({ type: 'remove', id: dm.id, x: dm.ai.x, z: dm.ai.z });
+  }
   applyRemoteAct(a) {
     if (!a || !a.k) return;
     const sb = this.sandbox;
@@ -4093,6 +4218,15 @@ export class Game {
     const w = WEAPON_BY_ID[a.tool];
     try {
       switch (a.k) {
+        // v14: 게스트가 연 우리 문(또는 닫기) · 열쇠 획득 · 거대 고양이·개/거인 소환 요청을 호스트가 대신 실행하고 스냅샷으로 모두에게 전파
+        case 'gate': {
+          const g = sb.gates && sb.gates[a.idx];
+          if (!g) break;
+          if (a.open === false) sb.closeGate(a.idx); else sb.openGate(a.idx);
+        } break;
+        case 'keyGain': sb.keys = (sb.keys | 0) + 1; break;
+        case 'petSummon': if (a.kind) this._summonPetAtHouse(a.kind); break;
+        case 'giantSummon': if (a.x !== undefined && a.z !== undefined) this._summonGiantAt(a.x, a.z, a.facing || 0); else this.summonGiant(); break;
         case 'melee': if (w) sb.meleeStrike({ x: a.ox, y: a.oy, z: a.oz }, { x: a.dx, z: a.dz }, w); break;
         case 'hitscan': if (!w) break; {
           const o = { x: a.ox, y: a.oy, z: a.oz }, d = { x: a.dx, y: a.dy, z: a.dz };
@@ -4127,7 +4261,10 @@ export class Game {
   }
   updateParty(realDt) {
     if (!this.party) return;
-    if (this.party.active) this.party.setLocal(this.netAvatarState());
+    if (this.party.active) {
+      if (this.sandbox.dinoRemote !== this.party.isGuest) this.refreshNetRole();
+      this.party.setLocal(this.netAvatarState());
+    }
     this.party.tick();
   }
   ensureAvatar(pid, nick) {
@@ -4140,7 +4277,9 @@ export class Game {
     const tagTex = new THREE.CanvasTexture(cv);
     const tag = new THREE.Sprite(new THREE.SpriteMaterial({ map: tagTex, transparent: true, depthWrite: false }));
     tag.scale.set(1.9, 0.48, 1); this.scene.add(tag);
-    a = { pid, nick: nick || '플레이어', view, rig, hand, tag, tagCv: cv, tagTex, st: null, x: 0, y: 0, z: 0, yaw: 0, phase: 0, tool: null, init: false, lastAnType: '', lastAnK: 0 };
+    a = { pid, nick: nick || '플레이어', view, rig, hand, tag, tagCv: cv, tagTex, st: null, x: 0, y: 0, z: 0, yaw: 0, phase: 0, tool: null, skinKey: '', init: false, lastAnType: '', lastAnK: 0 };
+    // v14: 기본(파란 후드) 모습으로 시작하지만, 상대 스킨(sk)이 오면 onPeerState 에서 바로 applyHeroLook 로 덮어쓴다
+    applyHeroLook(view, (this._peerSkins && this._peerSkins.get(pid)) || defaultPlayerSkin());
     this.remoteAvatars.set(pid, a);
     this._drawNameTag(a);
     return a;
@@ -4191,9 +4330,9 @@ export class Game {
       if (tool !== a.tool) { a.tool = tool; a.hand.setTool(tool); }
       const hn = a.rig.node('handR');
       const fx = Math.sin(a.yaw), fz = Math.cos(a.yaw);
-      a.hand.root.position.set(hn.x + fx * 0.1, hn.y + 0.02, hn.z + fz * 0.1);
+      a.hand.root.position.set(hn.x + fx * 0.03, hn.y + 0.02, hn.z + fz * 0.03);
       a.hand.root.up.set(0, 1, 0);
-      a.hand.root.lookAt(hn.x + fx * 0.1 - fx, hn.y + 0.02 - 0.02, hn.z + fz * 0.1 - fz);
+      a.hand.root.lookAt(hn.x + fx * 0.03 - fx, hn.y + 0.02 - 0.02, hn.z + fz * 0.03 - fz);
       if (st.an) {
         const key = st.an[0];
         if (key !== a.lastAnType || st.an[1] < a.lastAnK - 0.05 || st.an[1] < 0.2) a.hand.trigger(apMap[key] || 'swing');

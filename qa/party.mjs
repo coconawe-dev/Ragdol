@@ -41,7 +41,7 @@ const sync = async () => { await sleep(130); await pump(A, 3); await pump(B, 3);
 // 두 페이지가 같은 공원(같은 더미 배치)을 시뮬레이션하는지 — 동기화 검증의 전제
 const parkOf = (p) => ev(p, () => ({ n: __ragdol.sandbox.dummies.length, skins: __ragdol.sandbox.dummies.map((d) => d.skinId).join(',') }));
 const parkA = await parkOf(A), parkB = await parkOf(B);
-check(parkA.n === 28 && parkB.n === 28 && parkA.skins === parkB.skins, `두 클라이언트 모두 같은 공원(더미 28마리 · 스킨 배치 동일) — 결정적 시드`);
+check(parkA.n === 82 && parkB.n === 82 && parkA.skins === parkB.skins, `두 클라이언트 모두 같은 공원(더미 ${parkA.n}마리 · 스킨 배치 동일 · v9.1 공원 82마리) — 결정적 시드`);
 
 console.log('\n── 1. 방 만들기 · 방 코드 입장 UI ──');
 await ev(A, () => { __ragdol.ui._nick = '지우'; });
@@ -171,16 +171,16 @@ check(snapRes.snaps === 1 && !snapRes.alive, `📸 방장이 더미를 KO → �
 await ev(A, () => { __ragdol.reviveAllDummies(); });
 await pump(A, 3); await sleep(330); await pump(A, 3); await sleep(150); await pump(B, 15);
 const revRes = await ev(B, () => ({ alive: __ragdol.sandbox.aliveCount(), hp: __ragdol.sandbox.dummies[2].hp, broken: Object.keys(__ragdol.sandbox.dummies[2].rd.broken).length }));
-check(revRes.alive === 28 && revRes.hp > 0 && revRes.broken === 0, `🩺 방장 전체 부활 → 게스트도 전원 부활 (${revRes.alive}/28)`);
+check(revRes.alive === 82 && revRes.hp > 0 && revRes.broken === 0, `🩺 방장 전체 부활 → 게스트도 전원 부활 (${revRes.alive}/82)`);
 
 console.log('\n── 5. 스테이지 동기화 · 방 나가기 ──');
 await ev(A, () => { __ragdol.switchStage('arena'); });
 await pump(A, 3); await sleep(180); await pump(B, 6);
 const stSync = await ev(B, () => ({ stage: __ragdol.sandbox.stage.id, n: __ragdol.sandbox.dummies.length, code: __ragdol.party.roomCode }));
-check(stSync.stage === 'arena' && stSync.n === 14 && stSync.code === CODE, `🏞️ 방장이 맵 전환(arena) → 게스트도 아레나로 이동 (더미 ${stSync.n}마리 · 방 코드 유지 ${stSync.code})`);
+check(stSync.stage === 'arena' && stSync.n === 34 && stSync.code === CODE, `🏞️ 방장이 맵 전환(arena) → 게스트도 아레나로 이동 (더미 ${stSync.n}마리 · 방 코드 유지 ${stSync.code})`);
 await ev(A, () => { __ragdol.switchStage('park'); });
 await pump(A, 3); await sleep(180); await pump(B, 6);
-check(await ev(B, () => __ragdol.sandbox.stage.id === 'park' && __ragdol.sandbox.dummies.length === 28), '🏞️ 방장이 공원 복귀 → 게스트도 공원으로 복귀');
+check(await ev(B, () => __ragdol.sandbox.stage.id === 'park' && __ragdol.sandbox.dummies.length === 82), '🏞️ 방장이 공원 복귀 → 게스트도 공원으로 복귀 (더미 82마리)');
 await pump(A, 3); await pump(B, 3); await sync();
 await B.click('#party-leave'); await sleep(600);
 const leftRes = await ev(A, () => ({ peers: __ragdol.party.peers.size, avatars: __ragdol.remoteAvatars.size, count: document.getElementById('party-count').textContent }));
