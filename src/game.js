@@ -6,16 +6,16 @@ import {
   equipWeapon, unequipWeapon, isRangedWeapon, SLOT_COUNT, CAMERA_PITCH, DINO_SPECIES,
   isGunWeapon, isScaryWeapon, isDroppableWeapon, GIANT, PET_DEFS, sanitizePlayerSkin, defaultPlayerSkin,
   HERO, HERO_SKILL_BY_ID, HERO_SKILL_IDS, UT_CHARS, UT_BY_ID, UT_IDS, UT,
-} from './config.js?v=14';
-import { Sandbox } from './combat.js?v=14';
-import { Ragdoll, clamp, lerp } from './physics.js?v=14';
-import { AudioEngine } from './audio.js?v=14';
-import { Vfx, makeLightningPoints } from './effects.js?v=14';
-import { DummyView, ViewModel, HandTool, LionView, DinoView, HeliView, PetView, HeroFx, applyHeroLook, buildSingleToolModel, setDinoHp } from './models.js?v=14';
-import { buildStage, buildStageEnvironment } from './stages.js?v=14';
-import { UtCharView, UtSkillFx } from './undertale.js?v=14';
-import { writeHumanPose, lerpAngle } from './humanoid.js?v=14';
-import { Party, normalizeRoomCode, isValidRoomCode } from './party.js?v=14';
+} from './config.js?v=15';
+import { Sandbox, AGENT_NET_KINDS, WANTED_CULPRIT_KINDS, packAgentsSnapshot, packHelisSnapshot, packWantedSnapshot, packUtSnapshot } from './combat.js?v=15';
+import { Ragdoll, clamp, lerp } from './physics.js?v=15';
+import { AudioEngine } from './audio.js?v=15';
+import { Vfx, makeLightningPoints } from './effects.js?v=15';
+import { DummyView, ViewModel, HandTool, LionView, DinoView, HeliView, PetView, HeroFx, applyHeroLook, buildSingleToolModel, setDinoHp } from './models.js?v=15';
+import { buildStage, buildStageEnvironment } from './stages.js?v=15';
+import { UtCharView, UtSkillFx } from './undertale.js?v=15';
+import { writeHumanPose, lerpAngle } from './humanoid.js?v=15';
+import { Party, normalizeRoomCode, isValidRoomCode } from './party.js?v=15';
 
 const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3();
 const _camEuler = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -104,6 +104,8 @@ export class Game {
     this.sandbox = new Sandbox({ save: this.save, seed: 20261225 }); // 고정 시드 — 멀티플레이에서 모두 같은 공원(같은 더미 배치)을 본다
     this.sandbox.save = this.save;
     this.save = this.sandbox.save;
+    // v15: 저장된 '버튼 작게' 설정을 시작 시 바로 적용 (body.compact-buttons)
+    try { if (document.body) document.body.classList.toggle('compact-buttons', this.save.compactButtons === true); } catch (e) { /* ignore */ }
 
     // 플레이어 포즈 리그 + 히어로 모델 (v9: 부위별 커스텀 스킨 적용)
     this.playerRd = new Ragdoll({ gravity: 0, halfX: 36, halfZ: 36, height: 20, x: 0, z: 0 });
@@ -719,23 +721,12 @@ export class Game {
       }
       if (hit) consider(hit.t, { dummy: dm, nodeIndex: hit.nodeIndex, breakable: null, kind: 'dummy', point: new THREE.Vector3(o.x + d.x * hit.t, o.y + d.y * hit.t, o.z + d.z * hit.t), normal: null });
     }
-    // v9: 공룡도 조준 대상 (몸통을 두 구체로 근사)
+    // v9: 공룡도 조준 대상 — v15: 긴 몸(티타노보아)은 머리→꼬리 축의 캡슐 전체가 조준·피격 판정 대상
     for (const dn of (this.sandbox.dinos || [])) {
       if (!dn.alive || dn.state === 'dead') continue;
-      const s = dn.scale || 1;
-      let hit = null;
-      for (const cy of [0.55 * s, 1.45 * s]) {
-        const r = 0.92 * s;
-        const ox = o.x - dn.x, oy = o.y - cy, oz = o.z - dn.z;
-        const b = ox * d.x + oy * d.y + oz * d.z;
-        const cc = ox * ox + oy * oy + oz * oz - r * r;
-        const disc = b * b - cc; if (disc < 0) continue;
-        const sq = Math.sqrt(disc);
-        let t = -b - sq; if (t < minT) t = -b + sq;
-        if (t < minT || t > 75) continue;
-        if (!hit || t < hit.t) hit = { t };
-      }
-      if (hit) consider(hit.t, { dummy: null, dino: dn, nodeIndex: -1, breakable: null, kind: 'dino', point: new THREE.Vector3(o.x + d.x * hit.t, o.y + d.y * hit.t, o.z + d.z * hit.t), normal: null });
+      const t = this.sandbox.dinoRayHit ? this.sandbox.dinoRayHit(dn, o, d, minT, 75) : -1;
+      if (t < 0) continue;
+      consider(t, { dummy: null, dino: dn, nodeIndex: -1, breakable: null, kind: 'dino', point: new THREE.Vector3(o.x + d.x * t, o.y + d.y * t, o.z + d.z * t), normal: null });
     }
     // v13: 언더테일 캐릭터도 조준 대상 (몸통·머리를 두 구체로 근사)
     for (const ut of (this.sandbox.utChars || [])) {
@@ -1226,6 +1217,12 @@ export class Game {
       pos = { x, z }; break outer;
     }
     if (!pos) pos = { x: pl.x + fx * 7, z: pl.z + fz * 7 };
+    // v15: 게스트가 소환하면 호스트에 요청 → 호스트가 실제 소환하고 스냅샷으로 모두에게 동기화
+    if (this.party && this.party.active && this.party.isGuest) {
+      this._netAct({ k: 'utSummon', charId, x: _r1(pos.x), z: _r1(pos.z) });
+      if (this.ui) this.ui.toast(`${def.emoji} ${def.name} 소환 요청!`);
+      return null;
+    }
     const ent = sb.summonUtChar(charId, pos.x, pos.z);
     if (!ent) return null;
     this.audio.ensure(); this.audio.utSummon();
@@ -1237,11 +1234,31 @@ export class Game {
 
   clearUtChars() {
     const sb = this.sandbox;
+    // v15: 게스트가 전체 제거를 누르면 호스트에 요청 → 호스트가 제거하고 스냅샷으로 모두에게 반영
+    if (this.party && this.party.active && this.party.isGuest) {
+      this._netAct({ k: 'utClear' });
+      if (this.ui) this.ui.toast('🧹 언더테일 캐릭터 전체 제거 요청!');
+      return 0;
+    }
     const n = sb.clearUtChars();
     this.audio.ensure();
     if (n > 0) { this.audio.utClear(); this.vfx.flash({ x: sb.player.x, y: 1.4, z: sb.player.z }, { star: true, color: 0xffd27a, from: 0.4, to: 2.4, dur: 0.25 }); }
     if (this.ui) { this.ui.toast(n > 0 ? `🧹 언더테일 캐릭터 ${n}명 전체 제거!` : '제거할 캐릭터가 없어요'); this.ui.refreshUtPanel?.(); }
     return n;
+  }
+
+  // ── v15: 버튼 작게 설정 — body.compact-buttons 클래스로 조작/상단/핫바 버튼을 약 0.75배로 ──
+  applyCompactButtons() {
+    const on = this.save.compactButtons === true;
+    try { if (document.body) document.body.classList.toggle('compact-buttons', on); } catch (e) { /* ignore */ }
+    if (this.ui && this.ui.applyCompact) this.ui.applyCompact();
+    return on;
+  }
+  setCompactButtons(on) {
+    this.save.compactButtons = !!on;
+    this.persist();
+    this.applyCompactButtons();
+    if (this.ui) this.ui.toast(this.save.compactButtons ? '📏 버튼 작게 ON — 조작 버튼이 작아졌어요' : '📏 버튼 크기 기본으로 복귀');
   }
 
   // ── v9.1: 콤보 수 표시 설정 ──
@@ -1595,7 +1612,7 @@ export class Game {
     const dnAim = !dm && aim.dino && aim.dino.alive ? aim.dino : null;
     const utAim = !dm && !dnAim && aim.ut && aim.ut.alive ? aim.ut : null;
     const target = dm ? (() => { const n = dm.rd.nodes[aim.nodeIndex]; return { x: n.x, y: n.y, z: n.z }; })()
-      : dnAim ? { x: dnAim.x, y: 1.1 * (dnAim.scale || 1), z: dnAim.z }
+      : dnAim ? (aim.kind === 'dino' && aim.point ? { x: aim.point.x, y: aim.point.y, z: aim.point.z } : { x: dnAim.x, y: 1.1 * (dnAim.scale || 1), z: dnAim.z })
       : utAim ? { x: utAim.x, y: 1.1, z: utAim.z }
       : { x: aim.point.x, y: aim.point.y, z: aim.point.z };
     target.x = clamp(target.x, -st.halfX + 0.05, st.halfX - 0.05);
@@ -1731,7 +1748,8 @@ export class Game {
         this.pendingStrikes.push({
           t: w.contact || 0.06, fn: () => {
             let dirH = { x: Math.sin(this.playerFacing), z: Math.cos(this.playerFacing) };
-            const aimTgt = (aim.dummy && aim.dummy.alive) ? aim.dummy.rd.center() : (aim.dino && aim.dino.alive ? { x: aim.dino.x, y: 1.1 * aim.dino.scale, z: aim.dino.z } : (aim.ut && aim.ut.alive ? { x: aim.ut.x, y: 1.1, z: aim.ut.z } : null));
+            // v15: 긴 몸 공룡은 조준 광선이 실제로 맞은 몸통 지점을 향해 휘두른다
+            const aimTgt = (aim.dummy && aim.dummy.alive) ? aim.dummy.rd.center() : (aim.dino && aim.dino.alive ? (aim.kind === 'dino' && aim.point ? { x: aim.point.x, y: 1.1 * aim.dino.scale, z: aim.point.z } : { x: aim.dino.x, y: 1.1 * aim.dino.scale, z: aim.dino.z }) : (aim.ut && aim.ut.alive ? { x: aim.ut.x, y: 1.1, z: aim.ut.z } : null));
             if (aimTgt) {
               const dx = aimTgt.x - originH.x, dz = aimTgt.z - originH.z; const l = Math.hypot(dx, dz) || 1;
               if (l < w.range + (aim.dummy ? 1.8 : 5.0)) { dirH = { x: dx / l, z: dz / l }; this.playerFacing = Math.atan2(dirH.x, dirH.z); }
@@ -3223,6 +3241,31 @@ export class Game {
           if (def) { this.utFx.cast(ev, def, vfx); if (au._gate && au._gate('utCast', 110)) au.utCast(); }
           break;
         }
+        // v15: 보스 변신·페이즈 각성 — 샌즈 2/3페이즈 · 불사의 언다인 (충격파·오라·이름표/외형 갱신은 UtCharView 가 ph 로 처리)
+        case 'utPhase': {
+          const def = UT_BY_ID[ev.charId];
+          if (def) this.utFx.phaseAwaken(ev, def, vfx);
+          au.utSkill(def ? def.skill.sound : 'utBlaster');
+          this.addShake(0.55); this.slowmo = Math.max(this.slowmo, 0.22); this.fovKick = Math.max(this.fovKick, 3.5);
+          const msg = ev.charId === 'sans' ? (ev.phase >= 3 ? '💀 샌즈 — 3페이즈 각성! 가스터의 힘이 깃든다' : '💀 샌즈 — 2페이즈 각성!') : ev.charId === 'undyne' ? '🐟 불사의 언다인 각성! 결의가 빛난다' : `✨ ${ev.name} 각성!`;
+          ui.infoPopup(ev.x, 3.0, ev.z, ev.name || msg, 'big');
+          ui.toast(msg);
+          if (this.ui && this.ui.refreshUtPanel) this.ui.refreshUtPanel();
+          break;
+        }
+        // v15: 기본 평타 — 작은 무기 궤적/투사체 이펙트와 가벼운 효과음 (스킬 연출·사운드와 분리)
+        case 'utBasic': {
+          const def = UT_BY_ID[ev.charId];
+          if (def) this.utFx.basic(ev, def, vfx);
+          if (au._gate && au._gate('utBasicSnd', 75)) au.utHurt();
+          break;
+        }
+        case 'utBasicHit': {
+          const def = UT_BY_ID[ev.charId];
+          if (def) this.utFx.basicHit(ev, def, vfx);
+          if ((ev.hits || 0) > 0 && au._gate && au._gate('utBasicHitSnd', 95)) au.utHurt();
+          break;
+        }
         case 'utSkill': {
           const def = UT_BY_ID[ev.charId];
           if (def) this.utFx.skill(ev, def, vfx);
@@ -3997,7 +4040,8 @@ export class Game {
   refreshNetRole() {
     const p = this.party;
     const guest = !!(p && p.active && p.isGuest);
-    if (this.sandbox) { this.sandbox.dinoRemote = guest; this.sandbox.petRemote = guest; }
+    // v15: 게스트는 공룡·펫뿐 아니라 NPC(경찰·군인·보안요원·의사)·헬기·지명수배·언더테일 캐릭터도 호스트 스냅샷을 따른다
+    if (this.sandbox) { this.sandbox.dinoRemote = guest; this.sandbox.petRemote = guest; this.sandbox.agentRemote = guest; this.sandbox.utRemote = guest; }
     return guest;
   }
   async hostRoom() {
@@ -4088,7 +4132,12 @@ export class Game {
     const pt = (sb.pets || []).map((q) => [q.id, q.kind === 'cat' ? 0 : 1, _r1(q.x), _r1(q.z), _r2(q.yaw), Math.round(q.hp), q.alive ? 1 : 0, Math.max(0, PET_NET_STATES.indexOf(q.state)), Math.max(0, PET_NET_ANIMS.indexOf(q.anim))]);
     // v14: 거인(더미) — 게스트 dummies 와 인덱스가 어긋나므로 따로 [x, z, yaw, hp, alive, skinIdx]
     const gi = sb.dummies.filter((q) => q.isGiant).map((q) => [_r1(q.ai.x), _r1(q.ai.z), _r2(q.ai.facing), Math.round(q.hp), q.alive ? 1 : 0, Math.max(0, GIANT_NET_SKINS.indexOf(q.skinId))]);
-    return { st: sb.stage.id, d, dn, gt, ky: sb.keys | 0, pt, gi, skn: sb.skin.id, k: sb.save.kills, t: Math.round(sb.time * 10) };
+    // v15: 지명수배 병력·보안요원·의사(NPC) · 헬기 · 지명수배 · 언더테일 캐릭터 (패커는 combat.js 공용 — 테스트와 동일)
+    const ag = packAgentsSnapshot(sb);
+    const hl = packHelisSnapshot(sb);
+    const wn = packWantedSnapshot(sb);
+    const ut = packUtSnapshot(sb);
+    return { st: sb.stage.id, d, dn, gt, ky: sb.keys | 0, pt, gi, ag, hl, wn, ut, skn: sb.skin.id, k: sb.save.kills, t: Math.round(sb.time * 10) };
   }
   onPartyJoined(info) {
     if (!info) return;
@@ -4127,8 +4176,20 @@ export class Game {
     if (snap.ky !== undefined && Number.isFinite(snap.ky)) sb.keys = snap.ky | 0;
     if (snap.pt) sb.syncPetsFromHost(snap.pt, PET_NET_STATES, PET_NET_ANIMS);
     if (snap.gi) this._syncGiantsFromSnap(snap.gi);
+    // v15: NPC(경찰·군인·보안요원·의사) · 헬기 · 지명수배 · 언더테일 캐릭터 동기화 (호스트가 기준)
+    if (snap.wn) this._applyWantedSnap(snap.wn);
+    if (snap.ag) sb.syncAgentsFromHost(snap.ag, AGENT_NET_KINDS);
+    if (snap.hl) this._syncHelisFromSnap(snap.hl);
+    if (snap.ut) sb.syncUtCharsFromHost(snap.ut, UT_IDS);
     this._applyDummySnap(snap);
   }
+  // v15: 호스트 지명수배 상태 [score, star, enabled, culpritKindIdx, culpritId] → 게스트 HUD·범인 맞춤
+  _applyWantedSnap(wn) {
+    const r = this.sandbox.syncWantedFromHost(wn, WANTED_CULPRIT_KINDS);
+    if (r && r.changed && this.ui && this.ui.refreshWanted) this.ui.refreshWanted();
+  }
+  // v15: 호스트 헬기 목록 [id, x, y, z, yaw] → 게스트 helis 생성/보간/제거
+  _syncHelisFromSnap(list) { this.sandbox.syncHelisFromHost(list); }
   _applyDummySnap(snap) {
     const sb = this.sandbox;
     const groups = ['head', 'armL', 'armR', 'legL', 'legR'];
@@ -4225,6 +4286,9 @@ export class Game {
           if (a.open === false) sb.closeGate(a.idx); else sb.openGate(a.idx);
         } break;
         case 'keyGain': sb.keys = (sb.keys | 0) + 1; break;
+        // v15: 게스트가 언더테일 캐릭터 소환/전체 제거 요청 → 호스트가 대신 실행하고 스냅샷(ut)으로 모두에게 전파
+        case 'utSummon': if (a.charId) { const x = Number.isFinite(+a.x) ? +a.x : sb.player.x, z = Number.isFinite(+a.z) ? +a.z : sb.player.z; sb.summonUtChar(a.charId, x, z); } break;
+        case 'utClear': sb.clearUtChars(); break;
         case 'petSummon': if (a.kind) this._summonPetAtHouse(a.kind); break;
         case 'giantSummon': if (a.x !== undefined && a.z !== undefined) this._summonGiantAt(a.x, a.z, a.facing || 0); else this.summonGiant(); break;
         case 'melee': if (w) sb.meleeStrike({ x: a.ox, y: a.oy, z: a.oz }, { x: a.dx, z: a.dz }, w); break;

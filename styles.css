@@ -93,6 +93,8 @@ button { font-family: inherit; color: inherit; border: none; background: none; c
 .bubble.k-flee::after { border-top-color: #fff7d6; }
 .bubble.k-faint { background: #e6e9ff; color: #2a2f6b; }
 .bubble.k-faint::after { border-top-color: #e6e9ff; }
+.bubble.k-pant { background: #e9f2ff; color: #1f3a5c; }
+.bubble.k-pant::after { border-top-color: #e9f2ff; }
 @keyframes bubbleUp {
   0% { opacity: 0; transform: translate(-50%, -70%) scale(.5); }
   12% { opacity: 1; transform: translate(-50%, -105%) scale(1.12); }
@@ -599,3 +601,39 @@ button { font-family: inherit; color: inherit; border: none; background: none; c
 @media (pointer: coarse) { #ut-panel { top: calc(146px + var(--safe-t)); } }
 @media (pointer: coarse) and (max-width: 640px) { #ut-panel { top: calc(134px + var(--safe-t)); width: 216px; } .ut-summon { height: 40px; } .ut-summon b { font-size: 15px; } .ut-summon span { font-size: 8px; } #ut-body { max-height: min(40vh, 250px); } }
 @media (pointer: coarse) and (max-height: 520px) { #ut-panel { top: calc(112px + var(--safe-t)); width: 236px; } #ut-body { max-height: calc(100vh - 190px); } .ut-summon { height: 36px; } }
+
+/* ══════════════ v15: 설정 — 버튼 작게 (body.compact-buttons) ══════════════
+   상단 아이콘·카메라 패드·공격/점프/조준·무기 버리기·거인 소환·히어로 스킬·핫바·언더테일 소환 버튼을 약 0.75배로.
+   컨테이너를 transform: scale 로 줄여 글자·아이콘 비율과 정렬을 그대로 유지하고 서로 겹치지 않게 한다. */
+body.compact-buttons .hud-right { transform: scale(.75); transform-origin: right center; }
+body.compact-buttons #stage-btn { height: 23px; padding: 0 8px; font-size: 10.5px; gap: 4px; border-radius: 999px; }
+body.compact-buttons #cam-pad { transform: translateY(-50%) scale(.78); transform-origin: right center; gap: 4px; }
+body.compact-buttons #action-btns { transform: scale(.75); transform-origin: right bottom; gap: 8px; }
+body.compact-buttons #btn-drop { transform: scale(.76); transform-origin: left bottom; }
+body.compact-buttons #btn-drop:active { transform: scale(.7); }
+body.compact-buttons .giant-btn { transform: scale(.76); transform-origin: left top; }
+body.compact-buttons .giant-btn:active { transform: scale(.7); }
+body.compact-buttons .interact-btn { transform: translateX(-50%) scale(.78); transform-origin: center bottom; }
+body.compact-buttons .interact-btn:active { transform: translateX(-50%) scale(.72); }
+body.compact-buttons #toolbar { transform: scale(.76); transform-origin: center bottom; }
+body.compact-buttons #hero-bar { gap: 3px; }
+body.compact-buttons #hero-bar .hero-head { transform: scale(.82); transform-origin: center bottom; }
+body.compact-buttons #hero-bar .hero-skills { transform: scale(.76); transform-origin: center bottom; width: min(600px, calc(100% - 10px)); }
+body.compact-buttons #hero-fly-pad { transform: scale(.82); transform-origin: center top; }
+body.compact-buttons #ut-panel { transform: scale(.8); transform-origin: left top; }
+body.compact-buttons #event-menu button { padding: 5px 7px; }
+body.compact-buttons #event-menu button b { font-size: 20px; }
+/* 터치 기기에서 작아진 만큼 히어로 바·상호작용 버튼이 핫바와 겹치지 않도록 살짝 내린다 */
+@media (pointer: coarse) {
+  body.compact-buttons #hero-bar { bottom: calc(68px + var(--safe-b)); }
+  body.compact-buttons #hero-fly-pad { transform-origin: center center; }
+  body.compact-buttons #btn-drop { transform-origin: right bottom; }
+}
+@media (pointer: coarse) and (max-width: 640px) {
+  body.compact-buttons #hero-bar { bottom: calc(176px + var(--safe-b)); }
+  body.compact-buttons .interact-btn { bottom: calc(182px + var(--safe-b)); }
+}
+@media (pointer: coarse) and (max-height: 520px) {
+  body.compact-buttons #hero-bar { bottom: calc(54px + var(--safe-b)); }
+  body.compact-buttons #ut-panel { transform: scale(.74); }
+}

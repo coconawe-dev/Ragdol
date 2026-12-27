@@ -8,10 +8,10 @@ import {
   coinGain, koReward, comboMult, SECURITY_KEY_DROP,
   DINO_SKILLS, DINO_SKILL_IDS, DINO_SKILL_COUNT, TELEPORT_ONLY_STAGES, GIANT, PET_DEFS,
   DINO_SPECIES, HERO, HERO_SKILL_BY_ID, HERO_SKILL_IDS, isDroppableWeapon, isMeleeWeapon, isGunWeapon, isRangedWeapon,
-  UT_CHARS, UT_BY_ID, UT_IDS, UT_SKILLS, UT_SKILL_IDS, UT,
+  UT_CHARS, UT_BY_ID, UT_IDS, UT_SKILLS, UT_SKILL_IDS, UT, UT_PHASE,
 } from '../src/config.js';
 import { Ragdoll, STEP_DT, STAND_POSE, NODE_DEFS } from '../src/physics.js';
-import { Sandbox, RESPAWN_DELAY, CORPSE_TIME, LOD_FAR_DIST, LOD_FAR_INTERVAL, LOD_NEAR_DIST } from '../src/combat.js';
+import { Sandbox, RESPAWN_DELAY, CORPSE_TIME, LOD_FAR_DIST, LOD_FAR_INTERVAL, LOD_NEAR_DIST, AGENT_NET_KINDS, WANTED_CULPRIT_KINDS, packAgentsSnapshot, packHelisSnapshot, packWantedSnapshot, packUtSnapshot } from '../src/combat.js';
 import { getLayout, resolveCircle } from '../src/layout.js';
 import { writeHumanPose, writeCrawlPose, lerpAngle } from '../src/humanoid.js';
 
@@ -2518,7 +2518,7 @@ section('33. v14 — 멀티 공룡/우리/열쇠/펫/거인 동기화 · 커스�
   check(Math.abs(spT.scale - 1 / 2.3) < 1e-9 && spT.hp === 1750, `🐍 티타노보아 크기 ${spT.scale.toFixed(4)} (1/2.3배 · 기존 1.0) · HP ${spT.hp} 유지`);
   const sbB = new Sandbox({ seed: 12 });
   const tb = sbB.dinos.find((d) => d.speciesId === 'titanoboa');
-  check(Math.abs(tb.scale - 1 / 2.3) < 1e-9 && Math.abs(tb.sp.scale - 1 / 2.3) < 1e-9, `🐍 소환된 티타노보아 scale=${tb.scale.toFixed(3)} → 몸길이 약 ${(12.9 * tb.scale).toFixed(1)}m · 히트박스 반지름 ${(0.82 * tb.scale).toFixed(2)}m`);
+  check(Math.abs(tb.scale - 1 / 2.3) < 1e-9 && Math.abs(tb.sp.scale - 1 / 2.3) < 1e-9, `🐍 소환된 티타노보아 scale=${tb.scale.toFixed(3)} → v15 몸길이 약 ${(24.88 * tb.scale).toFixed(1)}m (굵기 반지름 ${(0.82 * tb.scale).toFixed(2)}m 유지)`);
   // 사르코수쿠스 HP는 1850 유지 (3200 상향 요청은 취소됨)
   const spS = DINO_SPECIES.find((x) => x.id === 'sarcosuchus');
   check(spS.hp === 1850, `🐊 사르코수쿠스 HP ${spS.hp} 유지 (취소된 3200 상향 미적용)`);
@@ -2542,6 +2542,677 @@ section('33. v14 — 멀티 공룡/우리/열쇠/펫/거인 동기화 · 커스�
   const katFwd = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(...HAND_HOLDS.katana.r, 'XYZ'));
   check(gunFwd.z < -0.99 && hamUp.z < -0.5 && hamUp.y > 0.3 && katFwd.z < -0.95 && katFwd.y > 0.15,
     `🎯 그립 자세 — 총열은 정면(${gunFwd.z.toFixed(2)}), 망치는 앞-위 대각선(${hamUp.y.toFixed(2)}, ${hamUp.z.toFixed(2)}), 카타나는 살짝 쳐든 칼날(${katFwd.y.toFixed(2)})`);
+}
+
+// ── 34. v15: 🐍 티타노보아 몸길이 2배(굵기·높이 유지) · 긴 몸 히트박스/사거리 · 🏃 더미 달리기 스태미나 ──
+section('34. v15 — 🐍 티타노보아 몸길이만 2배(굵기·높이 유지) · 긴 몸 판정/사거리 · 🏃 더미 달리기 스태미나(7초→지침→회복)');
+{
+  const { DUMMY_STAMINA, SAY_LINES } = await import('../src/config.js');
+  // (1) 티타노보아 — 굵기·높이(scale 1/2.3)는 v14 그대로, 몸길이만 2배
+  const spT = DINO_SPECIES.find((x) => x.id === 'titanoboa');
+  const rTail = 0.52 * Math.pow(0.14, 0.85) + 0.06;
+  const v14Local = (2.05 + 0.66) + (9.35 + 0.85 * 0.9 + rTail);          // v14: 14세그먼트(13간격)
+  const v15Local = (2.05 + 0.66) + (Math.abs(spT.body.back) + 0.85 * 0.9 + rTail);  // v15: 28세그먼트(27간격)
+  const v14Len = v14Local * spT.scale, v15Len = v15Local * spT.scale;
+  check(Math.abs(spT.scale - 1 / 2.3) < 1e-9 && spT.segments === 28 && spT.longBody === true && spT.body && spT.body.front === 2.05 && spT.body.back === -21.25 && spT.hp === 1750,
+    `🐍 v15 티타노보아 정의 — scale ${spT.scale.toFixed(4)} 유지(굵기·높이 v14 그대로) · ${spT.segments}세그먼트(간격 0.85) · 몸통 축 로컬 z ${spT.body.front} ~ ${spT.body.back}`);
+  check(v15Len > 9.5 && v15Len < 11.2 && (v15Len / v14Len) > 1.88 && (v15Len / v14Len) < 2.02,
+    `📏 몸길이(머리 끝~꼬리 끝) ${v14Len.toFixed(2)}m → ${v15Len.toFixed(2)}m (×${(v15Len / v14Len).toFixed(2)}) · 세그먼트 중심 간 길이 ${(4.8).toFixed(1)}m → ${(22.1 * spT.scale).toFixed(1)}m`);
+
+  // (2) 긴 몸 히트박스 — 굵기·높이는 v14 그대로, 머리→꼬리 축 전체가 판정 대상
+  const sb = new Sandbox({ seed: 1501 });
+  sb.wanted.enabled = false;
+  const tb = sb.dinos.find((d) => d.speciesId === 'titanoboa');
+  for (const d of sb.dinos) if (d !== tb) d.state = 'pen';
+  tb.state = 'hunt'; tb.x = -60; tb.z = 20; tb.yaw = 0; tb.hp = tb.maxHp = 1750; tb.targetId = -1; tb.scanT = 99; tb.skillCd = 99;
+  const body = sb._dinoBody(tb);
+  const tailZ = tb.z + spT.body.back * tb.scale;   // 꼬리 끝 쪽 마지막 세그먼트 z
+  const headZ = tb.z + spT.body.front * tb.scale;  // 머리 z
+  check(Math.abs(body.r - 0.82 * tb.scale) < 1e-9 && body.y0 === 0.25 * tb.scale && body.y1 === 2.15 * tb.scale && Math.abs(body.ax - tb.x) < 1e-9 && Math.abs(body.az - headZ) < 1e-9 && Math.abs(body.bx - tb.x) < 1e-9 && Math.abs(body.bz - tailZ) < 1e-9,
+    `🎯 히트 캡슐 — 굵기 반지름 ${body.r.toFixed(3)}m · 높이 ${body.y0.toFixed(2)}~${body.y1.toFixed(2)}m (v14 동일) · 축 z ${headZ.toFixed(1)} ~ ${tailZ.toFixed(1)} (${(headZ - tailZ).toFixed(1)}m)`);
+  // 꼬리 쪽(중심에서 약 8m 뒤)을 향한 총격 레이 → 명중
+  const rayTail = sb.raycastDinos({ x: tb.x - 12, y: 0.45, z: tailZ + 1.2 }, { x: 1, y: 0, z: 0 }, 30, 0.12);
+  const rayHead = sb.raycastDinos({ x: tb.x - 12, y: 0.45, z: headZ - 0.3 }, { x: 1, y: 0, z: 0 }, 30, 0.12);
+  const rayMissBack = sb.raycastDinos({ x: tb.x - 12, y: 0.45, z: tailZ - 1.5 }, { x: 1, y: 0, z: 0 }, 30, 0.12);
+  const rayMissHigh = sb.raycastDinos({ x: tb.x - 12, y: 1.6, z: tailZ + 1.2 }, { x: 1, y: 0, z: 0 }, 30, 0.12);
+  check(rayTail[0] && rayTail[0].dn === tb && rayHead[0] && rayHead[0].dn === tb && rayMissBack.length === 0 && rayMissHigh.length === 0,
+    `🔫 총격 레이 — 꼬리(${tailZ.toFixed(1)})·머리(${headZ.toFixed(1)}) 쪽 몸통 모두 명중 · 꼬리 끝 너머(z ${(tailZ - 1.5).toFixed(1)})와 높이 ${1.6}m(머리 위)는 빗나감`);
+  // 근접 무기 — 꼬리 옆에서 휘둘러도 명중 (v14 중심 기준이면 9m 거리라 불가능)
+  const hp0 = tb.hp;
+  const meleeTail = sb.meleeStrike({ x: tb.x + 2.0, y: 1.1, z: tailZ + 1.0 }, { x: -1, z: 0 }, WEAPON_BY_ID.bat);
+  check(meleeTail.some((h) => h.dino === tb) && tb.hp < hp0, `🏏 근접 타격 — 중심에서 ${(Math.hypot(tb.x - (tb.x + 2), tb.z - (tailZ + 1))).toFixed(1)}m 떨어진 꼬리 옆에서 휘둘러도 공룡 명중 (HP ${hp0} → ${tb.hp})`);
+  // 폭발 — 꼬리 근처 폭발도 피해
+  const hp1 = tb.hp;
+  sb.explode({ x: tb.x, y: 0.4, z: tailZ + 1.0, radius: 3.2, damage: 40, impulse: 20, source: 'testBoom' });
+  check(tb.hp < hp1, `💥 폭발 — 꼬리 근처(중심에서 ${Math.abs(tb.z - (tailZ + 1)).toFixed(1)}m) 폭발해도 티타노보아 피해 (HP ${hp1} → ${tb.hp})`);
+  // 조준 판정(dinoRayHit)도 꼬리 쪽에서 잡힌다
+  const aimTail = sb.dinoRayHit(tb, { x: tb.x - 6, y: 1.7, z: tailZ + 1.0 }, { x: 1, y: -0.25, z: 0 }, 0, 40);
+  check(aimTail > 0 && aimTail < 40, `🎯 조준 광선(dinoRayHit) — 꼬리 쪽 몸통에도 조준 대상으로 잡힘 (t=${aimTail.toFixed(2)}m)`);
+
+  // (3) 몸길이 기반 스킬 사거리 — 2.0 + 9.2 × (1/2.3) ≈ 6.0m (v14 4.1m)
+  const sk = tb.sp.skill;
+  const reach = sk.range + sk.rangePerScale * tb.scale;
+  check(Math.abs(reach - 6.0) < 0.06 && sk.rangePerScale === 9.2 && sk.id === 'constrictFling', `🌀 휘감아 날리기 사거리 ${reach.toFixed(2)}m (v14 4.09m → 몸길이 2배에 맞춰 확대 · rangePerScale ${sk.rangePerScale})`);
+  {
+    // 5.4m 앞의 먹잇감에게 스킬이 닿는지 실제 시뮬레이션
+    const s2 = new Sandbox({ seed: 1502, autoRespawn: false });
+    s2.wanted.enabled = false; s2.obstacles = [];
+    const d2 = s2.dinos.find((d) => d.speciesId === 'titanoboa');
+    for (const d of s2.dinos) if (d !== d2) d.state = 'pen';
+    for (const d of s2.dummies) { d.ai.x = 120; d.ai.z = 120; d.ai.state = 'idle'; d.ai.waitT = 999; writeHumanPose(d.rd, { x: 120, z: 120, yaw: 0 }); }
+    d2.state = 'hunt'; d2.x = -60; d2.z = -20; d2.yaw = 0; d2.skillCd = 0; d2.scanT = 0; d2.targetId = -1;
+    s2.player.x = 150; s2.player.z = 140;
+    const prey = [0, 1, 2].map((i) => {
+      const p = s2.dummies[i]; p.ai.x = -60 + (i - 1) * 1.6; p.ai.z = -20 + 5.4; p.ai.state = 'idle'; p.ai.waitT = 999; p.grace = 99; p.hp = p.maxHp = 100;
+      writeHumanPose(p.rd, { x: p.ai.x, y: 0, z: p.ai.z, yaw: 0 }); p.rd.setKinematic(); return p;
+    });
+    s2.drainEvents();
+    let hitEv = null;
+    for (let i = 0; i < 60 * 1.6; i++) {
+      // 먹잇감이 공룡을 무서워해 달아나지 않게 제자리에 고정 (스킬 사거리 자체를 확인)
+      for (let k = 0; k < 3; k++) { const p = prey[k]; p.ai.x = -60 + (k - 1) * 1.6; p.ai.z = -20 + 5.4; p.ai.state = 'idle'; p.ai.waitT = 999; p.ai.fleeT = 0; p.rd.reset(p.ai.x, p.ai.z, 0, false); p.rd.setKinematic(); }
+      s2.step(1 / 60);
+      for (const e of s2.drainEvents()) if (e.type === 'dinoSkill' && e.phase === 'hit' && e.skill === 'constrictFling') hitEv = e;
+      if (hitEv) break;
+    }
+    check(!!hitEv && hitEv.hits >= 2 && Math.abs((hitEv.range || 0) - 6.0) < 0.06, `🌀 5.4m 앞 먹잇감 3명에게 휘감아 날리기 적중 — 히트 ${hitEv?.hits}명 · 범위 ${hitEv ? hitEv.range.toFixed(2) : '?'}m`);
+  }
+
+  // (4) 🏃 일반 더미 달리기 스태미나 — 7초 달리면 지침 → 2.5~3.4초 가쁜 숨 → 회복 후 재출발
+  check(DUMMY_STAMINA.runTime === 7.0 && DUMMY_STAMINA.exhaustMin >= 2.5 && DUMMY_STAMINA.exhaustMax <= 3.5 && DUMMY_STAMINA.slowK <= 0.3 && Array.isArray(SAY_LINES.pant) && SAY_LINES.pant.length >= 2,
+    `🏃 스태미나 상수 — 연속 달리기 ${DUMMY_STAMINA.runTime}초에 지침 · 지침 ${DUMMY_STAMINA.exhaustMin}~${DUMMY_STAMINA.exhaustMax}초(속도 ×${DUMMY_STAMINA.slowK}) · 회복 ${DUMMY_STAMINA.restRec}/s · 가쁜 숨 말풍선 \"${SAY_LINES.pant.join(' ')}\"`);
+  const sbs = new Sandbox({ seed: 1515, autoRespawn: false });
+  sbs.wanted.enabled = false;
+  sbs.obstacles = [];   // 결정적 직선 주행을 위해 장애물 제거 (테스트 전용)
+  run(sbs, 0.1);
+  const dmS = sbs.dummies[0];
+  for (const d of sbs.dummies) if (d !== dmS) { d.ai.x = 100 + (d.id % 5) * 3; d.ai.z = 120; d.ai.state = 'idle'; d.ai.waitT = 999; d.rd.reset(d.ai.x, d.ai.z, 0, false); d.rd.setKinematic(); }
+  const follow = () => { sbs.player.x = dmS.ai.x; sbs.player.z = dmS.ai.z - 10; sbs.player.y = 0; };   // 원거리 LOD(30m↑)를 피해 매 프레임 정확히 측정
+  dmS.ai.x = 0; dmS.ai.z = 100; dmS.rd.reset(0, 100, 0, false); dmS.rd.setKinematic(); follow();
+  dmS.grace = 99; dmS.ai.sta = 1; dmS.ai.exhaustT = 0; dmS.ai.pantK = 0;
+  let tEx = -1, windEnd = -1, staBefore = null, exhaustEvents = 0, pantSays = 0, minSpdWind = 99, maxPantK = 0, maxRunAmtWind = 0, spdAfter = 0, staAfter = 0;
+  let xPrev = dmS.ai.x, zPrev = dmS.ai.z;
+  const dt = 1 / 60;
+  for (let i = 0; i < 60 * 16; i++) {
+    // 계속 도망 상태 유지 — 위협을 등 뒤 8m에 두어 매 프레임 북쪽(−z)으로 달리게 한다
+    dmS.ai.state = 'flee'; dmS.ai.fleeT = 0.6; dmS.ai.threatX = dmS.ai.x; dmS.ai.threatZ = dmS.ai.z + 8; dmS.ai.threatKind = '';
+    follow();
+    sbs.step(dt);
+    for (const e of sbs.drainEvents()) {
+      if (e.type === 'exhaust' && e.id === dmS.id) exhaustEvents++;
+      if (e.type === 'say' && e.id === dmS.id && e.kind === 'pant') pantSays++;
+    }
+    const t = (i + 1) * dt;
+    const spd = Math.hypot(dmS.ai.x - xPrev, dmS.ai.z - zPrev) / dt; xPrev = dmS.ai.x; zPrev = dmS.ai.z;
+    if (tEx < 0 && dmS.ai.exhaustT > 0) { tEx = t; staBefore = dmS.ai.sta; }
+    if (tEx > 0 && windEnd < 0) {
+      if (dmS.ai.exhaustT <= 0) windEnd = t;
+      else if (t > tEx + 0.35) {
+        minSpdWind = Math.min(minSpdWind, spd); maxPantK = Math.max(maxPantK, dmS.ai.pantK || 0); maxRunAmtWind = Math.max(maxRunAmtWind, dmS.ai.runAmt || 0);
+      }
+    }
+    if (windEnd > 0 && t >= windEnd + 1.0) { spdAfter = spd; staAfter = dmS.ai.sta; break; }
+  }
+  check(tEx > 6.8 && tEx < 7.2 && exhaustEvents >= 1 && staBefore !== null && staBefore <= 0.02,
+    `⏱️ 가득 찬 스태미나로 연속 달리기 → ${tEx.toFixed(2)}초에 지침 발동 (스태미나 ${staBefore?.toFixed(3)} → 0 · exhaust 이벤트 ${exhaustEvents}회)`);
+  check(windEnd > 0 && (windEnd - tEx) >= 2.45 && (windEnd - tEx) <= 3.5,
+    `😮‍💨 지침 지속 ${ (windEnd - tEx).toFixed(2)}초 (2.5~3.4초 범위) — 지친 동안 달리기 속도 ${minSpdWind.toFixed(2)}m/s(평소 ~4.7m/s) · runAmt ${maxRunAmtWind.toFixed(2)} · 가쁜 숨 포즈 pantK ${maxPantK.toFixed(2)} · \"헉…\" 말풍선 ${pantSays}회`);
+  check(spdAfter > 4.0 && staAfter >= 0.55 && staAfter <= 0.95,
+    `🏃 회복 후 재출발 — 지침 종료 1초 뒤 속도 ${spdAfter.toFixed(2)}m/s · 스태미나 ${staAfter.toFixed(2)} (지침 종료 시 ${DUMMY_STAMINA.resumeSta} 이상 회복 보장)`);
+  // 서 있으면 서서히 회복
+  dmS.ai.state = 'idle'; dmS.ai.waitT = 999; dmS.ai.sta = 0.2; dmS.ai.exhaustT = 0; dmS.ai.moveAmt = 0; dmS.ai.runAmt = 0;
+  // idle 상태에서 다른 상태로 넘어가지 않게 waitT 를 매 프레임 유지
+  for (let i = 0; i < 120; i++) { dmS.ai.state = 'idle'; dmS.ai.waitT = 999; follow(); sbs.step(dt); }
+  const staRest2 = dmS.ai.sta;
+  for (let i = 0; i < 60; i++) { dmS.ai.state = 'idle'; dmS.ai.waitT = 999; follow(); sbs.step(dt); }
+  check(staRest2 > 0.85 && staRest2 < 1.0 && dmS.ai.sta >= 0.99, `🛋️ 2초 서 있기 → 스태미나 0.20 → ${staRest2.toFixed(2)}, 1초 더 → ${dmS.ai.sta.toFixed(2)} (서서히 회복)`);
+  // 천천히 걷기: 소모 없이 회복 (7초 이상 걸어도 지침 없음)
+  dmS.ai.x = 0; dmS.ai.z = 100; dmS.rd.reset(0, 100, 0, false); dmS.rd.setKinematic();
+  dmS.ai.state = 'walk'; dmS.ai.tx = 0; dmS.ai.tz = 20; dmS.ai.sta = 0.4; dmS.ai.exhaustT = 0; dmS.ai.stuckT = 0;
+  let walked = 0, walkExhaust = false;
+  for (let i = 0; i < 60 * 8; i++) {
+    if (dmS.ai.state !== 'walk') { dmS.ai.state = 'walk'; dmS.ai.tx = 0; dmS.ai.tz = 20; }
+    follow();
+    sbs.step(dt); walked += dt;
+    if (dmS.ai.exhaustT > 0) walkExhaust = true;
+  }
+  check(!walkExhaust && dmS.ai.sta >= 0.99, `🚶 천천히 걷기(${walked.toFixed(0)}초) — 달리기 소모 없음 · 스태미나 0.40 → ${dmS.ai.sta.toFixed(2)} · 지침 없음`);
+  // 거인은 별도 밸런스 — 스태미나 시스템 적용 제외
+  const ghS = new Sandbox({ seed: 1516, stage: 'giant_house' });
+  const gm = ghS.summonGiant(4, 4);
+  gm.ai.sta = 0.05; gm.ai.exhaustT = 0; gm.ai.moveAmt = 1; gm.ai.runAmt = 1;
+  run(ghS, 1.0);
+  check(gm && gm.isGiant && gm.ai.sta === 0.05 && !(gm.ai.exhaustT > 0) && ghS.summonGiant(6, 6) !== null,
+    `🗿 거인은 달리기 스태미나 대상에서 제외 — 1초 추격 후에도 sta ${gm.ai.sta} · 지침 없음 (기존 거인 전투 AI 그대로)`);
+  // 피격·래그돌 상태 전환과 충돌 없음 — 지친 더미도 강한 피격에 래그돌로 넘어가고, 일어나면 지침 시간이 남아 있음
+  dmS.ai.x = 0; dmS.ai.z = 100; dmS.rd.reset(0, 100, 0, false); dmS.rd.setKinematic();
+  dmS.grace = 0; dmS.ai.exhaustT = 2.0; dmS.ai.sta = 0.3; dmS.ai.state = 'flee'; dmS.ai.fleeT = 1.0;
+  const cS = dmS.rd.center();
+  sbs.applyHit(dmS, { point: { x: cS.x, y: cS.y, z: cS.z }, dir: { x: 0, y: 0.1, z: 1 }, damage: 30, impulse: 26, up: 8, radius: 0.5, source: 'test', alwaysTopple: true, noCrit: true });
+  sbs.step(dt);
+  const ragdolled = dmS.rd.state !== 'kin';
+  check(ragdolled && dmS.alive, `💥 지친 더미도 일반 피격·래그돌 전환 그대로 동작 (state ${dmS.rd.state} · alive ${dmS.alive} · 지침 ${dmS.ai.exhaustT.toFixed(1)}초 유지)`);
+}
+
+// ── 35. v15 멀티 동기화 — 지명수배 병력(경찰·SWAT·군인·특수부대·특수미군)·헬기·보안요원·의사 · 언더테일 캐릭터 ──
+section('35. v15 멀티 — 지명수배 병력/헬기/보안요원/의사 스냅샷 동기화 · 언더테일 12종 소환/제거/피격 동기화');
+{
+  // (1) 호스트: 지명수배 ★5 → 경찰·SWAT·군인 + 헬기 1대 출동
+  const host = new Sandbox({ seed: 15001 });
+  host.setWantedEnabled(true); host.setParkWantedEnabled(true);
+  host.player.x = 20; host.player.z = 20;
+  host.wanted.score = 12; host._refreshWanted();
+  const hk = {}; for (const a of host.agents) hk[a.kind] = (hk[a.kind] || 0) + 1;
+  check(host.wanted.star === 5 && hk.security === 4 && hk.police === 8 && hk.swat === 5 && hk.soldier === 6 && host.helis.length === 1,
+    `🚨 호스트 지명수배 ★${host.wanted.star} → 출동 — 경찰 ${hk.police} · SWAT ${hk.swat} · 군인 ${hk.soldier} · 보안요원 ${hk.security} · 헬기 ${host.helis.length}`);
+  const agPack = packAgentsSnapshot(host), hlPack = packHelisSnapshot(host), wnPack = packWantedSnapshot(host);
+  check(agPack.length === host.agents.length && agPack.every((r) => r.length === 8 && AGENT_NET_KINDS[r[1]] === host.agents.find((a) => a.id === r[0]).kind) &&
+    hlPack.length === 1 && hlPack[0].length === 5 && wnPack[0] === 12 && wnPack[1] === 5 && wnPack[2] === 1 && wnPack[3] === 0 && wnPack[4] === -1,
+    `📦 스냅샷 패킹 — NPC ${agPack.length}명(8필드) · 헬기 ${hlPack.length}대(5필드) · 지명수배 [score ${wnPack[0]}, ★${wnPack[1]}, on ${wnPack[2]}, 범인 ${WANTED_CULPRIT_KINDS[wnPack[3]]}]`);
+
+  // (2) 게스트: agentRemote — 스냅샷으로 NPC·헬기·지명수배를 그대로 미러링, 로컬 지명수배/소환은 억제
+  const guest = new Sandbox({ seed: 15001 });
+  guest.agentRemote = true; guest.utRemote = true;
+  guest.wanted.enabled = true;
+  const sc0 = guest.wanted.score, agBefore = guest.agents.length;
+  guest._addWanted(6, { kind: 'dino', id: 3 });
+  guest._updateWanted(1);
+  check(guest.wanted.score === sc0 && guest.wanted.star === 0 && guest.agents.length === agBefore,
+    `🔇 게스트(_addWanted) 무시 — 지명수배 점수 ${sc0} 유지 · 로컬 병력 추가 없음 (보안요원 ${agBefore}명 그대로)`);
+  const rw = guest.syncWantedFromHost(wnPack, WANTED_CULPRIT_KINDS);
+  guest.syncAgentsFromHost(agPack, AGENT_NET_KINDS);
+  guest.syncHelisFromHost(hlPack);
+  const gk = {}; for (const a of guest.agents) gk[a.kind] = (gk[a.kind] || 0) + 1;
+  check(rw.changed && guest.wanted.star === 5 && guest.wanted.score === 12 && guest.wanted.enabled === true && guest.wanted.culprit.kind === 'player' && guest.wanted.culprit.id === -1,
+    `🚔 게스트 지명수배 동기화 — score ${guest.wanted.score} · ★${guest.wanted.star} · 범인 ${guest.wanted.culprit.kind} (wanted 이벤트 ${rw.changed ? '발생' : '없음'})`);
+  check(guest.agents.length === host.agents.length && host.agents.every((h) => guest.agents.some((g) => g.id === h.id && g.kind === h.kind && g.skinId === h.skinId && Math.abs(g.ai.x - h.ai.x) < 0.2 && Math.abs(g.ai.z - h.ai.z) < 0.2 && Math.abs(g.hp - h.hp) < 1)) &&
+    guest.agents.every((a) => a._netAgent === true) && gk.police === 8 && gk.swat === 5 && gk.soldier === 6 && gk.security === 4 && guest.helis.length === 1 && Math.hypot(guest.helis[0].x - host.helis[0].x, guest.helis[0].z - host.helis[0].z) < 0.2,
+    `👮 게스트 NPC·헬기 미러 — 총 ${guest.agents.length}명(경찰 ${gk.police} · SWAT ${gk.swat} · 군인 ${gk.soldier} · 보안요원 ${gk.security}) · 같은 id·스킨·위치 · 헬기 ${guest.helis.length}대`);
+
+  // 게스트 로컬 AI·사격 없음 (스냅샷 보간만)
+  guest.drainEvents();
+  const gEvs0 = [];
+  for (let i = 0; i < 120; i++) { guest.step(1 / 60); for (const e of guest.drainEvents()) gEvs0.push(e); }
+  check(!gEvs0.some((e) => e.type === 'unitShot' || e.type === 'heliShot' || e.type === 'dummyShot') && guest.helis.length === 1,
+    `🤖 게스트 NPC·헬기 AI 정지 — 2초 동안 로컬 사격 이벤트 0건 · 헬기 위치 보간만`);
+  void gk;
+
+  // 게스트 공격(act hitscan → 호스트 샌드박스에서 동일 사격) → 호스트 HP 감소 → 스냅샷으로 게스트 HP 수렴
+  const target = host.agents.find((a) => a.kind === 'police' && a.alive);
+  const tc = target.rd.center();
+  const wAR = WEAPON_BY_ID.ar;
+  const shot = host.hitscanShot({ x: tc.x - 6, y: tc.y, z: tc.z }, { x: 1, y: 0, z: 0 }, wAR, { spread: 0 });
+  const hpAfterHost = target.hp;
+  guest.drainEvents();
+  guest.syncAgentsFromHost(packAgentsSnapshot(host), AGENT_NET_KINDS);
+  const gTarget = guest.agents.find((a) => a.id === target.id);
+  check(shot.hits.some((h) => h.dm === target) && hpAfterHost < target.maxHp && gTarget && Math.abs(gTarget.hp - hpAfterHost) <= 1,
+    `🔫 게스트 총격 → 호스트 경찰 HP ${target.maxHp} → ${hpAfterHost} · 스냅샷으로 게스트 경찰 HP ${gTarget?.hp} 수렴`);
+
+  // 호스트에서 경찰 KO → 게스트도 쓰러짐(ko 이벤트 reward 0) → 시체 제거 시 게스트 목록에서도 제거
+  host.drainEvents();
+  host.applyHit(target, { point: { x: tc.x, y: tc.y, z: tc.z }, dir: { x: 1, y: 0, z: 0 }, damage: 9999, impulse: 4, up: 0, radius: 0.4, source: 'test', noCrit: true });
+  guest.drainEvents();
+  guest.syncAgentsFromHost(packAgentsSnapshot(host), AGENT_NET_KINDS);
+  const gKoEvs = guest.drainEvents();
+  const gTarget2 = guest.agents.find((a) => a.id === target.id);
+  check(!target.alive && gTarget2 && gTarget2.alive === false && gTarget2.hp === 0 && gKoEvs.some((e) => e.type === 'ko' && e.id === target.id && e.reward === 0),
+    `💀 호스트 경찰 KO → 게스트도 쓰러짐(alive ${gTarget2?.alive}) · ko 이벤트 reward 0 (코인 중복 없음)`);
+  host._removeAgent(target);
+  guest.syncAgentsFromHost(packAgentsSnapshot(host), AGENT_NET_KINDS);
+  check(!guest.agents.some((a) => a.id === target.id) && guest.agents.length === host.agents.length,
+    `🧹 호스트가 시체 정리 → 게스트 NPC 목록에서도 제거 (${guest.agents.length}명 = 호스트 ${host.agents.length}명)`);
+
+  // 지명수배 해제(★0) → 헬기·병력 철수 스냅샷 → 게스트도 철수
+  host.wanted.score = 0; host._refreshWanted();
+  guest.drainEvents();
+  guest.syncWantedFromHost(packWantedSnapshot(host), WANTED_CULPRIT_KINDS);
+  guest.syncAgentsFromHost(packAgentsSnapshot(host), AGENT_NET_KINDS);
+  guest.syncHelisFromHost(packHelisSnapshot(host));
+  const gLeave = guest.drainEvents();
+  const gk2 = {}; for (const a of guest.agents) gk2[a.kind] = (gk2[a.kind] || 0) + 1;
+  check(host.wanted.star === 0 && host.helis.length === 0 && guest.wanted.star === 0 && guest.helis.length === 0 && gk2.police === undefined && gk2.security === 4 && gLeave.some((e) => e.type === 'heliLeave'),
+    `🚓 지명수배 해제 → 병력·헬기 철수 — 게스트 경찰·SWAT·군인 0명 · 보안요원 ${gk2.security}명 유지 · 헬기 0대(heliLeave 이벤트)`);
+
+  // 의사·보안요원도 같은 NPC 목록 — 호스트에서 의사 소환 시 게스트에 그대로 생성, 게스트는 _notifyHurt 로 의사를 만들지 않음
+  const hostD = new Sandbox({ seed: 15003, autoRespawn: false });
+  hostD.wanted.enabled = false;
+  const inj = hostD.dummies[0]; inj.hp = 30; hostD._notifyHurt(inj); hostD._docCd = 0;
+  const docH = hostD.agents.find((a) => a.kind === 'doctor');
+  const guestD = new Sandbox({ seed: 15003, autoRespawn: false });
+  guestD.agentRemote = true;
+  guestD._notifyHurt(guestD.dummies[0]);
+  const docG0 = guestD.agents.some((a) => a.kind === 'doctor');
+  guestD.syncAgentsFromHost(packAgentsSnapshot(hostD), AGENT_NET_KINDS);
+  const docG = guestD.agents.find((a) => a.kind === 'doctor' && docH && a.id === docH.id);
+  check(!!docH && docG && docG.skinId === 'doctor' && Math.abs(docG.ai.x - docH.ai.x) < 0.2 && docG0 === false,
+    `👨‍⚕️ 의사 NPC 동기화 — 호스트 소환 의사(id ${docH?.id}) 가 게스트에도 같은 자리·모습으로 표시 (게스트 로컬 _notifyHurt 소환 없음)`);
+
+  // (3) 언더테일 캐릭터 — 소환·시전·스킬·피격·KO·전체 제거 스냅샷 동기화
+  const uh = new Sandbox({ seed: 15004, stage: 'undertale' });
+  const ug = new Sandbox({ seed: 15004, stage: 'undertale' });
+  ug.utRemote = true;
+  check(uh.stage.utStage === true && uh.utChars.length === 0 && ug.utChars.length === 0, '💛 언더테일 스테이지 — 호스트/게스트 모두 빈 캐릭터 목록에서 시작');
+  const es = uh.summonUtChar('sans', 4, 2), ep = uh.summonUtChar('papyrus', -4, 2), eg = uh.summonUtChar('gaster', 0, -4);
+  ug.drainEvents();
+  ug.syncUtCharsFromHost(packUtSnapshot(uh), UT_IDS);
+  const ugEvs = ug.drainEvents();
+  check(ug.utChars.length === 3 && ug.utChars.every((e) => e._net === true) && ug.utChars[0].charId === 'sans' && ug.utChars[0].def.name === '샌즈' && ug.utChars[0].id === es.id &&
+    ug.utChars[1].charId === 'papyrus' && ug.utChars[2].charId === 'gaster' && Math.abs(ug.utChars[0].x - 4) < 0.2 && Math.abs(ug.utChars[2].z + 4) < 0.2 &&
+    ugEvs.filter((e) => e.type === 'utSpawn').length === 3 && ug.utChars[0].maxHp === es.maxHp && ug.utChars[0].hp === es.hp,
+    `💛 게스트 캐릭터 생성 — ${ug.utChars.map((e) => e.def.name).join(' · ')} (${ug.utChars.length}명 · 같은 id·모델 def·위치·HP ${ug.utChars[0].hp}/${ug.utChars[0].maxHp} · utSpawn 이벤트 3건)`);
+
+  // 게스트 passive: 로컬 AI 스킬 시전 없음 (호스트가 시전 상태를 보내면 그때만 cast)
+  ug.drainEvents();
+  const ugEvsP = [];
+  for (let i = 0; i < 120; i++) { ug.step(1 / 60); for (const e of ug.drainEvents()) ugEvsP.push(e); }
+  check(!ugEvsP.some((e) => e.type === 'utCast' || e.type === 'utSkill') && ug.utChars.every((e) => e.state === 'idle'),
+    `🤖 게스트 캐릭터 AI 정지 — 2초 동안 로컬 시전 없음(idle 유지) · 스냅샷 보간만`);
+
+  // 호스트가 스킬 시전 시작 → 게스트도 cast + utCast 이벤트 → hitAt 도달 → utSkill 이벤트
+  uh.drainEvents();
+  es.state = 'cast'; es.castT = 0.15; es.castDur = es.def.skill.dur; es.castTarget = 'player'; es.castFired = false;
+  ug.drainEvents();
+  ug.syncUtCharsFromHost(packUtSnapshot(uh), UT_IDS);
+  const ge1 = ug.drainEvents();
+  const gs = ug.utChars.find((e) => e.id === es.id);
+  const castEv = ge1.find((e) => e.type === 'utCast' && e.id === es.id);
+  check(gs && gs.state === 'cast' && Math.abs((gs.castT || 0) - 0.15) < 0.05 && !!castEv && castEv.charId === 'sans' && castEv.skillId === es.def.skill.id,
+    `✨ 스킬 시전 동기화 — 게스트 \"${gs?.def.name}\" 도 state=cast (castT ${gs?.castT?.toFixed(2)}) · utCast 이벤트(\"${castEv?.name}\")`);
+  es.castT = (es.def.skill.hitAt ?? 0.6) + 0.05;
+  ug.drainEvents();
+  ug.syncUtCharsFromHost(packUtSnapshot(uh), UT_IDS);
+  const ge2 = ug.drainEvents();
+  const skillEv = ge2.find((e) => e.type === 'utSkill' && e.id === es.id);
+  check(!!skillEv && skillEv.charId === 'sans' && skillEv.skillId === es.def.skill.id && skillEv.radius === (es.def.skill.radius || 6),
+    `💥 스킬 발동 연출 동기화 — 게스트에서 utSkill 이벤트(\"${skillEv?.name}\" · 반경 ${skillEv?.radius}m) 1회`);
+  es.state = 'idle'; es.castT = 0;
+  ug.syncUtCharsFromHost(packUtSnapshot(uh), UT_IDS);
+
+  // 게스트 공격 → 호스트 HP 감소 → 스냅샷으로 게스트 HP 수렴 (게스트 로컬 피격은 스냅샷이 덮어씀)
+  const pc = ep.rd ? null : { x: ep.x, y: 1.2, z: ep.z };
+  const hpP0 = ep.hp;
+  const shotU = uh.hitscanShot({ x: pc.x, y: 1.2, z: pc.z + 5 }, { x: 0, y: 0, z: -1 }, wAR, { spread: 0 });
+  ug.drainEvents();
+  ug.syncUtCharsFromHost(packUtSnapshot(uh), UT_IDS);
+  const gep = ug.utChars.find((e) => e.id === ep.id);
+  check(shotU.hits.some((h) => h.ut === ep) && ep.hp < hpP0 && gep && Math.abs(gep.hp - ep.hp) <= 1,
+    `🔫 게스트 공격 → 호스트 \"${ep.name}\" HP ${hpP0} → ${ep.hp} · 게스트 HP ${gep?.hp} 수렴`);
+
+  // 호스트에서 KO → 게스트 utDown 이벤트(reward 0) + dead 상태
+  uh.drainEvents(); ug.drainEvents();
+  uh.damageUtChar(ep, 99999, { source: 'test' });
+  ug.syncUtCharsFromHost(packUtSnapshot(uh), UT_IDS);
+  const ge3 = ug.drainEvents();
+  const gep2 = ug.utChars.find((e) => e.id === ep.id);
+  check(!ep.alive && gep2 && gep2.alive === false && gep2.state === 'dead' && ge3.some((e) => e.type === 'utDown' && e.id === ep.id && e.reward === 0),
+    `💀 호스트에서 \"${ep.name}\" KO → 게스트도 dead · utDown 이벤트 reward 0 (중복 보상 없음)`);
+
+  // 전체 제거 → 게스트 목록 비우고 utGone(clear) 이벤트
+  uh.drainEvents(); ug.drainEvents();
+  const cleared = uh.clearUtChars();
+  ug.syncUtCharsFromHost(packUtSnapshot(uh), UT_IDS);
+  const ge4 = ug.drainEvents();
+  const gone4 = ge4.filter((e) => e.type === 'utGone');
+  check(cleared === 3 && ug.utChars.length === 0 && gone4.length === 3 && gone4.filter((e) => e.clear).length === 2 && gone4.some((e) => e.dead),
+    `🧹 호스트 전체 제거(${cleared}명) → 게스트 목록 비움 · utGone 이벤트 ${gone4.length}건(생존 2명 clear · 이미 KO 된 1명 dead)`);
+}
+
+// ── 36. v15 언더테일 12종 기본 평타 — 발동·피해·쿨타임·근접/원거리·스킬과 충돌 없음·멀티 동기화 ──
+section('36. v15 언더테일 12종 기본 평타 — 캐릭터별 평타 정의 · 발동/피해/쿨타임 · 스킬과 충돌 없음 · 멀티 동기화');
+{
+  const MELEE = ['papyrus', 'undyne', 'asgore', 'chara'];
+  const defsOk = UT_CHARS.every((c) => c.basic && c.basic.id && c.basic.name && (c.basic.kind === 'melee' || c.basic.kind === 'ranged') &&
+    c.basic.cd >= 1.0 && c.basic.cd <= 1.8 && c.basic.dur > 0.2 && c.basic.hitAt > 0.05 && c.basic.hitAt < c.basic.dur && c.basic.damage >= 10 && c.basic.range > 0 && c.basic.color && c.basic.sound);
+  const meleeOk = UT_CHARS.filter((c) => c.basic.kind === 'melee').map((c) => c.id).sort().join(',') === MELEE.slice().sort().join(',');
+  check(defsOk && meleeOk,
+    `📋 12종 평타 정의 — 근접 ${UT_CHARS.filter((c) => c.basic.kind === 'melee').length}종(${MELEE.join('·')}) · 원거리 ${UT_CHARS.filter((c) => c.basic.kind === 'ranged').length}종 · 쿨타임 ${Math.min(...UT_CHARS.map((c) => c.basic.cd))}~${Math.max(...UT_CHARS.map((c) => c.basic.cd))}초 · 모두 고유 id/이름/피해/이펙트 색/사운드 키`);
+
+  // (1) 근접 평타 — 파피루스 '뼈 휘두르기' 가 언다인을 타격(피해·약한 넉백)
+  const sbM = new Sandbox({ seed: 15101, stage: 'undertale' });
+  sbM.player.x = 90; sbM.player.z = 90;
+  const pap = sbM.summonUtChar('papyrus', 0, 0, { cd: 99, atkCd: 0.05 });
+  const und = sbM.summonUtChar('undyne', 2.4, 0, { cd: 99, atkCd: 99 });
+  und.x = 2.4; und.z = 0;
+  sbM.drainEvents();
+  // 둘이 서로 다가가지 않도록 위치를 고정하며 평타 1회(약 0.7초)만 진행
+  const mEvs = []; let undHp0 = und.hp;
+  for (let i = 0; i < 60; i++) { pap.x = 0; pap.z = 0; und.x = 2.4; und.z = 0; sbM.step(1 / 60); for (const e of sbM.drainEvents()) mEvs.push(e); }
+  const mBasic = mEvs.find((e) => e.type === 'utBasic' && e.charId === 'papyrus');
+  const mHit = mEvs.find((e) => e.type === 'utBasicHit' && e.charId === 'papyrus');
+  check(!!mBasic && mBasic.kind === 'melee' && mBasic.basicId === 'boneSwing' && mBasic.name === '뼈 휘두르기' &&
+    !!mHit && mHit.hits >= 1 && und.hp < undHp0 && (und.kvx !== 0 || und.kvz !== 0) && pap.basicCount === 1,
+    `🦴 근접 평타 — 파피루스 \"${mBasic?.name}\" → 언다인 HP ${undHp0} → ${und.hp.toFixed(1)} (피해 ${(undHp0 - und.hp).toFixed(1)}) · 약한 넉백(${und.kvx.toFixed(2)}) · utBasic/utBasicHit 이벤트`);
+
+  // (2) 원거리 평타 — 샌즈 '작은 뼈 던지기' 가 7m 거리에서 냅스타블록을 타격
+  const sbR = new Sandbox({ seed: 15102, stage: 'undertale' });
+  sbR.player.x = 90; sbR.player.z = 90;
+  const san = sbR.summonUtChar('sans', 0, 0, { cd: 99, atkCd: 0.05 });
+  const nap = sbR.summonUtChar('napstablook', 6.5, 0, { cd: 99, atkCd: 99 });
+  sbR.drainEvents();
+  const rEvs = []; const napHp0 = nap.hp;
+  for (let i = 0; i < 50; i++) { san.x = 0; san.z = 0; nap.x = 6.5; nap.z = 0; sbR.step(1 / 60); for (const e of sbR.drainEvents()) rEvs.push(e); }
+  const rBasic = rEvs.find((e) => e.type === 'utBasic' && e.charId === 'sans');
+  const rHit = rEvs.find((e) => e.type === 'utBasicHit' && e.charId === 'sans');
+  check(!!rBasic && rBasic.kind === 'ranged' && rBasic.basicId === 'smallBone' && !!rHit && rHit.hits === 1 && nap.hp < napHp0 &&
+    Math.abs(rHit.tx - 6.5) < 0.6 && Math.abs(rHit.tz) < 0.6,
+    `💀 원거리 평타 — 샌즈 \"${rBasic?.name}\" (6.5m) → 냅스타블록 HP ${napHp0} → ${nap.hp.toFixed(1)} · 명중 지점 (${rHit?.tx?.toFixed(1)}, ${rHit?.tz?.toFixed(1)})`);
+
+  // (3) 플레이어 대상 평타 — 주변에 다른 캐릭터가 없으면 플레이어를 향해 평타 (플레이어 HP 감소)
+  const sbP = new Sandbox({ seed: 15103, stage: 'undertale' });
+  sbP.player.x = 2.4; sbP.player.z = 0; sbP.player.hp = 100;
+  const cha = sbP.summonUtChar('chara', 0, 0, { cd: 99, atkCd: 0.05 });
+  sbP.drainEvents();
+  const pEvs = []; const pHp0 = sbP.player.hp;
+  for (let i = 0; i < 80; i++) { cha.x = 0; cha.z = 0; sbP.player.x = 2.4; sbP.player.z = 0; sbP.step(1 / 60); for (const e of sbP.drainEvents()) pEvs.push(e); }
+  const pBasic = pEvs.find((e) => e.type === 'utBasic' && e.charId === 'chara');
+  const pHit = pEvs.find((e) => e.type === 'utBasicHit' && e.charId === 'chara');
+  check(!!pBasic && pBasic.kind === 'melee' && pBasic.basicId === 'knifeSlash' && !!pHit && pHit.hits >= 1 && sbP.player.hp < pHp0 && pEvs.some((e) => e.type === 'playerHurt' && e.source === 'utBasic'),
+    `🔪 플레이어 대상 평타 — 차라 \"${pBasic?.name}\" → 플레이어 HP ${pHp0} → ${sbP.player.hp} (피해 ${pHp0 - sbP.player.hp})`);
+
+  // (4) 쿨타임 — 평타 시작 간격이 dur + 0.9×cd 이상, 8초 동안 여러 번 반복 발동
+  const sbC = new Sandbox({ seed: 15104, stage: 'undertale' });
+  sbC.player.x = 90; sbC.player.z = 90;
+  const chA = sbC.summonUtChar('undyne', 0, 0, { cd: 99, atkCd: 0.05 });
+  const chB = sbC.summonUtChar('gaster', 2.6, 0, { cd: 99, atkCd: 99 });
+  const times = []; let tAcc = 0;
+  for (let i = 0; i < 600; i++) {
+    chA.x = 0; chA.z = 0; chB.x = 2.6; chB.z = 0; chB.hp = chB.maxHp;
+    sbC.step(1 / 60); tAcc += 1 / 60;
+    for (const e of sbC.drainEvents()) if (e.type === 'utBasic' && e.charId === 'undyne') times.push(tAcc);
+  }
+  const gaps = times.slice(1).map((t, i) => t - times[i]);
+  const minGap = gaps.length ? Math.min(...gaps) : 0;
+  const needGap = und.def.basic.dur + und.def.basic.cd * 0.85;
+  check(times.length >= 3 && times.length <= 6 && minGap >= needGap - 0.03,
+    `⏱️ 평타 쿨타임 — 언다인 10초간 ${times.length}회 발동 · 최소 간격 ${minGap.toFixed(2)}초 (모션 ${und.def.basic.dur} + 쿨타임 ${und.def.basic.cd}×0.9 이상)`);
+
+  // (5) 스킬(특수기)과 충돌 없음 — 스킬 쿨타임이 0이면 평타보다 스킬이 먼저, 시전 중 평타 미발동
+  const sbS = new Sandbox({ seed: 15105, stage: 'undertale' });
+  sbS.player.x = 90; sbS.player.z = 90;
+  const u1 = sbS.summonUtChar('asgore', 0, 0, { cd: 0.01, atkCd: 0.01 });
+  const u2 = sbS.summonUtChar('alphys', 2.8, 0, { cd: 99, atkCd: 99 });
+  sbS.drainEvents();
+  const sEvs = []; let sawCast = false, basicDuringCast = 0;
+  for (let i = 0; i < 240; i++) {
+    u1.x = 0; u1.z = 0; u2.x = 2.8; u2.z = 0; u2.hp = u2.maxHp;
+    sbS.step(1 / 60);
+    for (const e of sbS.drainEvents()) {
+      sEvs.push(e);
+      if (e.type === 'utCast' && e.charId === 'asgore') sawCast = true;
+      if (e.type === 'utBasic' && e.charId === 'asgore' && u1.state === 'cast') basicDuringCast++;
+    }
+  }
+  const firstCastI = sEvs.findIndex((e) => e.type === 'utCast' && e.charId === 'asgore');
+  const firstBasicI = sEvs.findIndex((e) => e.type === 'utBasic' && e.charId === 'asgore');
+  check(sawCast && firstCastI >= 0 && (firstBasicI < 0 || firstCastI < firstBasicI) && basicDuringCast === 0 && sEvs.filter((e) => e.type === 'utBasic' && e.charId === 'asgore').length >= 1,
+    `⚔️ 스킬·평타 비충돌 — 아스고어: 스킬 시전(utCast) 우선 발동 → 시전 중 평타 0회 → 끝난 뒤 평타 발동(평타 ${sEvs.filter((e) => e.type === 'utBasic' && e.charId === 'asgore').length}회)`);
+
+  // (6) 멀티 동기화 — 호스트 평타 시작/명중이 게스트 스냅샷에 state 'basic'·이벤트로 반영, 게스트 AI 는 평타를 스스로 쓰지 않음
+  const uh = new Sandbox({ seed: 15106, stage: 'undertale' });
+  uh.player.x = 90; uh.player.z = 90;
+  const uh1 = uh.summonUtChar('sans', 0, 0, { cd: 99, atkCd: 0.05 });
+  const uh2 = uh.summonUtChar('mettaton', 6.2, 0, { cd: 99, atkCd: 99 });
+  const ug = new Sandbox({ seed: 15106, stage: 'undertale' });
+  ug.utRemote = true;
+  ug.syncUtCharsFromHost(packUtSnapshot(uh), UT_IDS);
+  ug.drainEvents();
+  // 호스트에서 평타 시작까지 진행
+  let hBasic = null, hHit = null; let gBasic = null, gHit = null, gStateBasic = false, gPassiveBasics = 0;
+  for (let step = 0; step < 40; step++) {
+    uh1.x = 0; uh1.z = 0; uh2.x = 6.2; uh2.z = 0; uh2.hp = uh2.maxHp;
+    uh.step(1 / 60);
+    for (const e of uh.drainEvents()) { if (e.type === 'utBasic' && e.charId === 'sans') hBasic = e; if (e.type === 'utBasicHit' && e.charId === 'sans') hHit = e; }
+    ug.syncUtCharsFromHost(packUtSnapshot(uh), UT_IDS);
+    for (const e of ug.drainEvents()) { if (e.type === 'utBasic' && e.charId === 'sans') gBasic = e; if (e.type === 'utBasicHit' && e.charId === 'sans') gHit = e; }
+    const gs = ug.utChars.find((q) => q.charId === 'sans');
+    if (gs && gs.state === 'basic') gStateBasic = true;
+    ug.step(1 / 60);
+    for (const e of ug.drainEvents()) if (e.type === 'utBasic' && e.charId !== 'sans') gPassiveBasics++;
+    if (hHit && gHit) break;
+  }
+  check(!!hBasic && !!gBasic && gBasic.basicId === 'smallBone' && gBasic.kind === 'ranged' && gStateBasic && !!hHit && !!gHit && gHit.hits === 0 && gPassiveBasics === 0 && uh.utChars[1].hp < uh2.maxHp,
+    `🌐 평타 멀티 동기화 — 호스트 샌즈 \"${hBasic?.name}\" → 게스트도 state=basic + utBasic 이벤트(${gBasic?.basicId}) + 명중 지점 (${gHit?.tx?.toFixed(1)}, ${gHit?.tz?.toFixed(1)}) · 게스트가 스스로 쏜 평타 0회`);
+}
+
+// ── 37. v15 언더테일 보스 변신·페이즈 — 샌즈 1→2(50%) · 2→3(근처 가스터) · 언다인 1대1 → 불사의 언다인 · 멀티 ph 동기화 ──
+section('37. v15 언더테일 보스 변신·페이즈 — 샌즈 1→2(50% 확률) · 2→3(가스터 근접) · 불사의 언다인(1대1) · 강화 수치 · 멀티 ph 동기화');
+{
+  check(UT_PHASE.sansP2Chance === 0.5 && UT_PHASE.sansP3GasterR >= 25 && UT_PHASE.sansP3GasterR <= 30 && UT_PHASE.sansP2HpK > 1 && UT_PHASE.sansP3HpK > UT_PHASE.sansP2HpK && UT_PHASE.undyneUndyingHpK > 1.5,
+    `📋 페이즈 설정 — 샌즈 1→2 확률 ${UT_PHASE.sansP2Chance * 100}% · 2→3 가스터 반경 ${UT_PHASE.sansP3GasterR}m · HP 배율 2페 ${UT_PHASE.sansP2HpK}× / 3페 ${UT_PHASE.sansP3HpK}× · 불사의 언다인 ${UT_PHASE.undyneUndyingHpK}×`);
+
+  // (1) 샌즈 1→2 — 50% 확률 경계(0.49 성공 / 0.50 실패) + rng 주입
+  const sbA = new Sandbox({ seed: 15201, stage: 'undertale' });
+  sbA.player.x = 90; sbA.player.z = 90;
+  const sA = sbA.summonUtChar('sans', 0, 0, { cd: 99, atkCd: 99 });
+  sbA.drainEvents();
+  sA.hp = 5;
+  const dA = sbA.damageUtChar(sA, 500, { source: 'test', phaseRoll: 0.49 });
+  const p2Ev = sbA.drainEvents().find((e) => e.type === 'utPhase');
+  check(sA.alive && sA.phase === 2 && sA.name === '샌즈 (2페이즈)' && sA.hp === sA.maxHp && sA.maxHp === Math.round(520 * UT_PHASE.sansP2HpK) &&
+    sA.awakenT > 0 && !!p2Ev && p2Ev.phase === 2 && p2Ev.name === '샌즈 (2페이즈)' && p2Ev.maxHp === sA.maxHp && dA === 500 && !sbA.drainEvents().some((e) => e.type === 'utDown'),
+    `💀 샌즈 1→2 (roll 0.49 < 0.5) — 죽지 않고 2페이즈 각성 · 이름표 '${sA.name}' · HP ${sA.hp}/${sA.maxHp} 재충전 · 각성 무적 ${sA.awakenT.toFixed(2)}초`);
+  const hpKeep = sA.hp, invulnDmg = sbA.damageUtChar(sA, 60, { source: 'test' });
+  check(invulnDmg === 0 && sA.hp === hpKeep, `🛡️ 각성 무적 — 각성 직후 60 피해 → 0 (HP ${sA.hp} 유지)`);
+
+  const sbB = new Sandbox({ seed: 15202, stage: 'undertale' });
+  sbB.player.x = 90; sbB.player.z = 90;
+  const sB = sbB.summonUtChar('sans', 0, 0, { cd: 99, atkCd: 99 });
+  sbB.drainEvents(); sB.hp = 5;
+  sbB.damageUtChar(sB, 500, { source: 'test', phaseRoll: 0.5 });
+  const evB = sbB.drainEvents();
+  check(!sB.alive && sB.phase === 1 && evB.some((e) => e.type === 'utDown' && e.charId === 'sans') && !evB.some((e) => e.type === 'utPhase'),
+    '💀 샌즈 1→2 실패 분기 (roll 0.50 ≥ 0.5) — 변신 없이 사망(utDown)');
+
+  const sbRng = new Sandbox({ seed: 15203, stage: 'undertale' });
+  sbRng.player.x = 90; sbRng.player.z = 90;
+  const sR1 = sbRng.summonUtChar('sans', 0, 0, { cd: 99, atkCd: 99 });
+  sbRng.rng = () => 0.2; sR1.hp = 5; sbRng.damageUtChar(sR1, 500, { source: 'test' });
+  const okRng = sR1.alive && sR1.phase === 2;
+  sbRng.clearUtChars(); const sR2 = sbRng.summonUtChar('sans', 0, 0, { cd: 99, atkCd: 99 });
+  sbRng.rng = () => 0.8; sR2.hp = 5; sbRng.damageUtChar(sR2, 500, { source: 'test' });
+  check(okRng && !sR2.alive, '🎲 rng 주입 주입 가능 — sandbox.rng()=0.2 → 2페이즈 · 0.8 → 사망 (결정론 테스트 hook)');
+
+  // (2) 샌즈 2→3 — 근처(28m)에 살아 있는 가스터가 있으면 확정, 없거나 멀거나 죽었으면 사망
+  const sbC = new Sandbox({ seed: 15204, stage: 'undertale' });
+  sbC.player.x = 120; sbC.player.z = 120;
+  const sC = sbC.summonUtChar('sans', 0, 0, { cd: 99, atkCd: 99 });
+  const gC = sbC.summonUtChar('gaster', 18, 0, { cd: 99, atkCd: 99 });
+  sbC.drainEvents(); sC.hp = 5;
+  sbC.damageUtChar(sC, 500, { source: 'test', phaseRoll: 0.1 });
+  sC.awakenT = 0; sC.hp = 5; sbC.drainEvents();
+  sbC.damageUtChar(sC, 500, { source: 'test' });
+  const p3Ev = sbC.drainEvents().find((e) => e.type === 'utPhase');
+  check(sC.alive && sC.phase === 3 && sC.name === '샌즈 (3페이즈)' && sC.hp === sC.maxHp && sC.maxHp === Math.round(520 * UT_PHASE.sansP3HpK) &&
+    sC.gasterLinkId === gC.id && !!p3Ev && p3Ev.phase === 3 && p3Ev.gasterId === gC.id && Math.abs(p3Ev.gx - gC.x) < 0.1 && sC.phaseCount === 2,
+    `💀💜 샌즈 2→3 (가스터 18m 거리 생존) — 확정 각성 · 이름표 '${sC.name}' · HP ${sC.hp}/${sC.maxHp} · 가스터 연결 id ${p3Ev?.gasterId} (빔 좌표 ${p3Ev?.gx?.toFixed(0)}, ${p3Ev?.gz?.toFixed(0)})`);
+
+  const sbD = new Sandbox({ seed: 15205, stage: 'undertale' });
+  sbD.player.x = 120; sbD.player.z = 120;
+  const sD = sbD.summonUtChar('sans', 0, 0, { cd: 99, atkCd: 99 });
+  const gD = sbD.summonUtChar('gaster', 40, 0, { cd: 99, atkCd: 99 });
+  sD.hp = 5; sbD.damageUtChar(sD, 500, { source: 'test', phaseRoll: 0.1 }); sD.awakenT = 0; sD.hp = 5; sbD.drainEvents();
+  sbD.damageUtChar(sD, 500, { source: 'test' });
+  const evD = sbD.drainEvents();
+  check(!sD.alive && sD.phase === 2 && evD.some((e) => e.type === 'utDown' && e.charId === 'sans') && !evD.some((e) => e.type === 'utPhase'),
+    '💀 샌즈 2→3 불발 (가스터 40m > 28m) — 2페이즈에서 사망(utDown)');
+
+  const sbE = new Sandbox({ seed: 15206, stage: 'undertale' });
+  sbE.player.x = 120; sbE.player.z = 120;
+  const sE = sbE.summonUtChar('sans', 0, 0, { cd: 99, atkCd: 99 });
+  const gE = sbE.summonUtChar('gaster', 8, 0, { cd: 99, atkCd: 99 });
+  sE.hp = 5; sbE.damageUtChar(sE, 500, { source: 'test', phaseRoll: 0.1 }); sE.awakenT = 0; sE.hp = 5;
+  gE.alive = false; gE.hp = 0; sbE.drainEvents();
+  sbE.damageUtChar(sE, 500, { source: 'test' });
+  check(!sE.alive && !sbE.drainEvents().some((e) => e.type === 'utPhase'),
+    '💀 샌즈 2→3 불발 (근처 가스터가 이미 사망) — 2페이즈에서 사망');
+
+  // (3) 언다인 1대1 → 불사의 언다인 / 다른 캐릭터가 함께 살아 있으면 사망
+  const sbU = new Sandbox({ seed: 15207, stage: 'undertale' });
+  sbU.player.x = 5; sbU.player.z = 0;
+  const u1 = sbU.summonUtChar('undyne', 0, 0, { cd: 99, atkCd: 99 });
+  sbU.drainEvents(); u1.hp = 5;
+  sbU.damageUtChar(u1, 500, { source: 'test' });
+  const uEv = sbU.drainEvents().find((e) => e.type === 'utPhase');
+  check(u1.alive && u1.phase === 2 && u1.name === '불사의 언다인' && u1.hp === u1.maxHp && u1.maxHp === Math.round(820 * UT_PHASE.undyneUndyingHpK) &&
+    u1.awakenT > 0 && !!uEv && uEv.phase === 2 && uEv.name === '불사의 언다인',
+    `🐟 불사의 언다인 (1대1: 살아 있는 언더테일 캐릭터가 언다인 혼자) — 이름표 '${u1.name}' · HP ${u1.hp}/${u1.maxHp} · 각성 무적 ${u1.awakenT.toFixed(2)}초`);
+
+  const sbU2 = new Sandbox({ seed: 15208, stage: 'undertale' });
+  sbU2.player.x = 5; sbU2.player.z = 0;
+  const u2a = sbU2.summonUtChar('undyne', 0, 0, { cd: 99, atkCd: 99 });
+  const u2b = sbU2.summonUtChar('papyrus', 4, 0, { cd: 99, atkCd: 99 });
+  sbU2.drainEvents(); u2a.hp = 5;
+  sbU2.damageUtChar(u2a, 500, { source: 'test' });
+  const u2ev = sbU2.drainEvents();
+  check(!u2a.alive && u2a.phase === 1 && u2b.alive && u2ev.some((e) => e.type === 'utDown' && e.charId === 'undyne') && !u2ev.some((e) => e.type === 'utPhase'),
+    '🐟 언다인 1대1 아님 (파피루스도 생존) — 불사의 언다인 변신 없이 사망(utDown)');
+
+  const sbU3 = new Sandbox({ seed: 15209, stage: 'undertale' });
+  sbU3.player.x = 5; sbU3.player.z = 0;
+  const u3a = sbU3.summonUtChar('undyne', 0, 0, { cd: 99, atkCd: 99 });
+  const u3b = sbU3.summonUtChar('papyrus', 4, 0, { cd: 99, atkCd: 99 });
+  u3b.alive = false; u3b.hp = 0; sbU3.drainEvents(); u3a.hp = 5;
+  sbU3.damageUtChar(u3a, 500, { source: 'test' });
+  check(u3a.alive && u3a.phase === 2 && u3a.name === '불사의 언다인',
+    '🐟 언다인 1대1 (다른 캐릭터가 이미 KO 되어 살아 있는 언더테일 캐릭터가 언다인 혼자) — 불사의 언다인 각성');
+
+  // (4) 페이즈 강화 수치 — 데미지·쿨타임·속도·스킬 반경·투사체 수
+  const sbK = new Sandbox({ seed: 15210, stage: 'undertale' });
+  sbK.player.x = 120; sbK.player.z = 120;
+  const k1 = sbK.summonUtChar('sans', 0, 0, { cd: 99, atkCd: 99 });
+  const tgtK = sbK.summonUtChar('napstablook', 3, 0, { cd: 99, atkCd: 99 });
+  const baseK = { dmg: sbK._utDmgK(k1), cd: sbK._utCdK(k1), sp: sbK._utSpeedK(k1), rad: sbK._utRadiusK(k1), sh: sbK._utShotCount(k1) };
+  const baseHpK = tgtK.hp; sbK._utCastStrike(k1, k1.def.skill); const baseSkillDmg = baseHpK - tgtK.hp; const baseSkillEv = sbK.drainEvents().find((e) => e.type === 'utSkill');
+  k1.hp = 5; sbK.damageUtChar(k1, 500, { source: 'test', phaseRoll: 0.1 }); k1.awakenT = 0; k1.hp = 5;
+  sbK.summonUtChar('gaster', 5, 0, { cd: 99, atkCd: 99 }); sbK.damageUtChar(k1, 500, { source: 'test' });
+  const p3K = { dmg: sbK._utDmgK(k1), cd: sbK._utCdK(k1), sp: sbK._utSpeedK(k1), rad: sbK._utRadiusK(k1), sh: sbK._utShotCount(k1) };
+  tgtK.hp = tgtK.maxHp; sbK.drainEvents(); sbK._utCastStrike(k1, k1.def.skill); const p3SkillDmg = tgtK.maxHp - tgtK.hp; const p3SkillEv = sbK.drainEvents().find((e) => e.type === 'utSkill');
+  check(baseK.dmg === 1 && baseK.sh === 1 && p3K.dmg === UT_PHASE.sansP3DmgK && p3K.cd < 0.7 && p3K.sp > 1.2 && p3K.rad === UT_PHASE.sansP3RadiusK && p3K.sh === 3 &&
+    (p3SkillDmg / baseSkillDmg) >= UT_PHASE.sansP3DmgK - 0.01 && (p3SkillDmg / baseSkillDmg) <= UT_PHASE.sansP3DmgK * 1.15 && p3SkillEv.radius > baseSkillEv.radius + 0.5 && p3SkillEv.enhanced === 3,
+    `⚡ 샌즈 3페이즈 강화 — 피해 ${baseSkillDmg.toFixed(1)}→${p3SkillDmg.toFixed(1)} (×${UT_PHASE.sansP3DmgK}) · 스킬 반경 ${baseSkillEv.radius}→${p3SkillEv.radius.toFixed(1)}m · 쿨타임 ×${p3K.cd} · 속도 ×${p3K.sp} · 평타 탄 ${baseK.sh}→${p3K.sh}발`);
+
+  const sbK2 = new Sandbox({ seed: 15211, stage: 'undertale' });
+  sbK2.player.x = 5; sbK2.player.z = 0;
+  const udK = sbK2.summonUtChar('undyne', 0, 0, { cd: 99, atkCd: 99 });
+  udK.hp = 5; sbK2.damageUtChar(udK, 500, { source: 'test' });
+  check(sbK2._utDmgK(udK) === UT_PHASE.undyneUndyingDmgK && sbK2._utCdK(udK) === UT_PHASE.undyneUndyingCdK && sbK2._utSpeedK(udK) === UT_PHASE.undyneUndyingSpeedK && sbK2._utRadiusK(udK) === UT_PHASE.undyneUndyingRadiusK,
+    `⚡ 불사의 언다인 강화 — 피해 ×${UT_PHASE.undyneUndyingDmgK} · 쿨타임 ×${UT_PHASE.undyneUndyingCdK} · 속도 ×${UT_PHASE.undyneUndyingSpeedK} · 스킬 반경 ×${UT_PHASE.undyneUndyingRadiusK}`);
+
+  // (5) 멀티 동기화 — 스냅샷 ph(16번)·shots(17번) + 게스트 각성 이벤트/이름/HP/오라
+  const hostP = new Sandbox({ seed: 15212, stage: 'undertale' });
+  hostP.player.x = 120; hostP.player.z = 120;
+  const hs = hostP.summonUtChar('sans', 0, 0, { cd: 99, atkCd: 99 });
+  hostP.summonUtChar('gaster', 12, 0, { cd: 99, atkCd: 99 });
+  const guestP = new Sandbox({ seed: 15212, stage: 'undertale' });
+  guestP.utRemote = true;
+  guestP.drainEvents(); hostP.drainEvents();
+  guestP.syncUtCharsFromHost(packUtSnapshot(hostP), UT_IDS);
+  const gs1 = guestP.utChars.find((e) => e.charId === 'sans');
+  const ph1Ok = gs1 && gs1.phase === 1 && gs1.name === '샌즈' && packUtSnapshot(hostP)[0][16] === 1 && packUtSnapshot(hostP)[0][17] === 1;
+  // 1→2
+  hs.hp = 5; hostP.damageUtChar(hs, 500, { source: 'test', phaseRoll: 0.1 });
+  guestP.drainEvents();
+  const packP2 = packUtSnapshot(hostP);
+  guestP.syncUtCharsFromHost(packP2, UT_IDS);
+  const evP2 = guestP.drainEvents();
+  const gs2 = guestP.utChars.find((e) => e.charId === 'sans');
+  const p2Sync = packP2.find((r) => r[1] === UT_IDS.indexOf('sans'))[16] === 2 && gs2.phase === 2 && gs2.name === '샌즈 (2페이즈)' && gs2.hp === gs2.maxHp && gs2.maxHp === hs.maxHp &&
+    evP2.some((e) => e.type === 'utPhase' && e.charId === 'sans' && e.phase === 2 && e.name === '샌즈 (2페이즈)');
+  // 2→3
+  gs2.awakenT = 0; hs.awakenT = 0; hs.hp = 5;
+  hostP.drainEvents(); guestP.drainEvents();
+  hostP.damageUtChar(hs, 500, { source: 'test' });
+  const packP3 = packUtSnapshot(hostP);
+  guestP.syncUtCharsFromHost(packP3, UT_IDS);
+  const evP3 = guestP.drainEvents();
+  const gs3 = guestP.utChars.find((e) => e.charId === 'sans');
+  const gasterG = guestP.utChars.find((e) => e.charId === 'gaster');
+  const p3Sync = packP3.find((r) => r[1] === UT_IDS.indexOf('sans'))[16] === 3 && gs3.phase === 3 && gs3.name === '샌즈 (3페이즈)' && gs3.hp === hs.maxHp &&
+    gs3.gasterLinkId === gasterG.id && evP3.some((e) => e.type === 'utPhase' && e.charId === 'sans' && e.phase === 3 && e.name === '샌즈 (3페이즈)' && Math.abs(e.gx - 12) < 0.3 && Math.abs(e.gz) < 0.3);
+  // 언다인 불사 동기화 (게스트 쪽 언다인 1대1)
+  hostP.clearUtChars(); guestP.syncUtCharsFromHost(packUtSnapshot(hostP), UT_IDS); guestP.drainEvents();
+  hostP.player.x = 5;
+  const hu = hostP.summonUtChar('undyne', 0, 0, { cd: 99, atkCd: 99 });
+  guestP.syncUtCharsFromHost(packUtSnapshot(hostP), UT_IDS); guestP.drainEvents();
+  hu.hp = 5; hostP.drainEvents();
+  hostP.damageUtChar(hu, 500, { source: 'test' });
+  const packU = packUtSnapshot(hostP);
+  guestP.syncUtCharsFromHost(packU, UT_IDS);
+  const evU = guestP.drainEvents();
+  const gu2 = guestP.utChars.find((e) => e.charId === 'undyne');
+  const uSync = packU[0][16] === 2 && gu2.phase === 2 && gu2.name === '불사의 언다인' && gu2.maxHp === hu.maxHp && evU.some((e) => e.type === 'utPhase' && e.charId === 'undyne' && e.phase === 2 && e.name === '불사의 언다인');
+  // 게스트가 새로 접속했을 때 이미 각성한 상태(phase 2)도 이름·HP 그대로 생성
+  const guestLate = new Sandbox({ seed: 15212, stage: 'undertale' });
+  guestLate.utRemote = true;
+  guestLate.syncUtCharsFromHost(packU, UT_IDS);
+  const gl = guestLate.utChars.find((e) => e.charId === 'undyne');
+  check(ph1Ok && p2Sync && p3Sync && uSync && gl && gl.phase === 2 && gl.name === '불사의 언다인' && gl.maxHp === hu.maxHp,
+    `🌐 페이즈 멀티 동기화 — 스냅샷 ph 필드(16번) 1→2→3 · 게스트 이름표 '샌즈 (2페이즈)' → '샌즈 (3페이즈)' (가스터 연결 빔 ${evP3.find((e) => e.type === 'utPhase')?.gx?.toFixed(0)}m) · '불사의 언다인' · 늦게 입장한 게스트도 각성 상태 그대로 생성`);
+}
+
+// ── 38. v15 히어로 날기·눈 레이저 목/머리 연결 — 어느 포즈에서도 목·머리가 몸통에서 분리되지 않는다 ──
+section('38. v15 히어로 날기·눈 레이저 포즈 — 목·머리 연결(목→머리 길이 고정 · 몸통 꼭대기와 겹침 · headUp 은 회전으로)');
+{
+  const rig = new Ragdoll({ gravity: 0, halfX: 100, halfZ: 100, height: 40, x: 0, z: 0 });
+  const measure = (o) => {
+    writeHumanPose(rig, { x: 0, y: 0, z: 0, yaw: 0, phase: 0, time: 1.2, walk: 0, run: 0, look: 0, ...o });
+    const N = (n) => rig.node(n);
+    const pe = N('pelvis'), ch = N('chest'), nk = N('neck'), hd = N('head');
+    const uy = ch.y - pe.y, uz = ch.z - pe.z, ul = Math.hypot(uy, uz) || 1;
+    const upY = uy / ul, upZ = uz / ul;
+    const top = { y: ch.y + 0.148 * upY, z: ch.z + 0.148 * upZ };   // 몸통 메시 꼭대기(chest + 0.148·척추축)
+    const d = (a, b) => Math.hypot(a.y - b.y, a.z - b.z);
+    const neckLen = d(nk, ch), headNeck = d(hd, nk), headTop = d(hd, top);
+    // 목 캡슐(중심 neck, 반길이 0.114, 반지름 0.064)과 머리 구(반지름 0.232)가 겹치는지
+    const tn = { y: nk.y - ch.y, z: nk.z - ch.z };
+    const dirY = -upY, dirZ = -upZ;
+    let best = 1e9;
+    for (let k = -1; k <= 1; k++) { const cy = nk.y + dirY * 0.114 * k, cz = nk.z + dirZ * 0.114 * k; best = Math.min(best, d(hd, { y: cy, z: cz })); }
+    return { neckLen, headNeck, headTop, head: { y: hd.y, z: hd.z }, neck: { y: nk.y, z: nk.z }, chest: { y: ch.y, z: ch.z }, pelvis: { y: pe.y, z: pe.z }, top, neckHeadOverlap: best <= 0.232 + 0.064, torsoAxisAng: Math.atan2(uz, uy) };
+  };
+  const poses = [
+    ['flyMove', { leanAdd: 1.12, headUp: 0.16 }],
+    ['flyMove(noHeadUp)', { leanAdd: 1.12 }],
+    ['flyHover', { leanAdd: -0.06, headUp: 0.04 }],
+    ['laser', { leanAdd: -0.2, headUp: 0.2 }],
+    ['laser(noHeadUp)', { leanAdd: -0.2 }],
+    ['transform', { leanAdd: -0.16, headUp: 0.05 }],
+    ['comboApex', { leanAdd: -0.18, headUp: 0.12 }],
+    ['finisherCharge', { leanAdd: 0.46, crouch: 0.42, headUp: 0.06 }],
+    ['comboSmash', { leanAdd: 0.55, crouch: 0.18, headUp: -0.04 }],
+    ['idle', { leanAdd: -0.04 }],
+  ];
+  const ms = {}; let allOk = true;
+  for (const [name, o] of poses) {
+    const m = measure(o); ms[name] = m;
+    const attached = Math.abs(m.neckLen - 0.175) < 0.01 && m.headNeck <= 0.200 && m.headNeck >= 0.175 && m.headTop <= 0.30 && m.neckHeadOverlap;
+    if (!attached) allOk = false;
+  }
+  check(allOk,
+    `🧷 모든 히어로 포즈 목·머리 부착 — 목↔가슴 0.175 고정 · 머리↔목 0.18~0.19 고정 · 머리↔몸통 꼭대기 최대 ${Math.max(...Object.values(ms).map((m) => m.headTop)).toFixed(3)}m(≤ 머리 반지름 0.232+여유) · 목 캡슐↔머리 겹침 · 날기/레이저 포함 ${poses.length}종`);
+  const fly = ms['flyMove'], fly0 = ms['flyMove(noHeadUp)'], las = ms['laser'], las0 = ms['laser(noHeadUp)'];
+  const flyDelta = Math.hypot(fly.head.y - fly0.head.y, fly.head.z - fly0.head.z);
+  const lasDelta = Math.hypot(las.head.y - las0.head.y, las.head.z - las0.head.z);
+  check(flyDelta >= 0.02 && flyDelta <= 0.12 && lasDelta >= 0.02 && lasDelta <= 0.10 && Math.abs(fly.headNeck - fly0.headNeck) < 0.02 && Math.abs(las.headNeck - las0.headNeck) < 0.02 && fly.headNeck <= 0.20 && las.headNeck <= 0.20,
+    `🧠 headUp 은 '머리 들어 올리기'가 아니라 목 축 회전 — 날기 headUp 0.16 이동 ${flyDelta.toFixed(3)}m · 레이저 headUp 0.2 이동 ${lasDelta.toFixed(3)}m · 목→머리 길이는 그대로`);
+  check(fly.headTop <= 0.28 && las.headTop <= 0.24 && Math.abs(fly.torsoAxisAng - 1.12) < 0.01,
+    `✈️ 날기(척추 ${(fly.torsoAxisAng * 180 / Math.PI).toFixed(0)}° 숙임) 머리↔몸통 꼭대기 ${fly.headTop.toFixed(3)}m · 🔴 레이저(뒤로 ${(las.torsoAxisAng * 180 / Math.PI).toFixed(0)}°) ${las.headTop.toFixed(3)}m — 몸통과 떨어지지 않음`);
+}
+
+// ── 39. v15 설정 — '버튼 작게'(compactButtons) 기본값·저장/복원 ──
+section('39. v15 설정 — 버튼 작게(compactButtons) 기본 false · 세이브 저장/복원 · 구버전 호환');
+{
+  check(defaultSave().compactButtons === false, '📏 defaultSave().compactButtons === false (기본은 원래 버튼 크기)');
+  const s1 = sanitizeSave(JSON.stringify({ coins: 1234, compactButtons: true }));
+  check(s1.compactButtons === true && s1.coins === 1234, '💾 compactButtons: true 저장값 복원 유지 (다른 값도 보존)');
+  const s2 = sanitizeSave(JSON.stringify({ coins: 50 }));
+  check(s2.compactButtons === false, '🔄 compactButtons 없는 구버전 세이브 → false 로 호환');
+  const s3 = sanitizeSave(JSON.stringify({ compactButtons: false }));
+  const back = sanitizeSave(saveToString(s3));
+  check(s3.compactButtons === false && back.compactButtons === false, '↩️ false 저장 → 그대로 false (saveToString → sanitizeSave 왕복)');
+  const s4 = sanitizeSave(JSON.stringify({ compactButtons: 'yes' }));
+  check(s4.compactButtons === true, '🧪 비불리언 저장값은 불리언으로 정규화 (true)');
 }
 
 console.log(`\n결과: ${pass} 통과 / ${fail} 실패`);

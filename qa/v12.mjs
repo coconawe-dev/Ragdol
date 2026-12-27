@@ -61,8 +61,8 @@ section('1. 🐊🐍 공원 로드 — 우리 12개 · 사르코수쿠스/티타
     `🐍 티타노보아 HP ${st.boa?.hp}/${st.boa?.maxHp} · 우리 안(pen11 ${st.boa?.x}, ${st.boa?.z}) · 스킬 "${st.boa?.skillName}" (쿨 ${st.boa?.cd}s · 임펄스 ${st.boa?.img})`);
   check(!!st.vc && st.vc.meta.isCroc && st.vc.meta.legs === 4 && st.vc.meta.tailJoints === 8 && st.vc.meta.bulb === true && st.vc.meta.osteoderms >= 20 && st.vc.plate === '사르코수쿠스' && st.vc.nameVisible && st.vc.hpBar,
     `🐊 CrocView 전용 모델 — 다리 ${st.vc?.meta.legs} · 꼬리 ${st.vc?.meta.tailJoints}관절 · 등 골판 ${st.vc?.meta.osteoderms}개 · 코끝 혹 · 길이 ≈${st.vc?.meta.approxLength}m · 이름표 "${st.vc?.plate}" · 체력바`);
-  check(!!st.vb && st.vb.meta.isBoa && st.vb.meta.segments === 14 && st.vb.meta.hasTongue && st.vb.meta.triangularHead && st.vb.meta.diamondSkin && st.vb.plate === '티타노보아' && st.vb.nameVisible && st.vb.hpBar,
-    `🐍 BoaView 전용 모델 — ${st.vb?.meta.segments}세그먼트 · 삼각 머리 · 붉은 혀 · 다이아몬드 무늬 · 길이 ≈${st.vb?.meta.approxLength}m · 이름표 "${st.vb?.plate}" · 체력바`);
+  check(!!st.vb && st.vb.meta.isBoa && st.vb.meta.segments === 28 && st.vb.meta.hasTongue && st.vb.meta.triangularHead && st.vb.meta.diamondSkin && st.vb.plate === '티타노보아' && st.vb.nameVisible && st.vb.hpBar,
+    `🐍 BoaView 전용 모델 — ${st.vb?.meta.segments}세그먼트(v15 길이 2배) · 삼각 머리 · 붉은 혀 · 다이아몬드 무늬 · 길이 ≈${st.vb?.meta.approxLength}m · 이름표 "${st.vb?.plate}" · 체력바`);
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -190,12 +190,13 @@ section('3. 🚪 우리 문 열기 → 탈출 · 보행 모션 · 데스 롤 · 
     g.cam.target.set(20, 1.42, 46); g.cam.yaw = 0; g.cam.pitch = 0.42; g.cam.zoomMul = 1.9;
     window.__boaSkill = { coil: 0, spread: 0, sawSkill: false };
     const v = g.dinoViews.find((x) => x.meta && x.meta.kind === 'boa');
-    const baseZ = 2.05 - 0.35 - 13 * 0.85;
+    const lastI = v.N - 1, midI = Math.floor(v.N / 2);
+    const baseZ = v.headZ - 0.35 - lastI * v.SP;   // v15: 28세그먼트 기준 마지막 세그먼트의 펼친 위치
     const iv = setInterval(() => {
       if (d.state === 'skill') {
         window.__boaSkill.sawSkill = true;
-        const z13 = v.segs[13].g.position.z; const xMid = Math.abs(v.segs[5].g.position.x);
-        window.__boaSkill.coil = Math.max(window.__boaSkill.coil, z13 - baseZ);        // 웅크릴 때 꼬리가 앞으로 말려 올라옴
+        const zLast = v.segs[lastI].g.position.z; const xMid = Math.abs(v.segs[midI].g.position.x);
+        window.__boaSkill.coil = Math.max(window.__boaSkill.coil, zLast - baseZ);        // 웅크릴 때 꼬리가 앞으로 말려 올라옴
         window.__boaSkill.spread = Math.max(window.__boaSkill.spread, Math.abs(v.root.rotation.y - d.yaw)); // 펼치며 회전
         window.__boaSkill.xMid = Math.max(window.__boaSkill.xMid || 0, xMid);
       }
@@ -413,7 +414,7 @@ section('6. 💥 필살기 진심 펀치(T) — 차징 모션 · 도시 건물/�
     window.__pz0 = pz0; window.__bkId = bk.id; window.__bi = bi;
     // 차징 동안 도망가지 않게 — 강타 직전까지 더미를 제자리에 고정 (헤드리스 저프레임에서 도망 방지)
     window.__pinIv && clearInterval(window.__pinIv);
-    window.__pinIv = setInterval(() => { const h = sb.hero; if (h.action === 'heroFinisher' && h.t < 0.49) { for (const [i, x, z] of [[0, 24, pz0 + 3.0], [1, 25.2, pz0 + 12.0]]) { const o = sb.dummies[i]; o.ai.x = x; o.ai.z = z; o.ai.state = 'idle'; o.ai.waitT = 999; o.ai.fleeT = 0; o.rd.reset(x, z, 0, false); o.rd.setKinematic(); } } }, 30);
+    window.__pinIv = setInterval(() => { const h = sb.hero; if (h.action === 'heroFinisher' && !h.hitDone) { for (const [i, x, z] of [[0, 24, pz0 + 3.0], [1, 25.2, pz0 + 12.0]]) { const o = sb.dummies[i]; o.ai.x = x; o.ai.z = z; o.ai.state = 'idle'; o.ai.waitT = 999; o.ai.fleeT = 0; o.rd.reset(x, z, 0, false); o.rd.setKinematic(); } } }, 30);
     return { bi, bld: { x: bld.x, z: bld.z, hw: bld.hw, hd: bld.hd, h: bld.h }, pz0, stage: sb.stage.id, heroOn: sb.hero.on, bkId: bk.id, bkType: bk.type };
   });
   check(prep.stage === 'city' && prep.heroOn === true && prep.bi >= 0, `도시 전환 후에도 히어로 변신 유지 · 대상 건물 (${prep.bld.x}, ${prep.bld.z}) ${prep.bld.hw * 2}×${prep.bld.hd * 2}×${prep.bld.h}m`);
@@ -437,7 +438,7 @@ section('6. 💥 필살기 진심 펀치(T) — 차징 모션 · 도시 건물/�
   });
   check(fin.poses.includes('finisherCharge') && (fin.poses.includes('finisherStrike') || fin.poses.includes('finisherHold')), `💥 T 진심 펀치 모션: ${fin.poses.join(' → ')} (깊게 웅크려 주먹 뒤로 차징 → 전신 강타)`);
   check(fin.destroyed.length >= 1 && fin.obsOn === false && fin.rubbleExists && fin.rubbleVis === true && fin.ev.some((e) => e.startsWith('buildingDestroyed')), `🏚️ 진심 펀치로 도시 건물 ${fin.destroyed.length}채 붕괴 — 충돌 해제 · 잔해 더미 표시 · buildingDestroyed 이벤트`);
-  check((fin.hpA < 100 || !fin.aliveA) && (fin.hpB < 100 || !fin.aliveB) && fin.bkAlive === false, `💥 원뿔 범위의 더미 2명(${fin.hpA.toFixed(0)}, ${fin.hpB.toFixed(0)})과 파괴 가능 장애물(${prep.bkType}) 분쇄`);
+  check((fin.hpA < 100 || !fin.aliveA) && (fin.hpB < 100 || !fin.aliveB) && fin.bkAlive === false, `💥 원뿔 범위의 더미 2명(${fin.hpA.toFixed(0)}, ${fin.hpB.toFixed(0)} · alive ${fin.aliveA}/${fin.aliveB})과 파괴 가능 장애물(${prep.bkType}) 분쇄 (bkAlive ${fin.bkAlive})`);
   check(fin.action === null && fin.cd > 5, `💥 진심 펀치 종료 · 쿨타임 ${fin.cd}s`);
   // 리셋 → 건물 복구 (도시는 헤드리스 프레임이 느려 복구 프레임까지 대기)
   await p.evaluate(() => { __ragdol.resetPark(); });

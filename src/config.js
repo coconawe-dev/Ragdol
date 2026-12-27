@@ -310,6 +310,19 @@ export const STAGES = {
 };
 // v11: 거인 소환 — 엄청 큰 더미 (최대 동시 3마리) — ×20 (약 36m, 약 7.2m의 5배)
 export const GIANT = { max: 3, scale: 20.0, hp: 900, speedMul: 0.5, damageTaken: 0.32, knockbackResist: 0.14 };
+// ── v15: 일반 더미 달리기 스태미나 ─────────────────────────────
+//  연속으로 빠르게 달리면(runAmt ≥ 0.6 · 실제 이동 속도 ≥ 1.2m/s) 7초에 스태미나 0 → 지침(exhausted) 2.5~3.4초
+//  지친 동안에는 달리기 속도 ×0.22 · 가쁜 숨(헉…) 모션/말풍선, 스태미나는 서서히 회복. 거인은 별도 밸런스라 제외.
+export const DUMMY_STAMINA = {
+  runTime: 7.0,        // 가득 찬 스태미나(1)가 0이 되는 연속 달리기 시간(초)
+  exhaustMin: 2.5,     // 지침 상태 최소 시간(초)
+  exhaustMax: 3.4,     // 지침 상태 최대 시간(초)
+  slowK: 0.22,         // 지친 동안 달리기 속도 배율 (4.7 → 약 1.0m/s)
+  restRec: 0.36,       // 쉬거나 걸을 때 스태미나 회복량(초당) — 약 2.8초에 가득
+  resumeSta: 0.8,      // 지침 종료 시 최소 회복 보장값
+  runAmtMin: 0.6,      // 이 이상이면 달리기로 간주
+  runSpeedMin: 1.2,    // 실제로 이 속도(m/s) 이상 움직여야 소모
+};
 // ── v12: 히어로 모드 (히어로 알약 변신) — 이동·점프 상승 · 비행 · 전용 스킬 6종 ──
 export const HERO = {
   speedMul: 1.65,        // 이동속도 대폭 상승 (5.2 → 8.6m/s)
@@ -349,61 +362,73 @@ export const UT_CHARS = [
   {
     id: 'sans', name: '샌즈', emoji: '💀', hp: 520, height: 1.75, color: '#3b82f6',
     desc: '파란 후드티 · 흰 티 · 반바지 · 슬리퍼 · 해골 머리 · 한쪽 눈 파란 빛',
+    basic: { id: 'smallBone', name: '작은 뼈 던지기', kind: 'ranged', cd: 1.25, dur: 0.46, hitAt: 0.22, range: 16, damage: 24, knock: 4, color: '#ffffff', sound: 'utBone' },
     skill: { id: 'blasterBones', name: '가스터 블래스터 + 뼈 폭풍', cd: 4.2, dur: 1.75, hitAt: 0.7, damage: 54, radius: 6.5, knock: 16, sound: 'utBlaster', desc: '공중에 해골 대포를 소환해 파란 레이저 발사 + 바닥에서 흰 뼈가 솟아오릅니다' },
   },
   {
     id: 'papyrus', name: '파피루스', emoji: '🦴', hp: 680, height: 2.15, color: '#ef4444',
     desc: '붉은 망토 · 흰 전투갑옷 · 부츠 · 해골 머리',
+    basic: { id: 'boneSwing', name: '뼈 휘두르기', kind: 'melee', cd: 1.5, dur: 0.55, hitAt: 0.26, range: 3.4, arc: 1.15, damage: 30, knock: 8, color: '#5aa8ff', sound: 'utBone' },
     skill: { id: 'blueBoneBarrage', name: '파란 뼈 세례 & 거대 뼈 휘두르기', cd: 4.4, dur: 1.6, hitAt: 0.65, damage: 58, radius: 6.2, knock: 18, sound: 'utBone', desc: '파란/흰 뼈 파동을 뿜고 거대한 뼈를 당당하게 휘두릅니다' },
   },
   {
     id: 'undyne', name: '언다인', emoji: '🐟', hp: 820, height: 2.0, color: '#22d3ee',
     desc: '파란 피부 · 붉은 포니테일 · 안대 · 은색 갑옷',
+    basic: { id: 'spearThrust', name: '창 찌르기', kind: 'melee', cd: 1.3, dur: 0.5, hitAt: 0.22, range: 3.9, arc: 0.6, damage: 32, knock: 7, color: '#5fe8ff', sound: 'utSpear' },
     skill: { id: 'spearStorm', name: '빛나는 하늘색 창 폭풍', cd: 4.0, dur: 1.8, hitAt: 0.55, damage: 62, radius: 7.0, knock: 14, sound: 'utSpear', desc: '하늘에서 수많은 에너지 창을 소환해 일제히 투하합니다' },
   },
   {
     id: 'gaster', name: '가스터', emoji: '🕳️', hp: 950, height: 2.25, color: '#a855f7',
     desc: '검은 코트 · 갈라진 흰 해골 가면 · 떠다니는 구멍 뚫린 양손',
+    basic: { id: 'gasterBolt', name: '작은 가스터 탄', kind: 'ranged', cd: 1.6, dur: 0.5, hitAt: 0.26, range: 18, damage: 30, knock: 5, color: '#b46bff', sound: 'utBlaster' },
     skill: { id: 'blasterVoid', name: '가스터 블래스터 포위 + 공허 구체', cd: 5.2, dur: 2.0, hitAt: 0.85, damage: 74, radius: 7.5, knock: 20, sound: 'utVoid', desc: '다수의 블래스터가 동시에 포격하고 보라/검정 공허 구체가 폭발합니다' },
   },
   {
     id: 'asgore', name: '아스고어', emoji: '👑', hp: 1100, height: 2.45, color: '#f97316',
     desc: '황금 왕관 · 자주빛 왕 망토 · 흰 갈기 · 거대 붉은 삼지창',
+    basic: { id: 'tridentJab', name: '삼지창 베기', kind: 'melee', cd: 1.6, dur: 0.6, hitAt: 0.3, range: 4.1, arc: 1.05, damage: 36, knock: 11, color: '#ff6a3a', sound: 'utTrident' },
     skill: { id: 'tridentSweep', name: '붉은 삼지창 휩쓸기 + 화염 링', cd: 4.8, dur: 1.7, hitAt: 0.7, damage: 76, radius: 7.0, knock: 24, sound: 'utTrident', desc: '거대 붉은 삼지창을 휘두르고 주황 불꽃 파동이 퍼집니다' },
   },
   {
     id: 'flowey', name: '플라위', emoji: '🌼', hp: 420, height: 1.05, color: '#facc15',
     desc: '황금 꽃잎 · 초록 줄기 · 웃는 얼굴과 사악한 표정 변화',
+    basic: { id: 'pellet', name: '펠릿 탄', kind: 'ranged', cd: 1.2, dur: 0.45, hitAt: 0.22, range: 15, damage: 20, knock: 3, color: '#facc15', sound: 'utPellet' },
     skill: { id: 'friendlyPellets', name: '친근한 알갱이 원형 탄막', cd: 3.3, dur: 1.3, hitAt: 0.42, damage: 40, radius: 6.0, knock: 8, sound: 'utPellet', desc: '하얀 꽃잎/구슬이 사방으로 퍼져 날아가며 폭발합니다' },
   },
   {
     id: 'chara', name: '차라', emoji: '🔪', hp: 880, height: 1.85, color: '#ef4444',
     desc: '초록/노란 줄무늬 스웨터 · 갈색 머리 · 붉은 눈 · 빛나는 칼',
+    basic: { id: 'knifeSlash', name: '단검 베기', kind: 'melee', cd: 1.1, dur: 0.42, hitAt: 0.18, range: 3.0, arc: 1.35, damage: 32, knock: 6, color: '#ef4444', sound: 'utSlash' },
     skill: { id: 'redSlash', name: '붉은 참격(슬래시) 파동', cd: 3.9, dur: 1.35, hitAt: 0.55, damage: 82, radius: 7.5, knock: 20, sound: 'utSlash', desc: '거대한 붉은 초승달 검기를 베고 화면이 미세하게 흔들립니다' },
   },
   {
     id: 'asriel', name: '아스리엘', emoji: '🐐', hp: 1000, height: 2.2, color: '#c084fc',
     desc: '흰 염소 머리와 뿔 · 검은/자주 로브 · 날개와 무지개 오라',
+    basic: { id: 'starShot', name: '별 탄', kind: 'ranged', cd: 1.4, dur: 0.48, hitAt: 0.24, range: 17, damage: 26, knock: 5, color: '#c084fc', sound: 'utStar' },
     skill: { id: 'starBlazing', name: '스타 블레이징 & 무지개 광선', cd: 5.0, dur: 2.1, hitAt: 0.9, damage: 70, radius: 8.0, knock: 18, sound: 'utStar', desc: '별빛 유성 낙하 + 무지개색 에너지 빔을 쏩니다' },
   },
   {
     id: 'alphys', name: '알피스', emoji: '🦎', hp: 500, height: 1.7, color: '#fde047',
     desc: '노란 도마뱀 · 흰 연구 가운 · 안경',
+    basic: { id: 'zapBolt', name: '작은 전기 탄', kind: 'ranged', cd: 1.5, dur: 0.45, hitAt: 0.22, range: 14, damage: 22, knock: 4, color: '#fde047', sound: 'utZap' },
     skill: { id: 'droneLaser', name: '미니 로봇 드론 지원 & 전기 레이저', cd: 4.2, dur: 1.8, hitAt: 0.7, damage: 50, radius: 6.4, knock: 10, sound: 'utZap', desc: '떠다니는 노란 구체 드론에서 번개와 레이저를 방출합니다' },
   },
   {
     id: 'muffet', name: '머팻', emoji: '🕷️', hp: 640, height: 1.8, color: '#c084fc',
     desc: '보라 피부 · 분홍 리본 · 다수의 팔 · 치마',
+    basic: { id: 'webBullet', name: '작은 거미줄 탄', kind: 'ranged', cd: 1.35, dur: 0.44, hitAt: 0.22, range: 15, damage: 21, knock: 4, color: '#c084fc', sound: 'utWeb' },
     skill: { id: 'webTeapot', name: '거미줄 트랩 & 보라 찻주전자 탄막', cd: 4.0, dur: 1.6, hitAt: 0.6, damage: 46, radius: 6.2, knock: 12, sound: 'utWeb', desc: '보라색 거미줄 함정과 탄막 웨이브를 발사합니다' },
   },
   {
     id: 'napstablook', name: '냅스타블록', emoji: '👻', hp: 360, height: 1.6, color: '#67e8f9',
     desc: '하얗게 떠다니는 유령 · 검은 눈 · 울상',
+    basic: { id: 'tearDrop', name: '눈물 방울', kind: 'ranged', cd: 1.3, dur: 0.46, hitAt: 0.24, range: 14, damage: 19, knock: 3, color: '#67e8f9', sound: 'utTear' },
     skill: { id: 'tearShower', name: '눈물 탄막 샤워', cd: 3.6, dur: 1.7, hitAt: 0.55, damage: 38, radius: 5.6, knock: 6, sound: 'utTear', desc: '공중에 떠서 반짝이는 파란 눈물 구슬 비를 내립니다' },
   },
   {
     id: 'mettaton', name: '메타톤', emoji: '📺', hp: 860, height: 2.2, color: '#f472b6',
     desc: '분홍/검정 메탈 로봇 바디 · 빛나는 스크린과 하트 · 화려한 어깨',
+    basic: { id: 'waveSpark', name: '작은 음파 스파크', kind: 'ranged', cd: 1.25, dur: 0.42, hitAt: 0.2, range: 16, damage: 25, knock: 4, color: '#f472b6', sound: 'utDisco' },
     skill: { id: 'spotlightShow', name: '스포트라이트 쇼 & 디스코 레이저 빔', cd: 4.6, dur: 1.9, hitAt: 0.75, damage: 66, radius: 7.2, knock: 16, sound: 'utDisco', desc: '조명 기둥이 내려오고 분홍/하얀 스타 레이저를 난사합니다' },
   },
 ];
@@ -415,6 +440,13 @@ export const UT_SKILL_IDS = UT_CHARS.map((c) => c.skill.id);
 export const UT = {
   max: 24, collideR: 0.72, walkSpeed: 3.0, castRange: 7.0, aggroRange: 18,
   utDamageScale: 0.24, playerDamageScale: 0.14, rewardBase: 90,
+};
+// v15: 언더테일 보스 변신·페이즈 — 샌즈 1→2(50%) · 2→3(근처에 살아 있는 가스터) · 언다인 1대1 → 불사의 언다인
+export const UT_PHASE = {
+  sansP2Chance: 0.5, sansP3GasterR: 28, awakenInvuln: 1.1,
+  sansP2HpK: 1.35, sansP3HpK: 1.8, sansP2DmgK: 1.35, sansP3DmgK: 1.7, sansP2CdK: 0.72, sansP3CdK: 0.52,
+  sansP2SpeedK: 1.15, sansP3SpeedK: 1.32, sansP2RadiusK: 1.12, sansP3RadiusK: 1.28, sansP2Shots: 2, sansP3Shots: 3,
+  undyneUndyingHpK: 1.8, undyneUndyingDmgK: 1.5, undyneUndyingCdK: 0.62, undyneUndyingSpeedK: 1.3, undyneUndyingRadiusK: 1.15,
 };
 
 export const STAGE_IDS = Object.keys(STAGES);
@@ -493,7 +525,10 @@ export const DINO_SPECIES = [
   //   longBody: 몸이 아주 길어 우리 안에서도 가운데 부근만 배회(벽 뚫음 방지)
   { id: 'sarcosuchus', name: '사르코수쿠스', emoji: '🐊', feature: 'croco', color: '#55622f', belly: '#c2b37a', accent: '#2b3218', scale: 1.06, speed: 5.4, eat: 2.8, hp: 1850, locked: false, count: 1, longBody: true, skill: { id: 'deathRoll', name: '데스 롤', kind: 'aoe', cd: 5.4, dur: 1.15, hit: 0.55, range: 2.0, rangePerScale: 5.0, halfArc: 3.15, damage: 54, impulse: 74, up: 24, sound: 'roll' } },
   // v14: 티타노보아 전체 크기 1/2.3배 (4.35m) — 길이·굵기·히트박스·이름표 높이·스킬 사거리가 dn.scale 에 비례해 함께 줄어든다
-  { id: 'titanoboa', name: '티타노보아', emoji: '🐍', feature: 'boa', color: '#6f5b2c', belly: '#d6c48c', accent: '#30261a', scale: 1 / 2.3, speed: 5.8, eat: 3.0, hp: 1750, locked: false, count: 1, longBody: true, skill: { id: 'constrictFling', name: '휘감아 날리기', kind: 'aoe', cd: 5.0, dur: 1.05, hit: 0.56, range: 2.0, rangePerScale: 4.8, halfArc: 3.15, damage: 50, impulse: 72, up: 23, sound: 'whip' } },
+  // v15: 굵기·높이(scale 1/2.3)는 v14 그대로, 몸길이만 약 2배(약 10.8m) — BoaView 28세그먼트(간격 0.85 유지)
+  //   body: 머리·마지막 세그먼트의 로컬 z(스케일 전) — 히트박스(긴 캡슐)·근접/폭발 판정이 이 축을 따라간다
+  //   rangePerScale 9.2 → 휘감아 날리기 사거리 2.0 + 9.2×(1/2.3) ≈ 6.0m (길어진 몸길이에 맞춤, v14는 4.1m)
+  { id: 'titanoboa', name: '티타노보아', emoji: '🐍', feature: 'boa', color: '#6f5b2c', belly: '#d6c48c', accent: '#30261a', scale: 1 / 2.3, speed: 5.8, eat: 3.0, hp: 1750, locked: false, count: 1, longBody: true, body: { front: 2.05, back: -21.25 }, segments: 28, skill: { id: 'constrictFling', name: '휘감아 날리기', kind: 'aoe', cd: 5.0, dur: 1.05, hit: 0.56, range: 2.0, rangePerScale: 9.2, halfArc: 3.15, damage: 50, impulse: 72, up: 23, sound: 'whip' } },
 ];
 // 🚨 v9: 공룡 난동으로 인한 경찰·군인 출동 — 탈출한 공룡이 돌아다니는 동안 천천히 오르는 지명수배 점수(초당)·탈출 순간 점수
 // v10: 공룡 고유 스킬(전부 초강력 넉백) — 종별 쿨타임·사거리·피해·임펄스·상향 (v12: 사르코수쿠스·티타노보아 추가로 12종)
@@ -542,6 +577,8 @@ export const SAY_LINES = {
   knifeFear: ['❗ 칼이다!!', '❗ 으악 칼!', '❗ 도망쳐!', '❗ 무서워!'],
   dinoFear: ['❗ 공룡이다!!', '❗ 도망쳐!!', '❗ 으아악!', '❗ 살려줘!'],
   brawl: ['한판 붙자!', '죽어라!', '맞아라!', '덤벼!'],
+  // v15: 7초 달리고 지친 더미의 가쁜 숨
+  pant: ['헉…', '헉헉…', '허억…', '숨… 차…', '헉헉…'],
 };
 
 // ── 콤보 / 코인 경제 ─────────────────────────────────────────
@@ -586,6 +623,7 @@ export function defaultSave() {
     mute: false,
     showNumbers: true,
     showCombo: true,
+    compactButtons: false, // v15: 설정 — 게임 조작/상단/핫바 버튼을 작게 (기본 false = 원래 크기)
     wantedEnabled: true,
     parkWantedEnabled: true, // v11: 설정 — 공원에서도 경찰·군인 출동 (기본 true = 기존 동작 유지)
     dummyBrawl: false, // v9: 설정 — 더미들끼리 서로 싸우기
@@ -692,6 +730,7 @@ export function sanitizeSave(raw) {
   // 숫자 팝업 표시 (기본 true)
   out.showNumbers = src.showNumbers === undefined ? true : !!src.showNumbers;
   out.showCombo = src.showCombo === undefined ? true : !!src.showCombo;
+  out.compactButtons = src.compactButtons === undefined ? false : !!src.compactButtons; // v15: 버튼 작게 (기본 false)
   // 경찰·군인 출동 (지명수배) ON/OFF — 기본 true
   out.wantedEnabled = src.wantedEnabled === undefined ? true : !!src.wantedEnabled;
   // v11: 공원 경찰·군인 출동 ON/OFF — 기본 true (구버전 세이브는 undefined → true로 호환)

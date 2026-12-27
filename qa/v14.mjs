@@ -34,7 +34,7 @@ const rend = async (p, on) => p.evaluate((on) => { const g = __ragdol; if (!g.__
 const shotR = async (p, name, ms = 300) => { await rend(p, true); await p.waitForTimeout(ms); try { await p.screenshot({ path: `${OUT}/${name}.png`, timeout: 15000 }); } catch { /* ignore */ } await rend(p, false); };
 
 // ══════════════════════════════════════════════════════════════
-section('1. 부팅 · v14 정의(티타노보아 1/2.3 · 사르코수쿠스 HP 1850) · 캐시 버스팅 ?v=14');
+section('1. 부팅 · v15 정의(티타노보아 scale 1/2.3 유지·길이 2배 · 사르코수쿠스 HP 1850) · 캐시 버스팅 ?v=15');
 const P = await openPage(URL_LOCAL);
 {
   const st = await ev(P, () => {
@@ -50,15 +50,15 @@ const P = await openPage(URL_LOCAL);
       holds: typeof g.handTool === 'object' && g.handTool.baseRot && Object.keys(g.handTool.baseRot).length,
     };
   });
-  const v14 = st.srcs.some((s) => /\?v=14/.test(s)) && st.link.some((s) => /\?v=14/.test(s));
-  check(v14, `🔖 v14 캐시 버스팅 — script ${st.srcs.find((s) => /main\.js/.test(s))} · css ${st.link[0]}`);
-  check(st.titan && Math.abs(st.titan.scale - 1 / 2.3) < 1e-6 && st.titan.hp === 1750, `🐍 티타노보아 scale ${st.titan?.scale.toFixed(4)} (1/2.3배) · HP ${st.titan?.hp} 유지 · 뷰 ${st.dinoViews}`);
+  const v15 = st.srcs.some((s) => /\?v=15/.test(s)) && st.link.some((s) => /\?v=15/.test(s));
+  check(v15, `🔖 v15 캐시 버스팅 — script ${st.srcs.find((s) => /main\.js/.test(s))} · css ${st.link[0]}`);
+  check(st.titan && Math.abs(st.titan.scale - 1 / 2.3) < 1e-6 && st.titan.hp === 1750, `🐍 티타노보아 scale ${st.titan?.scale.toFixed(4)} 유지(굵기·높이 v14 그대로 · 몸길이 2배) · HP ${st.titan?.hp} · 뷰 ${st.dinoViews}`);
   check(st.sarc && st.sarc.hp === 1850, `🐊 사르코수쿠스 HP ${st.sarc?.hp} 유지 (취소된 3200 상향 미반영)`);
   check(st.holds >= 28, `🖐️ 3인칭 손 그립 표 ${st.holds}종 로드`);
 }
 
 // ══════════════════════════════════════════════════════════════
-section('2. 🐍 티타노보아 1/2.3 축소 — 우리 안 외형·크기·이름표 위치 캡처');
+section('2. 🐍 티타노보아 v15 길이 2배 — 우리 안 외형·크기·이름표 위치 캡처');
 {
   await ev(P, () => {
     const g = __ragdol, sb = g.sandbox, d = sb.dinos.find((x) => x.speciesId === 'titanoboa');
@@ -78,8 +78,8 @@ section('2. 🐍 티타노보아 1/2.3 축소 — 우리 안 외형·크기·이
     return { scale: d.scale, rootScale: v.root.scale.x, nameY: v.nameSprite.position.y, nameWorldY: v.nameSprite.position.y * d.scale, nameScaleY: v.nameSprite.scale.y, maxBodyY: Math.max(...ys), minBodyY: Math.min(...ys), tailZ: Math.min(...zs), headZ: Math.max(...zs), data: v.meta };
   });
   check(Math.abs(boa.rootScale - 1 / 2.3) < 1e-6 && boa.maxBodyY > 0.1 && boa.maxBodyY < 0.45 && boa.nameWorldY > 0.3 && boa.nameWorldY < 1.4,
-    `🐍 축소된 티타노보아 모델 배율 ${boa.rootScale.toFixed(3)} · 몸통 높이 ${boa.minBodyY.toFixed(2)}~${boa.maxBodyY.toFixed(2)}m(바닥에 붙어 있음) · 이름표 월드 y ${boa.nameWorldY.toFixed(2)}m`);
-  check(boa.tailZ < boa.headZ && (boa.headZ - boa.tailZ) > 4.0 && (boa.headZ - boa.tailZ) < 6.5, `📏 월드 기준 몸길이 약 ${(boa.headZ - boa.tailZ).toFixed(1)}m (기존 약 12.9m → 1/2.3)`);
+    `🐍 티타노보아 모델 배율 ${boa.rootScale.toFixed(3)} 유지 · 몸통 높이 ${boa.minBodyY.toFixed(2)}~${boa.maxBodyY.toFixed(2)}m(v14 동일 · 바닥에 붙어 있음) · 이름표 월드 y ${boa.nameWorldY.toFixed(2)}m`);
+  check(boa.tailZ < boa.headZ && (boa.headZ - boa.tailZ) > 9.0 && (boa.headZ - boa.tailZ) < 11.0, `📏 월드 기준 몸길이 약 ${(boa.headZ - boa.tailZ).toFixed(1)}m (v14 4.8m → v15 약 2배 · 머리 끝~꼬리 끝 약 10.8m)`);
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -320,7 +320,7 @@ const sync = async () => { await sleep(240); await pump(A, 4); await pump(B, 4);
   await ev(A, () => { const sb = __ragdol.sandbox; sb.damageDino(sb.dinos[0], 999999, { source: 'test' }); });
   await sync(); await pump(B, 4);
   const koB = await ev(B, () => ({ alive: __ragdol.sandbox.dinos[0].alive, state: __ragdol.sandbox.dinos[0].state, coins: __ragdol.save.coins }));
-  check(!koB.alive && koB.state === 'dead' && koB.coins === coinsB0, `💀 방장이 공룡 KO → 게스트 화면에서도 쓰러짐(dead) · 게스트 코인 중복 없음(${koB.coins})`);
+  check(!koB.alive && koB.state === 'dead' && koB.coins === coinsB0, `💀 방장이 공룡 KO → 게스트 화면에서도 쓰러짐(dead) · 게스트 코인 중복 없음(${koB.coins} ← ${coinsB0}) [${JSON.stringify(koB)}]`);
 
   // 스크린샷 — 공원 쥬라기 공원 문가에서 두 화면
   await ev(A, () => { const g = __ragdol, sb = g.sandbox; const pl = sb.player; const gate = sb.gates[0]; pl.x = gate.x + 14; pl.z = gate.z + 6; g.cam.target.set(gate.x + 14, 1.42, gate.z + 6); g.cam.yaw = Math.atan2(-(gate.x - pl.x), -(gate.z - pl.z)); g.cam.pitch = 0.2; g.cam.zoomMul = 1.6; });

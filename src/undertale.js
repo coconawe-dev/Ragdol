@@ -3,8 +3,8 @@
 //  · 스킬 시전 모션(팔 들기/돌진/회전/점프/부양) + 화려한 3D VFX(블래스터·뼈·창·삼지창·별·탄막·레이저·스포트라이트)
 //  · 모든 효과음은 audio.js 의 저음/신스 계열 (고음 "띵" 금지)
 import * as THREE from '../vendor/three.module.js';
-import { UT_BY_ID } from './config.js?v=14';
-import { attachDinoHpBar } from './models.js?v=14';
+import { UT_BY_ID } from './config.js?v=15';
+import { attachDinoHpBar } from './models.js?v=15';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -192,6 +192,14 @@ export class UtCharView {
     p.eyeHalo = new THREE.Sprite(new THREE.SpriteMaterial({ map: UtSkillFx.sharedGlow(), color: 0x38bdf8, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
     p.eyeHalo.scale.setScalar(0.5); p.eyeHalo.position.set(-0.1, 0.035, 0.3); p.head.add(p.eyeHalo);
     p.head.rotation.x = 0.06;
+    // v15: 보스 페이즈 파츠 — 2페이즈 가슴 붉은 베임(상처) · 3페이즈 보라/청록 오라
+    p.hoodieMat = hoodie;
+    p.slash = M(p.body, G.box, glowMat('#ff2a2a', 0.95), 0.02, 0.43, 0.178, 0.4, 0.055, 0.02, 0, 0, -0.55);
+    p.slash.visible = false;
+    p.phaseAura = M(this.inner, G.torus, glowMat('#b46bff', 0.55), 0, 0.95, 0, 1.12, 1.12, 1.12, Math.PI / 2);
+    p.phaseAura.visible = false;
+    p.phaseAura2 = M(this.inner, G.torus, glowMat('#5fe8ff', 0.5), 0, 0.6, 0, 0.95, 0.95, 0.95, Math.PI / 2);
+    p.phaseAura2.visible = false;
   }
 
   // ── 2. 파피루스 — 붉은 망토 · 흰 전투갑옷 · 부츠 · 해골 머리 ──
@@ -270,6 +278,12 @@ export class UtCharView {
     M(p.tail, G.cone, hair, 0, -0.38, -0.4, 0.1, 0.36, 0.1, -1.15);
     M(p.tail, G.sph, hair, 0, 0.13, 0.02, 0.2, 0.12, 0.2);
     p.head.rotation.x = 0.02;
+    // v15: 불사의 언다인 파츠 — 결의의 민트/청록 오라·발광 껍질 (평소 숨김)
+    p.armorMat = silver; p.skinMat = skin; p.hairMat = hair;
+    p.undyingAura = M(this.inner, G.torus, glowMat('#7fffe0', 0.6), 0, 0.2, 0, 1.08, 1.08, 1.08, Math.PI / 2);
+    p.undyingAura.visible = false;
+    p.undyingGlow = M(this.inner, G.sph, glowMat('#7fffe0', 0.18), 0, 1.02, 0, 1.05, 1.5, 1.05);
+    p.undyingGlow.visible = false;
   }
 
   // ── 4. 가스터 — 검은 코트 · 갈라진 흰 해골 가면 · 떠다니는 구멍 뚫린 양손 ──
@@ -629,8 +643,20 @@ export class UtCharView {
     root.position.set(this._x, 0, this._z);
     root.rotation.y = this._yaw;
     this.castT = ent.castT || 0; this.castDur = ent.castDur || 0;
-    const casting = ent.alive && ent.state === 'cast';
-    this.castK = casting ? clamp(ent.castT / Math.max(0.05, ent.castDur), 0, 1) : 0;
+    // v15: 기본 평타(state 'basic')는 스킬 시전 모션을 작게(0.62배) 줄여 짧고 가볍게 재생한다
+    const skillCast = ent.alive && ent.state === 'cast';
+    const basicAtk = ent.alive && ent.state === 'basic';
+    const casting = skillCast || basicAtk;
+    this.basicK = basicAtk ? 1 : 0;
+    this.castK = skillCast ? clamp(ent.castT / Math.max(0.05, ent.castDur), 0, 1) : basicAtk ? clamp((ent.atkT || 0) / Math.max(0.05, ent.atkDur || ent.def.basic.dur), 0, 1) : 0;
+    // v15: 보스 페이즈(ph) 외형 — 이름표·상처·안광·오라를 매 프레임 갱신
+    const _ph = ent.phase || 1, _lbl = ent.name || this.def.name;
+    if (this._phase !== _ph || this._label !== _lbl) this._applyPhase(_ph, _lbl);
+    if (p.phaseAura && p.phaseAura.visible) { p.phaseAura.rotation.z += realDt * 2.4; const pk = 1.04 + 0.1 * Math.sin(t * 5); p.phaseAura.scale.set(pk, pk, pk); p.phaseAura.material.opacity = 0.42 + 0.2 * Math.sin(t * 4); }
+    if (p.phaseAura2 && p.phaseAura2.visible) { p.phaseAura2.rotation.z -= realDt * 3.1; const pk2 = 0.95 + 0.1 * Math.sin(t * 6.2 + 1); p.phaseAura2.scale.set(pk2, pk2, pk2); p.phaseAura2.material.opacity = 0.36 + 0.18 * Math.sin(t * 5.2); }
+    if (p.slash && p.slash.visible) p.slash.material.opacity = 0.82 + 0.18 * Math.sin(t * 7);
+    if (p.undyingAura && p.undyingAura.visible) { p.undyingAura.rotation.z += realDt * 2.8; const uk = 1.08 + 0.1 * Math.sin(t * 5); p.undyingAura.scale.set(uk, uk, uk); p.undyingAura.material.opacity = 0.5 + 0.25 * Math.sin(t * 4.2); }
+    if (p.undyingGlow && p.undyingGlow.visible) p.undyingGlow.material.opacity = 0.13 + 0.07 * Math.sin(t * 4.6);
     // 등장(소환) 팝
     const su = ent.summonT > 0 ? 1 - ent.summonT / 0.55 : 1;
     const popS = su < 1 ? Math.max(0.02, easeBack(su)) : 1;
@@ -659,7 +685,7 @@ export class UtCharView {
     const sw = Math.sin(wp) * 0.55 * mv;
     if (p.legL) p.legL.rotation.x = sw; if (p.legR) p.legR.rotation.x = -sw;
     // 스킬 모션 (casting) vs 유휴
-    const ck = this.castK; const ce = ck > 0 ? Math.sin(Math.min(1, ck * 1.25) * Math.PI) : 0;
+    const ck = this.castK; const ce = (ck > 0 ? Math.sin(Math.min(1, ck * 1.25) * Math.PI) : 0) * (basicAtk ? 0.62 : 1);
     if (p.armL) p.armL.rotation.set(0, 0, 0); if (p.armR) p.armR.rotation.set(0, 0, 0);
     if (p.body) { p.body.rotation.set(0, 0, 0); p.body.position.y = (p.body.userData.baseY ?? (p.body.userData.baseY = p.body.position.y)); }
     if (p.head) p.head.rotation.set(this.headBaseX ?? 0, 0, 0);
@@ -738,8 +764,8 @@ export class UtCharView {
       }
       return;
     }
-    // ── 스킬 시전 모션 (charId 별) ──
-    const lift = Math.sin(Math.min(1, ck * 1.4) * Math.PI);
+    // ── 스킬 시전 모션 (charId 별) — 평타는 같은 모션을 낮은 진폭으로 ──
+    const lift = Math.sin(Math.min(1, ck * 1.4) * Math.PI) * (basicAtk ? 0.35 : 1);
     switch (this.charId) {
       case 'sans': {
         if (p.armL) { p.armL.rotation.x = -2.5 * ce; p.armL.rotation.z = 0.35 * ce; }
@@ -845,6 +871,37 @@ export class UtCharView {
     }
   }
 
+  // v15: 페이즈 외형 적용 — 이름표 텍스트/색 교체 · 샌즈 상처·안광·오라 · 불사의 언다인 결의 오라·갑옷 하이라이트
+  _applyPhase(ph, label) {
+    this._phase = ph; this._label = label;
+    const p = this.parts, def = this.def;
+    if (this.meta) { this.meta.phase = ph; this.meta.name = label; }
+    if (this.nameSprite && this.nameSprite.userData.nameplate && this.nameSprite.userData.nameplate.text !== label) {
+      const col = this.charId === 'sans' ? (ph >= 3 ? '#b46bff' : ph === 2 ? '#ffd23a' : def.color) : this.charId === 'undyne' && ph >= 2 ? '#7fffe0' : def.color;
+      const old = this.nameSprite;
+      const np = makeUtNameplate({ ...def, name: label, color: col });
+      np.position.copy(old.position); np.renderOrder = old.renderOrder;
+      this.root.add(np); this.root.remove(old);
+      try { if (old.material.map) old.material.map.dispose(); old.material.dispose(); } catch (e) { /* ignore */ }
+      this.nameSprite = np;
+    }
+    if (this.nameSprite) this.nameSprite.userData.nameplate.phase = ph;
+    if (this.charId === 'sans') {
+      if (p.slash) p.slash.visible = ph >= 2;
+      if (p.phaseAura) p.phaseAura.visible = ph >= 3;
+      if (p.phaseAura2) p.phaseAura2.visible = ph >= 3;
+      if (p.eyeGlow) p.eyeGlow.material.color.set(ph >= 3 ? '#5fe8ff' : ph === 2 ? '#ffd23a' : '#38bdf8');
+      if (p.eyeHalo) { p.eyeHalo.material.color.set(ph >= 3 ? '#b46bff' : '#38bdf8'); p.eyeHalo.scale.setScalar(ph >= 2 ? 0.85 : 0.5); }
+      if (p.eyePupil) p.eyePupil.material.color.set(ph >= 3 ? '#ffe9a8' : '#e0f4ff');
+    } else if (this.charId === 'undyne' && ph >= 2) {
+      if (p.armorMat) { p.armorMat.color.set('#d6fff2'); if (p.armorMat.emissive) { p.armorMat.emissive.set('#1fd6a8'); p.armorMat.emissiveIntensity = 0.9; } }
+      if (p.skinMat) p.skinMat.color.set('#3fdcc6');
+      if (p.eyeR) p.eyeR.material.color.set('#7fffe0');
+      if (p.undyingAura) p.undyingAura.visible = true;
+      if (p.undyingGlow) p.undyingGlow.visible = true;
+    }
+  }
+
   dispose() {
     if (this.nameSprite) { const m = this.nameSprite.material; if (m) { if (m.map && m.userData.ownMap) m.map.dispose(); m.dispose(); } this.nameSprite = null; }
     if (this.hpSprite) { const m = this.hpSprite.material; if (m) { if (m.map) m.map.dispose(); m.dispose(); } this.hpSprite = null; }
@@ -864,7 +921,7 @@ export class UtSkillFx {
     this.vfx = null;
     this.timers = [];
     this.items = [];
-    this.stats = { events: 0, skills: {}, casts: {}, summons: 0, peakItems: 0, maxChars: {} };
+    this.stats = { events: 0, skills: {}, casts: {}, basics: {}, summons: 0, peakItems: 0, maxChars: {} };
     this.glowTex = UtSkillFx.sharedGlow();
     this.starTex = UtSkillFx.sharedStar();
   }
@@ -966,6 +1023,93 @@ export class UtSkillFx {
     this.scene.add(line);
     this.addItem(line, life, (it, u) => { mat.opacity = 0.95 * (1 - u); });
     return line;
+  }
+
+  // ── v15: 기본 평타 이펙트 — 근접은 작은 무기 궤적 호, 원거리는 작은 탄 1발이 날아가 스파크 ──
+  basic(ev, def, vfx) {
+    this.vfx = vfx || this.vfx; this.stats.events++;
+    this.stats.basics[def.id] = (this.stats.basics[def.id] || 0) + 1;
+    const col = new THREE.Color(ev.color || def.color || '#ffd27a');
+    const ch = col.getHex();
+    const x = ev.x, z = ev.z, yaw = ev.yaw || 0; const fx = Math.sin(yaw), fz = Math.cos(yaw);
+    const b = def.basic || {};
+    const tx = ev.tx ?? (x + fx * 4), tz = ev.tz ?? (z + fz * 4);
+    if (ev.kind === 'melee') {
+      const R = b.range || 3.2;
+      if (vfx.swingArc) vfx.swingArc({ x, y: 1.1, z }, yaw, { color: ch, r0: 0.7, r1: R * 0.9, dur: 0.24, tilt: 0.06, peak: 0.62 });
+      const g = GRP(this.scene, x, 1.1, z);
+      const m = new THREE.Mesh(G.box, this._mat(ch, 0.85)); m.scale.set(0.09, 0.09, R * 0.8); m.position.set(0, 0, R * 0.42); g.add(m);
+      const tip = new THREE.Mesh(G.sph, this._mat(0xffffff, 0.95)); tip.scale.setScalar(0.15); tip.position.set(0, 0, R * 0.82); g.add(tip);
+      const dur = Math.max(0.18, ev.dur || 0.3);
+      this.addItem(g, dur, (it, u) => {
+        const e = easeOut(u); g.rotation.y = yaw - 0.95 + 1.9 * e; g.rotation.x = 0.12 * Math.sin(u * Math.PI);
+        const fade = Math.min(1, (1 - u) / 0.35);
+        m.material.opacity = 0.85 * fade; tip.material.opacity = 0.95 * fade;
+      });
+      vfx.burst({ x: x + fx * R * 0.6, y: 1.05, z: z + fz * R * 0.6 }, { count: 5, speed: 3.2, c0: [col.r, col.g, col.b], c1: [1, 0.95, 0.8], life: 0.22, size: 0.07, sizeEnd: 0.01, gravity: 3, drag: 2, pool: 'sparks', jitter: 0.5 });
+    } else {
+      // v15: 샌즈 2/3페이즈 강화 평타 — 탄 수(shots)만큼 부채꼴로 여러 발
+      const shots = Math.max(1, Math.min(5, ev.shots || 1));
+      const hitAt = Math.max(0.1, (ev.hitAt || b.hitAt || 0.22) - (ev.atkT0 || 0));
+      const px = Math.cos(yaw), pz = -Math.sin(yaw);
+      for (let si = 0; si < shots; si++) {
+        const off = shots === 1 ? 0 : (si - (shots - 1) / 2) * 0.5;
+        const from = { x: x + fx * 0.45 + px * off, y: 1.25, z: z + fz * 0.45 + pz * off };
+        const to = { x: tx + px * off * 1.6, y: 1.15, z: tz + pz * off * 1.6 };
+        const proj = this.sprite(ch, from, 0.42, { opacity: 0.95 });
+        const core = this.mesh('sph', 0xffffff, from, 0.09, { opacity: 0.95 });
+        this.addItem(proj, hitAt + 0.02, (it, u) => { const k = Math.min(1, u * 1.02); proj.position.set(from.x + (to.x - from.x) * k, from.y + (to.y - from.y) * k, from.z + (to.z - from.z) * k); });
+        this.addItem(core, hitAt + 0.02, (it, u) => { const k = Math.min(1, u * 1.02); core.position.set(from.x + (to.x - from.x) * k, from.y + (to.y - from.y) * k, from.z + (to.z - from.z) * k); });
+        this.later(hitAt, () => {
+          const vf = this.vfx; if (!vf) return;
+          vf.burst({ x: to.x, y: to.y, z: to.z }, { count: 6, speed: 3.4, c0: [col.r, col.g, col.b], c1: [1, 0.95, 0.8], life: 0.24, size: 0.07, sizeEnd: 0.01, gravity: 3, drag: 2, pool: 'sparks', jitter: 0.4 });
+          vf.flash({ x: to.x, y: to.y, z: to.z }, { star: true, color: ch, from: 0.15, to: 0.9, dur: 0.16 });
+        });
+      }
+      vfx.ring({ x: x + fx * 0.45, y: 1.25, z: z + fz * 0.45 }, { billboard: true, color: ch, from: 0.15, to: 0.6 + shots * 0.12, dur: 0.22 });
+    }
+  }
+  // 근접 평타 명중 지점 — 작은 바닥 링 + 명중 스파크 (원거리는 basic() 의 later 가 처리)
+  basicHit(ev, def, vfx) {
+    this.vfx = vfx || this.vfx;
+    if (ev.kind === 'ranged') return;
+    const col = new THREE.Color(ev.color || def.color || '#ffd27a'); const ch = col.getHex();
+    vfx.ring({ x: ev.tx ?? ev.x, y: 0.06, z: ev.tz ?? ev.z }, { floor: true, color: ch, from: 0.2, to: 1.3, dur: 0.22 });
+    if ((ev.hits || 0) > 0) vfx.burst({ x: ev.tx ?? ev.x, y: 1.05, z: ev.tz ?? ev.z }, { count: 8, speed: 4.4, c0: [col.r, col.g, col.b], c1: [1, 0.6, 0.3], life: 0.26, size: 0.08, sizeEnd: 0.01, gravity: 4, drag: 2, pool: 'sparks', jitter: 0.5 });
+  }
+
+  // ── v15: 보스 각성 연출 — 샌즈 2페이즈(붉은 베임 섬광·황금 안광) / 3페이즈(가스터 연결 보라·청록 빔·오라) / 불사의 언다인(민트 결의 오라·노란 창) ──
+  phaseAwaken(ev, def, vfx) {
+    this.vfx = vfx || this.vfx; this.stats.events++;
+    const x = ev.x, z = ev.z;
+    const red = 0xff3b3b, gold = 0xffd23a, purple = 0xb46bff, cyan = 0x5fe8ff, mint = 0x7fffe0;
+    const col = ev.charId === 'undyne' ? mint : ev.charId === 'sans' ? (ev.phase >= 3 ? purple : gold) : new THREE.Color(def.color || '#ffd27a').getHex();
+    vfx.ring({ x, y: 0.07, z }, { floor: true, color: col, from: 0.5, to: 6.5, dur: 0.6, ease: 2.2 });
+    vfx.ring({ x, y: 0.1, z }, { floor: true, color: 0xffffff, from: 0.3, to: 4.2, dur: 0.42, ease: 2.0 });
+    vfx.flash({ x, y: 1.4, z }, { star: true, color: col, from: 0.8, to: 5.0, dur: 0.35 });
+    vfx.lightFlash({ x, y: 1.7, z }, { color: col, intensity: 65, dur: 0.4, distance: 20 });
+    vfx.burst({ x, y: 1.0, z }, { count: 26, speed: 8.5, upBias: 3.2, c0: [1, 0.95, 0.8], c1: [1, 0.55, 0.25], life: 0.6, size: 0.12, sizeEnd: 0.01, gravity: 2.5, drag: 1.8, pool: 'sparks', jitter: 1.0 });
+    this.beamMesh({ x, y: 0, z }, { x, y: 9, z }, 1.0, col, 0.55, { opacity: 0.42, shrink: true, grow: true });
+    if (ev.charId === 'sans' && ev.phase >= 2) {
+      // 가슴 붉은 베임 섬광
+      const yaw = ev.yaw || 0; const fx = Math.sin(yaw), fz = Math.cos(yaw);
+      const slash = this.mesh('box', red, { x: x + fx * 0.2, y: 1.35, z: z + fz * 0.2 }, [1.3, 0.14, 0.07], { opacity: 0.95, rot: [0, yaw, 0.65] });
+      this.addItem(slash, 0.5, (it, u) => { slash.material.opacity = 0.95 * (1 - u); slash.scale.set(1.3 + 0.6 * u, 0.14, 0.07); });
+    }
+    if (ev.charId === 'sans' && ev.phase >= 3) {
+      vfx.ring({ x, y: 0.12, z }, { floor: true, color: cyan, from: 0.4, to: 7.5, dur: 0.7, ease: 2.2 });
+      // 가스터가 힘을 보내는 보라/청록 빔
+      const gx = Number.isFinite(ev.gx) ? ev.gx : x + 6, gz = Number.isFinite(ev.gz) ? ev.gz : z;
+      this.beamMesh({ x: gx, y: 1.5, z: gz }, { x, y: 1.3, z }, 0.34, purple, 0.9, { opacity: 0.75, pulse: true, shrink: true });
+      this.beamMesh({ x: gx, y: 1.5, z: gz }, { x, y: 1.3, z }, 0.16, cyan, 0.9, { opacity: 0.9, pulse: true, shrink: true });
+      this.later(0.25, () => { const vf = this.vfx; if (vf) vf.burst({ x, y: 1.2, z }, { count: 22, speed: 7, c0: [0.8, 0.6, 1], c1: [0.3, 0.9, 1], life: 0.6, size: 0.11, sizeEnd: 0.01, gravity: -1, drag: 1.8, pool: 'soft', jitter: 1.1 }); });
+    }
+    if (ev.charId === 'undyne' && ev.phase >= 2) {
+      // 민트/청록 결의 오라 + 노란 창 섬광
+      this.beamMesh({ x, y: 0, z }, { x, y: 7.5, z }, 0.8, mint, 0.6, { opacity: 0.34, grow: true, shrink: true });
+      this.beamMesh({ x, y: 0, z }, { x, y: 6.5, z }, 0.35, 0xffe45a, 0.5, { opacity: 0.4, grow: true, shrink: true });
+      this.mesh('cyl', 0xffe45a, { x, y: 1.5, z }, [0.1, 4.2, 0.1], { opacity: 0.85 });
+    }
   }
 
   // ── 소환 이펙트 ──

@@ -4,7 +4,7 @@ import {
   PART_ORDER, PART_LABEL, PART_STATE_LABEL, comboMult, SLOT_COUNT, isRangedWeapon, isGunWeapon, isDroppableWeapon,
   PLAYER_SKIN_PARTS, PLAYER_SKIN_PALETTE, HAT_STYLES, defaultPlayerSkin, sanitizePlayerSkin,
   HERO_SKILL_BY_ID, UT_CHARS, UT_IDS, UT_BY_ID, UT,
-} from './config.js?v=14';
+} from './config.js?v=15';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -27,7 +27,7 @@ export class UI {
       modalDesc: $('modal-desc'), modalPrice: $('modal-price'), modalOk: $('modal-ok'), modalCancel: $('modal-cancel'),
       slotBack: $('slot-back'), slotList: $('slot-list'), slotTitle: $('slot-title'), slotCancel: $('slot-cancel'),
       settingsBack: $('settings-back'), settings: $('settings'), btnSettings: $('btn-settings'),
-      settingsClose: $('settings-close'), setNumbers: $('set-numbers'), setWanted: $('set-wanted'), setParkWanted: $('set-park-wanted'), setBrawl: $('set-brawl'), setCombo: $('set-combo'),
+      settingsClose: $('settings-close'), setNumbers: $('set-numbers'), setWanted: $('set-wanted'), setParkWanted: $('set-park-wanted'), setBrawl: $('set-brawl'), setCombo: $('set-combo'), setCompact: $('set-compact'),
       btnGiant: $('btn-giant'), btnDrop: $('btn-drop'), btnSkinOpen: $('btn-skin-open'),
       skinBack: $('skin-back'), skinModal: $('skin-modal'), skinBody: $('skin-body'), skinReset: $('skin-reset'), skinClose: $('skin-close'), skinDone: $('skin-done'),
       wantedWrap: $('wanted-wrap'), wantedStars: $('wanted-stars'), wantedNum: $('wanted-num'),
@@ -165,6 +165,8 @@ export class UI {
     if (this.el.setParkWanted) this.el.setParkWanted.addEventListener('click', () => { g.audio.ensure(); g.setParkWantedEnabled(!(g.save.parkWantedEnabled !== false)); });
     if (this.el.setBrawl) this.el.setBrawl.addEventListener('click', () => { g.audio.ensure(); g.setDummyBrawl(!(g.save.dummyBrawl === true)); });
     if (this.el.setCombo) this.el.setCombo.addEventListener('click', () => { g.audio.ensure(); g.audio.click(); g.setShowCombo(!(g.save.showCombo !== false)); });
+    // v15: 버튼 작게 토글 (body.compact-buttons)
+    if (this.el.setCompact) this.el.setCompact.addEventListener('click', () => { g.audio.ensure(); g.audio.click(); g.setCompactButtons(!(g.save.compactButtons === true)); });
     // v9: 거인 소환 · 총 버리기
     if (this.el.btnGiant) this.el.btnGiant.addEventListener('click', (e) => { e.stopPropagation(); g.audio.ensure(); g.audio.click(); g.summonGiant(); });
     if (this.el.btnDrop) this.el.btnDrop.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); g.dropWeapon(); });
@@ -336,6 +338,12 @@ export class UI {
     this._last.comboShown = false;
   }
 
+  // v15: 버튼 작게 설정 스위치
+  applyCompact() {
+    const on = this.game.save.compactButtons === true;
+    if (this.el.setCompact) { this.el.setCompact.setAttribute('aria-checked', on ? 'true' : 'false'); this.el.setCompact.classList.toggle('on', on); }
+  }
+
   // v9: 더미끼리 싸우기 설정 스위치
   applyBrawl() {
     const on = this.game.save.dummyBrawl === true;
@@ -450,6 +458,7 @@ export class UI {
     this.applyWanted();
     this.applyBrawl();
     this.applyCombo();
+    this.applyCompact();
     this.refreshWanted();
     this.refreshDropButton();
     this.refreshHeroBar();

@@ -1,10 +1,10 @@
 // models.js — 3D 휴먼 모델(스킨·히어로·표정·재질 틴트) + 손에 든 무기 모델(3인칭) + 1인칭 뷰모델
 import * as THREE from '../vendor/three.module.js';
-import { SKINS, SKIN_LOOKS, sanitizePlayerSkin, PET_DEFS } from './config.js?v=14';
+import { SKINS, SKIN_LOOKS, sanitizePlayerSkin, PET_DEFS } from './config.js?v=15';
 
-const Y_AXIS = new THREE.Vector3(0, 1, 0);
-const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3();
-const _m1 = new THREE.Matrix4(), _q1 = new THREE.Quaternion();
+const Y_AXIS = new THREE.Vector3(0, 1, 0), X_AXIS = new THREE.Vector3(1, 0, 0);
+const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _v4 = new THREE.Vector3();
+const _m1 = new THREE.Matrix4(), _q1 = new THREE.Quaternion(), _q2 = new THREE.Quaternion();
 
 function stdMat(color, o = {}) {
   return new THREE.MeshStandardMaterial({
@@ -525,7 +525,16 @@ export class DummyView {
     this.neck.position.set(neck.x, neck.y, neck.z);
     this.neck.quaternion.copy(baseQ);
     this.headGroup.position.set(head.x, head.y, head.z);
-    this.headGroup.quaternion.copy(baseQ);
+    // v15: 머리 그룹 = 몸통(baseQ) 회전 + 목→머리 방향의 고개 기울기(피치). 목·머리가 몸통과 분리되지 않고 자연스럽게 젖혀진다.
+    _v4.set(head.x - neck.x, head.y - neck.y, head.z - neck.z);
+    const _hl = _v4.length();
+    if (_hl > 1e-5) {
+      _v4.multiplyScalar(1 / _hl);
+      const pitch = Math.atan2(_v4.dot(_v3), _v4.dot(_v1));   // 몸통 기준 +앞(숙임) / −뒤(젖힘)
+      this.headGroup.quaternion.copy(baseQ);
+      _q2.setFromAxisAngle(X_AXIS, pitch);
+      this.headGroup.quaternion.multiply(_q2);
+    } else this.headGroup.quaternion.copy(baseQ);
 
     const seg = (obj, a, b) => {
       obj.position.set((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2);
@@ -2458,7 +2467,8 @@ export class CrocView {
 }
 
 // ══════════════════════════════════════════════════════════════════════════
-// 🐍 v12: 티타노보아 (Titanoboa) 3D 뷰 — 약 13m 초대형 고대 뱀 (14세그먼트)
+// 🐍 v12: 티타노보아 (Titanoboa) 3D 뷰 — 초대형 고대 뱀
+//   v14: 전체 1/2.3 축소(약 5.6m · 14세그먼트) · v15: 굵기·높이는 그대로 두고 몸길이만 약 2배(약 10.8m · 28세그먼트)
 //   다관절 몸통의 사인파 슬리더(slither) 이동 · 올리브/갈색 다이아몬드 무늬 · 납작한 삼각형 머리 · 작은 눈 · 들락거리는 붉은 혀
 // ══════════════════════════════════════════════════════════════════════════
 function boaSkinTexture() {
@@ -2500,10 +2510,16 @@ export class BoaView {
     const cast = (m) => { m.castShadow = true; m.receiveShadow = true; return m; };
     const root = new THREE.Group(); this.root = root;
 
-    // ── 몸통 세그먼트 (14개) — 머리 뒤(앞)에서 꼬리 끝까지 ──
-    this.N = 14;
-    this.SP = 0.85;      // 세그먼트 간격(m)
+    // ── 몸통 세그먼트 (v15: 28개) — 머리 뒤(앞)에서 꼬리 끝까지 ──
+    //   v14의 굵기(반지름 r)·높이·캡슐 모양·간격(SP 0.85)을 그대로 두고 세그먼트 수만 14 → 28 로 늘려 길이만 약 2배(약 10.8m)로 만든다.
+    //   머리(headZ)와 첫 세그먼트 위치가 v14와 같아 목 연결부는 동일하다. config.js titanoboa.body.back(-21.25) = 마지막 세그먼트 z.
+    this.N = 28;
+    this.SP = 0.85;      // 세그먼트 간격(m) — v14와 동일
     this.headZ = 2.05;   // 머리 기준 위치(로컬 +Z) — 입 주변 z≈2.3 (먹이 앵커 2.05..2.4와 일치)
+    // v15: 길어진 몸에 맞춘 파형 상수 — 몸 전체에 걸친 물결·감김의 마디 비율은 v14와 같게 유지
+    this.WAVE = (0.82 * 13) / (this.N - 1);   // 슬리더 사인파 마디당 위상(≈0.395rad) — 파장도 2배
+    this.SPAT = (1.05 * 13) / (this.N - 1);   // 스킬 감김·펼침 공간 주파수(마디당)
+    this.AMP = 2;                             // 좌우 물결·감김 진폭 배율 — 길이 2배에 비례해 같은 S자 비율 유지
     this.rad = [];
     this.segs = [];
     for (let i = 0; i < this.N; i++) {
@@ -2544,7 +2560,8 @@ export class BoaView {
     for (let i = 0; i < this.N; i++) this.segs[i].g.position.set(0, this.rad[i] + 0.02, this.headZ - 0.35 - i * this.SP);
     head.position.set(0, this.rad[0] + 0.05, this.headZ);
 
-    this.meta = { kind: 'boa', isBoa: true, segments: this.N, approxLength: 12.9, hasTongue: true, triangularHead: true, diamondSkin: true };
+    // v15: 실제 모델 길이(머리 끝~꼬리 끝) = 로컬 24.88 × sp.scale ≈ 10.8m (v14 12.98 × 1/2.3 ≈ 5.6m)
+    this.meta = { kind: 'boa', isBoa: true, segments: this.N, approxLength: +(24.88 * sp.scale).toFixed(1), localLength: 24.88, lengthK: 2, hasTongue: true, triangularHead: true, diamondSkin: true };
     attachDinoNameplate(this, sp);
     root.scale.setScalar(sp.scale);
     scene.add(root);
@@ -2564,7 +2581,7 @@ export class BoaView {
     this.root.position.set(dn.x, 0, dn.z);
     this.root.rotation.y = dn.yaw;
     this.root.rotation.z = 0;
-    const N = this.N, SP = this.SP, HZ = this.headZ;
+    const N = this.N, SP = this.SP, HZ = this.headZ, WAVE = this.WAVE, SPAT = this.SPAT, AMP = this.AMP;
     const ph = dn.phase || 0, anim = dn.anim || 'idle';
     const run = anim === 'run' ? 1 : anim === 'walk' ? 0.5 : 0;
     const moving = run > 0;
@@ -2591,7 +2608,7 @@ export class BoaView {
 
     // ── 슬리더(slither) 사인파: 머리에서 꼬리로 진행하는 측면 물결 ──
     const wPhase = moving ? ph : t * 1.5;
-    const wAmp = moving ? (0.2 + run * 0.38) : 0.12;
+    const wAmp = (moving ? (0.2 + run * 0.38) : 0.12) * AMP;
     const biteK = (!dead && (anim === 'bite' || dn.state === 'bite')) ? Math.sin((1 - Math.max(0, Math.min(1, (dn.biteT || 0.42) / 0.42))) * Math.PI) : 0;
     const lunge = biteK * 0.9;
     const biteShake = eatK > 0 && eatK < 0.55 ? Math.sin(t * 15) * 0.42 : 0;
@@ -2604,13 +2621,13 @@ export class BoaView {
     for (let i = 0; i < N; i++) {
       const f = i / (N - 1);
       const taper = 0.45 + 0.55 * Math.sin(Math.PI * Math.min(1, 0.08 + f * 0.9));
-      const lat = wAmp * taper * Math.sin(wPhase - (i + 1) * 0.82);
-      const coilLat = coil * 1.35 * Math.sin(i * 1.05 + 0.4) * (1 - f * 0.25);
-      const flareLat = -flare * 0.95 * Math.sin(i * 1.05 + 0.4) * (1 - f * 0.4);
+      const lat = wAmp * taper * Math.sin(wPhase - (i + 1) * WAVE);
+      const coilLat = coil * 1.35 * AMP * Math.sin(i * SPAT + 0.4) * (1 - f * 0.25);
+      const flareLat = -flare * 0.95 * AMP * Math.sin(i * SPAT + 0.4) * (1 - f * 0.4);
       let x = lat + coilLat + flareLat;
       let z = HZ - 0.35 - i * SP * (1 - 0.42 * coil + 0.05 * flare) + lunge * Math.max(0, 1 - i * 0.1);
       let y = this.rad[i] + 0.02 + coil * 0.12 * Math.max(0, 1 - f * 2) + flare * 0.06;
-      if (dead) { x = x * (1 - dE) + Math.sin(i * 0.7 + 0.6) * 1.0 * (1 - f * 0.5) * dE; y = y * (1 - dE) + (this.rad[i] * 0.55 + 0.02) * dE; }
+      if (dead) { x = x * (1 - dE) + Math.sin(i * 0.7 * (13 / (N - 1)) + 0.6) * 1.0 * AMP * (1 - f * 0.5) * dE; y = y * (1 - dE) + (this.rad[i] * 0.55 + 0.02) * dE; }
       xs[i + 1] = x; zs[i + 1] = z; ys[i + 1] = y;
     }
     // 꼬리 끝 여분 점 (접선 계산용)

@@ -46,7 +46,7 @@ function applyNodes(rd, L, x, y, z, yaw) {
 // ── 서기/걷기/뛰기/절뚝임/공중/공포/공격 ─────────────────────
 // o = { x, y, z, yaw, phase, time, walk(0..1), run(0..1), air(0..1), look, lean,
 //       limpSide(-1|0|1), limpAmt(0..1), panic(bool), armL, armR ('limp'|'flail'|{swing,spread,bend}),
-//       bodyYaw(추가 몸통 회전), leanAdd, headDown }
+//       bodyYaw(추가 몸통 회전), leanAdd, headDown, pant(0..1: v15 달리다 지친 더미의 가쁜 숨 — 상체 숙임·어깨 들썩임·무릎에 손) }
 export function writeHumanPose(rd, o = {}) {
   const x = o.x || 0, y = o.y || 0, z = o.z || 0, yaw = o.yaw || 0;
   const phase = o.phase || 0;
@@ -55,6 +55,7 @@ export function writeHumanPose(rd, o = {}) {
   const limpAmt = clamp01(o.limpAmt || 0), limpSide = o.limpSide || 0;
   const look = o.look || 0;
   const panic = !!o.panic;
+  const pant = clamp01(o.pant || 0);  // v15: 달리다 지친 더미의 가쁜 숨(0..1)
   // 약한 타격을 맞았을 때의 움찔(플린치): flinch(0..1) · flinchBack(+1=정면에서 맞아 뒤로 젖혀짐, -1=뒤에서 맞음)
   const flinch = clamp01(o.flinch || 0), flBack = o.flinchBack ?? 1;
   // v11: 피격 흔들림(jolt) — 약한 타격(칼·총 등)에도 서 있는 자세에서 상체·머리가 스프링처럼 흔들리며 감쇠
@@ -69,25 +70,34 @@ export function writeHumanPose(rd, o = {}) {
   const jLean = -jAmt * jF * (jOsc * 0.42 + jTrem * 0.05);
   const jLat = jAmt * jS * (jOscS * 0.2 + jTrem * 0.03);                        // 위로 갈수록 커지는 옆 흔들림(m)
   const jDip = jAmt * Math.abs(jOscS) * 0.045;                                  // 휘청일 때 살짝 꺾이는 무릎
-  const lean = (o.lean || 0) + walk * (0.05 + run * 0.24) + (o.leanAdd || 0) - flinch * 0.34 * flBack + jLean;
+  const lean = (o.lean || 0) + walk * (0.05 + run * 0.24) + (o.leanAdd || 0) + pant * 0.17 - flinch * 0.34 * flBack + jLean;
 
   const bob = Math.sin(phase * 2) * 0.028 * walk * (0.55 + run);
   const breathe = Math.sin(time * 1.7) * 0.008 * (1 - walk);
-  let pelvisY = 0.965 + bob + breathe - run * 0.045 - air * 0.03 - jDip;
+  const heave = pant * Math.sin(time * 8.4 + phase * 0.5) * 0.022;   // v15: 가쁜 숨 — 어깨·상체가 빠르게 들썩임
+  let pelvisY = 0.965 + bob + breathe - run * 0.045 - air * 0.03 - jDip - pant * 0.02;
   pelvisY -= limpAmt * Math.abs(Math.sin(phase)) * 0.05 * walk;
   pelvisY -= clamp01(o.crouch || 0) * 0.34; // v12: 웅크리기(히어로 차징·착지 등)
   const pelvisX = limpAmt * limpSide * 0.035 + Math.sin(phase) * 0.012 * walk + jLat * 0.25;
   const pelvis = [pelvisX, pelvisY, 0];
   const chest = [
     pelvisX * 0.6 + limpAmt * limpSide * 0.04 + jLat * 0.45,
-    pelvisY + 0.39 * Math.cos(lean),
+    pelvisY + 0.39 * Math.cos(lean) + heave,
     0.39 * Math.sin(lean),
   ];
-  const neck = [chest[0] + jLat * 0.45, chest[1] + 0.175 * Math.cos(lean * 0.6), chest[2] + 0.175 * Math.sin(lean * 0.6)];
+  // v15: 목·머리 연결 보강 — 목/머리가 몸통(척추) 축에서 벗어나 뜨지 않도록 방향을 척추에 묶고,
+  //   headUp/headDown 은 머리를 위로 들어 올리는 대신 목 관절을 축으로 고개를 젖히는 회전(각도)으로 바꾼다.
+  //   (히어로 날기 leanAdd 1.12 · 눈 레이저 headUp 0.2 에서 목·머리가 몸통에서 분리돼 보이던 문제 수정)
+  const spineA = lean;                                                // 몸통(척추) 기울기
+  const neckA = spineA * 0.62;                                        // 목 방향 — 척추 축에 가깝게
+  const headTilt = ((o.headUp || 0) - (o.headDown || 0)) * 1.15;      // +headUp = 고개를 뒤로 젖힘(위를 봄)
+  // 머리는 몸통보다 뒤로(위를 보며) 젖히는 건 자유롭게, 앞으로 숙이는 건 몸통 축 +0.35rad 까지만
+  const headA = Math.max(spineA - 0.9, Math.min(spineA + 0.35, spineA * 0.4 - headTilt));
+  const neck = [chest[0] + jLat * 0.45, chest[1] + 0.175 * Math.cos(neckA), chest[2] + 0.175 * Math.sin(neckA)];
   const head = [
     neck[0] + Math.sin(look) * 0.05 + jLat * 0.5,
-    neck[1] + 0.185 * Math.cos(lean * 0.4) - (o.headDown || 0) + (o.headUp || 0),
-    neck[2] + 0.185 * Math.sin(lean * 0.4) + 0.02 + Math.abs(look) * 0.015 + (o.headFwd || 0),
+    neck[1] + 0.185 * Math.cos(headA) - pant * 0.035,
+    neck[2] + 0.185 * Math.sin(headA) + 0.02 + Math.abs(look) * 0.015 + (o.headFwd || 0),
   ];
 
   // ── 다리 ──
@@ -143,6 +153,7 @@ export function writeHumanPose(rd, o = {}) {
       bend = baseBend;
       if (air > 0) { spread += 0.3 * air; swing += 0.2 * air; }
       if (flinch > 0) { swing += flinch * (0.55 + 0.25 * (side > 0 ? 1 : -1) * flBack); spread += flinch * 0.3; bend += flinch * 0.5; }
+      if (pant > 0) { swing += pant * (0.52 + Math.sin(time * 8.4 + side) * 0.05); spread += pant * 0.26; bend += pant * 0.82; }   // v15: 무릎 짚고 가쁜 숨
     }
     const ed = limbDir(swing, spread, geo);
     const elbow = [sh[0] + ed[0] * 0.33, sh[1] + ed[1] * 0.33, sh[2] + ed[2] * 0.33];

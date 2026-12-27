@@ -1,6 +1,6 @@
-// RAGDOL 라이브 배포 확인 — 실제 GitHub Pages URL(?v=14) 부팅 · 상태 · D-렉스/이름표 · v9/v10 기능(스킬·확대 공원·독립 도시) · v13 언더테일 소환/스킬 · 콘솔 오류 0 · 간단한 타격 동작
+// RAGDOL 라이브 배포 확인 — 실제 GitHub Pages URL(?v=15) 부팅 · 상태 · D-렉스/이름표 · v9/v10 기능(스킬·확대 공원·독립 도시) · v13 언더테일 소환/스킬 · 콘솔 오류 0 · 간단한 타격 동작
 import { chromium } from '/workspace/.headless/node_modules/playwright/index.mjs';
-const URL = process.env.URL || 'https://coconawe-dev.github.io/Ragdol/?v=14';
+const URL = process.env.URL || 'https://coconawe-dev.github.io/Ragdol/?v=15';
 const b = await chromium.launch({ args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-dev-shm-usage'] });
 const ctx = await b.newContext({ viewport: { width: 1180, height: 820 } });
 const p = await ctx.newPage();
@@ -62,6 +62,11 @@ check(/done/.test(st.loading) && st.hasUi, '로딩 완료 · UI 준비됨');
 check(st.shadows === true, '일반 실행: 그림자 렌더링 활성');
 check(st.dinos === 15 && st.labels === 15 && st.labelTexts.length === 12 && st.labelTexts.includes('D-렉스') && st.labelTexts.includes('벨로시랩터') && st.labelTexts.includes('사르코수쿠스') && st.labelTexts.includes('티타노보아'), `🦖 공룡·포식자 15마리 전원 머리 위 이름표 스프라이트 (${st.labels}/${st.dinos} · 12종: ${st.labelTexts.join(', ')})`);
 check(st.drex === 1 && st.croc === 1 && st.boa === 1 && st.pens === 12 && st.gates === 12, `🦖 D-렉스(DrexView) · 🐊 사르코수쿠스(CrocView) · 🐍 티타노보아(BoaView) 전용 모델 로드 · 우리 ${st.pens}개/게이트 ${st.gates}개`);
+
+// v15: 티타노보아 2배 길이(28세그먼트) · 설정 '버튼 작게' 스위치 · 언더테일 보스 페이즈
+const v15 = await p.evaluate(() => { const g = __ragdol; const bv = g.dinoViews.find((v) => v.meta && v.meta.isBoa); const sw = document.getElementById('set-compact'); return { segs: bv ? bv.meta.segments : 0, len: bv ? +bv.meta.approxLength.toFixed(1) : 0, sw: !!sw, aria: sw ? sw.getAttribute('aria-checked') : null, compactFn: typeof g.setCompactButtons, save: g.save.compactButtons, cls: document.body.classList.contains('compact-buttons'), phaseFn: typeof g.sandbox._utTryTransform, stam: typeof g.sandbox.dummies[0].ai.sta }; });
+check(v15.segs === 28 && v15.len >= 10 && v15.sw && v15.aria === 'false' && v15.compactFn === 'function' && v15.save === false && !v15.cls && v15.phaseFn === 'function' && v15.stam === 'number',
+  `🐍📏💀 v15: 티타노보아 ${v15.segs}세그먼트 ≈${v15.len}m(2배) · 설정 '버튼 작게' 스위치(기본 OFF · body 클래스 없음) · 더미 스태미나·언더테일 페이즈 시스템 로드`);
 // 간단한 타격 동작 (펀치)
 await p.evaluate(() => {
   const g = __ragdol, sb = g.sandbox; g.save.unlocked.includes('punch') || g.save.unlocked.push('punch'); g.selectTool('punch');
