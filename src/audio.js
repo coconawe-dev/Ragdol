@@ -777,6 +777,79 @@ export class AudioEngine {
     this._tone({ type: 'sine', freq: 82, freqTo: 30, dur: 0.5, gain: 0.6, delay: 0.2 });
   }
 
+  // ── v16: ⚔️🏰 중세시대 무기 11종 효과음 (고음 "띵" 금지 — 모두 450Hz 이하 저·중음 + 노이즈 계열) ──
+  swordSwing() {
+    if (!this._gate('swordSwing', 55)) return;
+    this._noise({ type: 'bandpass', freq: 380, freqTo: 1500, q: 1.4, dur: 0.18, gain: 0.3, attack: 0.03 });
+    this._noise({ type: 'highpass', freq: 2200, freqTo: 4200, dur: 0.1, gain: 0.1, attack: 0.02 });
+    this._tone({ type: 'sine', freq: 128, freqTo: 82, dur: 0.14, gain: 0.14, attack: 0.03 });
+  }
+  greatSwing() {
+    if (!this._gate('greatSwing', 75)) return;
+    this._noise({ type: 'bandpass', freq: 150, freqTo: 560, q: 1.0, dur: 0.34, gain: 0.38, attack: 0.07 });
+    this._tone({ type: 'sine', freq: 92, freqTo: 58, dur: 0.28, gain: 0.2, attack: 0.06 });
+    this._noise({ type: 'lowpass', freq: 420, dur: 0.2, gain: 0.16, delay: 0.05 });
+  }
+  warhammerSwing() {
+    if (!this._gate('warHamSwing', 90)) return;
+    this._noise({ type: 'bandpass', freq: 115, freqTo: 380, q: 0.9, dur: 0.38, gain: 0.4, attack: 0.1 });
+    this._tone({ type: 'sine', freq: 82, freqTo: 52, dur: 0.3, gain: 0.22, attack: 0.08 });
+  }
+  knifeSwing() {
+    if (!this._gate('knifeSwing', 40)) return;
+    this._noise({ type: 'highpass', freq: 1700, freqTo: 3900, dur: 0.085, gain: 0.24, attack: 0.012 });
+    this._noise({ type: 'bandpass', freq: 820, freqTo: 1700, q: 1.8, dur: 0.1, gain: 0.16, attack: 0.02 });
+  }
+  butterflyFlip() {
+    if (!this._gate('bfFlip', 70)) return;
+    this._noise({ type: 'bandpass', freq: 1250, freqTo: 820, q: 4, dur: 0.035, gain: 0.2 });
+    this._noise({ type: 'bandpass', freq: 980, freqTo: 640, q: 4, dur: 0.035, gain: 0.18, delay: 0.09 });
+    this._noise({ type: 'bandpass', freq: 740, freqTo: 520, q: 4, dur: 0.03, gain: 0.14, delay: 0.19 });
+  }
+  excaliburSwing() {
+    if (!this._gate('excalSwing', 80)) return;
+    this._noise({ type: 'bandpass', freq: 130, freqTo: 420, q: 1.1, dur: 0.3, gain: 0.34, attack: 0.05 });
+    this._tone({ type: 'sine', freq: 88, freqTo: 72, dur: 0.34, gain: 0.24, attack: 0.04 });
+    this._tone({ type: 'triangle', freq: 146, freqTo: 118, dur: 0.26, gain: 0.14, attack: 0.05 });
+    this._noise({ type: 'bandpass', freq: 340, freqTo: 430, q: 2.5, dur: 0.28, gain: 0.14, delay: 0.04 });
+  }
+  slingshotShot() {
+    if (!this._gate('slingshot', 60)) return;
+    this._tone({ type: 'triangle', freq: 215, freqTo: 88, dur: 0.11, gain: 0.4 });
+    this._noise({ type: 'bandpass', freq: 720, freqTo: 280, q: 1.5, dur: 0.07, gain: 0.28, attack: 0.005 });
+    this._tone({ type: 'sine', freq: 128, freqTo: 70, dur: 0.09, gain: 0.22, delay: 0.01 });
+  }
+  bowShot() {
+    if (!this._gate('bowShot', 70)) return;
+    this._noise({ type: 'bandpass', freq: 520, freqTo: 190, q: 1.3, dur: 0.09, gain: 0.32, attack: 0.004 });
+    this._tone({ type: 'triangle', freq: 168, freqTo: 76, dur: 0.12, gain: 0.34 });
+    this._noise({ type: 'bandpass', freq: 380, freqTo: 900, q: 1.1, dur: 0.16, gain: 0.16, delay: 0.04 });
+  }
+  crossbowShot() {
+    if (!this._gate('crossbow', 80)) return;
+    this._tone({ type: 'sine', freq: 152, freqTo: 48, dur: 0.18, gain: 0.72 });
+    this._noise({ type: 'lowpass', freq: 920, freqTo: 190, dur: 0.13, gain: 0.52 });
+    this._noise({ type: 'bandpass', freq: 1150, q: 4, dur: 0.035, gain: 0.2, delay: 0.01 });
+    this._noise({ type: 'bandpass', freq: 420, q: 2, dur: 0.08, gain: 0.22, delay: 0.02 });
+  }
+  nailgunShot() {
+    if (!this._gate('nailgun', 26)) return;
+    this._noise({ type: 'bandpass', freq: 760, freqTo: 320, q: 1.2, dur: 0.045, gain: 0.34 });
+    this._noise({ type: 'lowpass', freq: 460, freqTo: 200, dur: 0.055, gain: 0.3 });
+    this._tone({ type: 'square', freq: 188, freqTo: 118, dur: 0.04, gain: 0.12, lp: 780 });
+    this._tone({ type: 'sine', freq: 112, freqTo: 64, dur: 0.055, gain: 0.2 });
+  }
+  revolverShot() {
+    if (!this._gate('revolver', 85)) return;
+    this._noise({ type: 'highpass', freq: 620, dur: 0.055, gain: 0.66 });
+    this._noise({ type: 'lowpass', freq: 1250, freqTo: 110, dur: 0.3, gain: 0.9 });
+    this._tone({ type: 'sine', freq: 114, freqTo: 36, dur: 0.24, gain: 0.92 });
+    this._tone({ type: 'triangle', freq: 60, freqTo: 30, dur: 0.3, gain: 0.46, delay: 0.02 });
+    // 해머 코킹 철컥
+    this._noise({ type: 'bandpass', freq: 1500, q: 5, dur: 0.04, gain: 0.14, delay: 0.3 });
+    this._noise({ type: 'bandpass', freq: 1050, q: 4, dur: 0.04, gain: 0.1, delay: 0.38 });
+  }
+
   // ── 지속형 루프 (전기·냉동·화염·블랙홀) ────────────────────
   setLoop(name, on, intensity = 1) {
     if (!this._ok()) return;

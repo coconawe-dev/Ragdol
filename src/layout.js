@@ -1,6 +1,6 @@
 // layout.js — 스테이지별 순수 데이터(장애물·웨이포인트·스폰·파괴 가능 오브젝트). three.js 의존 없음
-import { STAGES } from './config.js?v=15';
-import { mulberry32, clamp } from './physics.js?v=15';
+import { STAGES } from './config.js?v=16';
+import { mulberry32, clamp } from './physics.js?v=16';
 
 // 장애물의 대략 반경 — 원기둥은 o.r, 상자(o.box)는 외접 반지름
 function obsRadius(o) { return o.box ? Math.hypot(o.hw, o.hd) : o.r; }
@@ -736,11 +736,148 @@ function buildUndertale() {
   };
 }
 
+// ── ⚔️🏰 v16: 중세시대 마을 — 독립 스테이지 (200m × 200m) ──────────────────
+//  십자 자갈 대로 + 중앙 돌 광장(우물) · 목조/석조/벽돌 중세 집 30채(박공지붕·굴뚝·창문·문)
+//  · 사방 성문 망루 8기 + 성벽 · 시장 천막 4곳 · 마차 8대 · 횃불 · 과수/마을 나무 · 파괴 가능 소품(나무 통·상자 탑·시장 가판대·건초 더미)
+//  · 경찰/지명수배 없음 (noWanted) · 플레이어가 무기를 들면 기사 더미가 도망가지 않고 추격해 칼로 싸운다
+export function buildMedievalVillage() {
+  const HX = 100, HZ = 100;
+  const obstacles = [], waypoints = [], spawns = [], breakables = [], trees = [], torches = [];
+  const houses = [], towers = [], stalls = [], carts = [], flags = [];
+  const well = { x: 0, z: 0, r: 1.9, h: 3.7 };
+  const rng = mulberry32(20261228);
+  const ROAD = 5.5, PLAZA = 15.5;
+  const addBox = (x, z, hw, hd, h, kind) => { const o = { x, z, hw, hd, h, kind, box: true, r: 0 }; obstacles.push(o); return o; };
+  const addCyl = (x, z, r, h, kind) => { const o = { x, z, r, h, kind }; obstacles.push(o); return o; };
+  // 중앙 우물
+  addCyl(well.x, well.z, well.r, well.h, 'well');
+  // ── 중세 집 30채 — 사분면마다 9자리 중 일부를 비워 광장·골목 여유를 둔다 ──
+  const slots = [
+    { x: 19.5, z: 20.0, w: 11.5, d: 9.0, h: 6.4, wall: 0, roof: 0 },
+    { x: 45.0, z: 20.5, w: 12.0, d: 9.0, h: 5.8, wall: 1, roof: 1 },
+    { x: 71.0, z: 20.5, w: 11.0, d: 8.5, h: 7.0, wall: 2, roof: 0 },
+    { x: 20.5, z: 47.0, w: 12.0, d: 10.0, h: 7.4, wall: 0, roof: 2 },
+    { x: 47.0, z: 50.0, w: 13.0, d: 10.0, h: 6.2, wall: 1, roof: 0 },
+    { x: 75.0, z: 47.5, w: 11.0, d: 9.0, h: 5.8, wall: 2, roof: 1 },
+    { x: 24.0, z: 75.5, w: 12.0, d: 10.0, h: 6.6, wall: 1, roof: 2 },
+    { x: 54.0, z: 80.0, w: 10.0, d: 8.5, h: 5.4, wall: 0, roof: 1 },
+    { x: 80.0, z: 78.0, w: 12.0, d: 9.0, h: 7.2, wall: 2, roof: 0 },
+  ];
+  const skip = [[5], [7], [3], [5, 7]]; // 사분면(+,+), (−,+), (−,−), (+,−)
+  let hi = 0;
+  for (let qi = 0; qi < 4; qi++) {
+    const sx = qi === 0 || qi === 3 ? 1 : -1;
+    const sz = qi === 0 || qi === 1 ? 1 : -1;
+    for (let k = 0; k < slots.length; k++) {
+      if (skip[qi].includes(k)) continue;
+      const s = slots[k];
+      const x = sx * s.x, z = sz * s.z;
+      const yaw = Math.abs(x) > Math.abs(z) ? (x > 0 ? -Math.PI / 2 : Math.PI / 2) : (z > 0 ? Math.PI : 0);
+      const turned = Math.abs(Math.sin(yaw)) > 0.5;
+      const hw = (turned ? s.d : s.w) / 2, hd = (turned ? s.w : s.d) / 2;
+      const roofH = s.d * 0.42 + (s.h > 6.5 ? 0.8 : 0);
+      const hs = {
+        id: 'h' + hi, x, z, w: s.w, d: s.d, h: s.h, roofH, yaw, wall: s.wall, roof: s.roof, seed: hi + 1,
+        chimney: hi % 3 !== 1, floors: s.h > 6.5 ? 2 : 1, sign: hi % 4 === 2, banner: hi % 3 === 0,
+      };
+      hs.obs = addBox(x, z, hw + 0.25, hd + 0.25, s.h + roofH, 'house');
+      houses.push(hs); hi++;
+    }
+  }
+  // ── 성문 망루 8기 (동/서/남/북 대로 끝) — 성벽은 stages.js 가 시각적으로 두른다 ──
+  for (const [gx, gz, ax] of [[8.6, 95.6, 'z'], [-8.6, 95.6, 'z'], [8.6, -95.6, 'z'], [-8.6, -95.6, 'z'], [95.6, 8.6, 'x'], [95.6, -8.6, 'x'], [-95.6, 8.6, 'x'], [-95.6, -8.6, 'x']]) {
+    const t = { x: gx, z: gz, r: 3.6, h: 15.5, gate: gx === 0 ? '' : (Math.abs(gz) > 90 ? (gz > 0 ? 'south' : 'north') : (gx > 0 ? 'east' : 'west')), side: ax };
+    t.obs = addCyl(gx, gz, 3.6, 15.5, 'tower');
+    towers.push(t);
+  }
+  // ── 시장 천막 4곳 (광장 대각선 가장자리) ──
+  for (const [sx, sz] of [[1, 1], [-1, 1], [-1, -1], [1, -1]]) {
+    const x = sx * 8.3, z = sz * 8.3, yaw = Math.atan2(-x, -z);
+    stalls.push({ x, z, yaw, w: 3.4, d: 2.4, h: 2.85, cloth: (sx * sz > 0 ? 0 : 1), seed: stalls.length + 1 });
+    addBox(x, z, 1.75, 1.75, 2.85, 'stall');
+  }
+  // ── 마차 8대 (대로 가장자리) ──
+  for (const [cx, cz, yaw] of [[8.6, 18.5, 0.15], [-8.6, -18.5, 3.05], [18.5, -8.6, 1.42], [-18.5, 8.6, 1.72], [8.6, 58, 0.08], [-8.6, -58, 3.1], [58, -8.6, 1.5], [-58, 8.6, 1.64]]) {
+    carts.push({ x: cx, z: cz, yaw, seed: carts.length + 1, hay: carts.length % 2 === 0 });
+    addBox(cx, cz, 1.15, 1.25, 1.9, 'cart');
+  }
+  // ── 횃불 기둥 (대로·광장 가장자리, 작은 원기둥 장애물) ──
+  const addTorch = (x, z, yaw = 0) => {
+    const res = resolveCircle(x, z, 0.9, obstacles, HX - 1, HZ - 1);
+    if (Math.hypot(res.x - x, res.z - z) > 0.5) return;
+    torches.push({ x: res.x, z: res.z, yaw }); addCyl(res.x, res.z, 0.24, 2.7, 'torch');
+  };
+  for (const t of [22, 36, 50, 64, 78]) {
+    addTorch(6.9, t); addTorch(-6.9, -t); addTorch(-6.9, t + 1.5); addTorch(6.9, -t - 1.5);
+    addTorch(t, -6.9); addTorch(-t, 6.9); addTorch(t + 1.5, 6.9); addTorch(-t - 1.5, -6.9);
+  }
+  for (const a of [0, Math.PI / 2, Math.PI, Math.PI * 1.5]) addTorch(Math.cos(a) * 14.6, Math.sin(a) * 14.6);
+  // ── 마을 나무 (건물·길이 아닌 여유 공간) ──
+  for (const [tx, tz] of [[33, 34], [-33, 34], [-33, -34], [33, -34], [61, 35], [-61, 35], [61, -35], [-61, -35], [35, 62], [-35, 62], [35, -62], [-35, -62], [69, 64], [-69, 64], [69, -64], [-69, -64], [90, 34], [-90, 34], [90, -34], [-90, -34], [33, 90], [-33, 90], [33, -90], [-33, -90]]) {
+    const res = resolveCircle(tx, tz, 1.4, obstacles, HX - 2, HZ - 2);
+    if (Math.hypot(res.x - tx, res.z - tz) > 0.8) continue;
+    trees.push({ x: res.x, z: res.z, scale: 1.0 + rng() * 0.35, seed: rng() });
+    addCyl(res.x, res.z, 0.62, 3.4, 'tree');
+  }
+  // ── 깃발 장대 (광장 입구 4곳 · 성문 앞) ──
+  for (const [fx, fz] of [[7.0, 18.0], [-7.0, -18.0], [-7.0, 18.0], [7.0, -18.0], [7.2, 88], [-7.2, -88], [88, -7.2], [-88, 7.2]]) {
+    const res = resolveCircle(fx, fz, 0.8, obstacles, HX - 1, HZ - 1);
+    if (Math.hypot(res.x - fx, res.z - fz) > 0.5) continue;
+    flags.push({ x: res.x, z: res.z, h: 6.5, color: flags.length % 2 }); addCyl(res.x, res.z, 0.22, 6.5, 'flag');
+  }
+  // ── 웨이포인트 · 스폰 (대로 · 광장 둘레 · 골목) ──
+  const tryPt = (x, z, arr, r = 0.7) => {
+    const res = resolveCircle(x, z, r, obstacles, HX - 1.5, HZ - 1.5);
+    if (Math.hypot(res.x - x, res.z - z) > 0.9) return;
+    arr.push({ x: res.x, z: res.z });
+  };
+  for (let k = 0; k < 16; k++) { const a = (k / 16) * Math.PI * 2 + 0.2; tryPt(Math.cos(a) * 10.5, Math.sin(a) * 10.5, waypoints); tryPt(Math.cos(a) * 12.8, Math.sin(a) * 12.8, spawns); }
+  for (let t = -88; t <= 88; t += 8) {
+    if (Math.abs(t) < 15) continue;
+    tryPt(-3.2, t, waypoints); tryPt(3.2, t, waypoints); tryPt(-2.4, t + 4, spawns); tryPt(2.4, t + 4, spawns);
+    tryPt(t, -3.2, waypoints); tryPt(t, 3.2, waypoints); tryPt(t + 4, -2.4, spawns); tryPt(t + 4, 2.4, spawns);
+  }
+  for (const [ax, az] of [[33, 34], [-33, 34], [-33, -34], [33, -34], [61, 35], [-61, 35], [61, -35], [-61, -35], [35, 62], [-35, 62], [35, -62], [-35, -62], [69, 64], [-69, 64], [69, -64], [-69, -64], [18, 34], [-18, 34], [18, -34], [-18, -34], [91, 18], [91, -18], [-91, 18], [-91, -18], [18, 91], [-18, 91], [18, -91], [-18, -91]]) {
+    tryPt(ax, az, waypoints); tryPt(ax + 2.2, az + 1.4, spawns); tryPt(ax - 2.2, az - 1.4, spawns);
+  }
+  // ── 파괴 가능 소품 (나무 통 · 상자 탑 · 시장 가판대 · 건초 더미 · 마을 표지판) ──
+  const BK = {
+    barrel: { hp: 34, radius: 0.55, height: 1.15, pieces: 8 },
+    crateTower: { hp: 55, radius: 1.05, height: 3.0, pieces: 14 },
+    marketStall: { hp: 62, radius: 1.6, height: 2.6, pieces: 16 },
+    haybale: { hp: 40, radius: 0.95, height: 1.15, pieces: 10 },
+    sign: { hp: 30, radius: 0.6, height: 1.9, pieces: 8 },
+  };
+  const addBk = (type, x, z, yaw) => {
+    const d = BK[type];
+    const res = resolveCircle(x, z, 0.7, obstacles, HX - 1, HZ - 1);
+    breakables.push({ id: 'b' + breakables.length, type, x: res.x, z: res.z, yaw, hp: d.hp, maxHp: d.hp, radius: d.radius, height: d.height, pieces: d.pieces, ...(type === 'sign' ? { village: true } : {}) });
+  };
+  addBk('marketStall', 13.4, 6.0, -0.4); addBk('marketStall', -13.4, -6.0, 2.7); addBk('marketStall', -6.0, 13.4, 1.9); addBk('marketStall', 6.0, -13.4, 1.2);
+  for (const [bx, bz] of [[12.5, 2.8], [12.9, 3.9], [-12.5, -2.8], [2.8, -12.5], [-2.8, 12.5], [15.2, 22.6], [-15.2, -22.6], [41.5, 26.5], [-41.5, 26.5], [41.5, -26.5], [-41.5, -26.5], [53.0, 56.0], [-53.0, 56.0], [86.5, 72.5], [-86.5, -72.5]]) addBk('barrel', bx, bz, rng() * 3);
+  for (const [bx, bz] of [[9.8, 9.8], [-9.8, 9.8], [-9.8, -9.8], [9.8, -9.8], [36.0, 28.5], [-36.0, 28.5], [36.0, -28.5], [-36.0, -28.5], [57.0, -42.0], [-57.0, -42.0]]) addBk('haybale', bx, bz, rng() * 3);
+  for (const [bx, bz] of [[26.5, 30.5], [-26.5, -30.5], [55.0, 29.5], [-55.0, 29.5], [36.5, 68.5], [-36.5, 68.5], [68.0, 62.5], [-68.0, 62.5]]) addBk('crateTower', bx, bz, rng() * 3);
+  addBk('sign', 7.2, 19.5, 0.2); addBk('sign', -7.2, -19.5, 3.3); addBk('sign', 19.5, -7.2, 1.7); addBk('sign', -19.5, 7.2, 1.45);
+  // 스폰 후보가 모자라면 광장·대로 위에 격자로 보충
+  for (let k = 0; spawns.length < 90 && k < 240; k++) {
+    const a = k * 2.399963, rr = 4 + (k % 30) * 0.85;
+    tryPt(Math.cos(a) * rr, Math.sin(a) * rr + 0.5, spawns);
+  }
+  return {
+    id: 'medieval_village', half: HX, halfX: HX, halfZ: HZ, obstacles, waypoints, spawns,
+    playerStart: { x: 0, z: 13.2 },
+    trees, lamps: [], benches: [], bins: [], flowerBeds: [], gazebo: null, arch: null, breakables, hazards: [],
+    cityBuildings: [], cityLamps: [], signals: [], citySpawns: [], cityWaypoints: [],
+    pens: [], gates: [], guardSpawns: [], guardWaypoints: [], dinoHomes: [],
+    houses, towers, stalls, carts, torches, flags, well, plazaR: PLAZA, roadHalf: ROAD,
+  };
+}
+
 const cache = new Map();
 export function getLayout(stageId) {
   const id = STAGES[stageId] ? stageId : 'park';
   if (cache.has(id)) return cache.get(id);
-  const L = id === 'park' ? buildPark() : id === 'city' ? buildCity() : id === 'giant_house' ? scaleGiantLayout(buildGiantHouse(), 3.4) : id === 'undertale' ? buildUndertale() : buildArenaLike(id);
+  const L = id === 'park' ? buildPark() : id === 'city' ? buildCity() : id === 'giant_house' ? scaleGiantLayout(buildGiantHouse(), 3.4) : id === 'undertale' ? buildUndertale() : id === 'medieval_village' ? buildMedievalVillage() : buildArenaLike(id);
   cache.set(id, L);
   return L;
 }

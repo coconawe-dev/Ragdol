@@ -243,6 +243,74 @@ export const WEAPONS = [
     id: 'hero_pill', emoji: '💊', name: '히어로 알약', short: '히어로', price: 0, kind: 'hero', cooldown: 0.8, cat: 'special',
     desc: '먹으면 히어로 변신! 붉은/황금 망토·오라와 함께 이동·점프가 빨라지고 전용 스킬 6종(강력 펀치·공중 콤보·날기·눈 레이저·연속 펀치·진심 펀치)이 열립니다 · 해제 버튼이나 같은 칸을 다시 누르면 일반 복귀',
   },
+  // ── v16: ⚔️🏰 중세시대 무기 11종 (중세시대 검 · 대검 · 전투 해머 · 카람빗 · 발리송 · X칼리버 · 새총 · 활 · 석궁 · 네일건 · 리볼버) ──
+  {
+    id: 'medieval_sword', emoji: '🗡️', name: '중세시대 검', short: '중세검', price: 120, kind: 'instant', cooldown: 0.34, cat: 'melee',
+    damage: 28, impulse: 16, up: 5.0, radius: 0.7, shake: 0.34, hitstop: 0.045, fov: 1.3, swing: 0.26, contact: 0.09,
+    range: 2.95, cone: 0.95, maxTargets: 3, slash: true,
+    desc: '중세 기사가 드는 표준 롱소드! 크로스가드와 강철 칼날의 묵직하고 깔끔한 베기 · 저렴한 첫 중세 무기',
+  },
+  {
+    id: 'greatsword', emoji: '⚔️', name: '대검', short: '대검', price: 480, kind: 'instant', cooldown: 0.78, cat: 'melee',
+    damage: 58, impulse: 38, up: 14, radius: 0.8, shake: 0.82, hitstop: 0.09, fov: 2.6, swing: 0.5, contact: 0.21,
+    range: 3.5, cone: 1.15, maxTargets: 4, slash: true, topple: true,
+    desc: '크고 묵직한 양손 대검! 넓은 수평·사선 베기로 여러 더미를 한 번에 날려 보낸다',
+  },
+  {
+    id: 'warhammer', emoji: '⚒️', name: '전투 해머', short: '전투해머', price: 700, kind: 'instant', cooldown: 0.86, cat: 'melee',
+    damage: 88, impulse: 52, up: 18, radius: 0.8, shake: 1.0, hitstop: 0.1, fov: 3.0, swing: 0.46, contact: 0.22,
+    range: 3.1, cone: 0.95, maxTargets: 3, topple: true, dismember: true,
+    desc: '양손으로 치켜들어 내려찍는 묵직한 전투 해머(워해머)! 강한 넉백·골절·파괴력 (기본 나무 망치와는 별개의 중세 강철 해머)',
+  },
+  {
+    id: 'karambit', emoji: '🔪', name: '카람빗', short: '카람빗', price: 260, kind: 'instant', cooldown: 0.17, cat: 'melee',
+    damage: 16, impulse: 8, up: 2.4, radius: 0.55, shake: 0.16, hitstop: 0.02, fov: 0.6, swing: 0.14, contact: 0.04,
+    range: 2.2, cone: 0.9, maxTargets: 2, slash: true,
+    desc: '휘어진 역수(리버스 그립) 전술 나이프! 손가락 링을 끼고 빠르게 연속 베기 · 짧지만 아주 빠른 공격',
+  },
+  {
+    id: 'balisong', emoji: '🦋', name: '발리송', short: '발리송', price: 300, kind: 'instant', cooldown: 0.19, cat: 'melee',
+    damage: 17, impulse: 9, up: 2.6, radius: 0.55, shake: 0.18, hitstop: 0.022, fov: 0.7, swing: 0.15, contact: 0.045,
+    range: 2.35, cone: 0.9, maxTargets: 2, slash: true,
+    desc: '나비칼(버터플라이 나이프)! 휘두를 때마다 손잡이 두 짝이 팔랑 돌며 플립 연출 · 가볍고 빠른 베기',
+  },
+  {
+    id: 'excalibur', emoji: '✨', name: 'X칼리버', short: 'X칼리버', price: 940, kind: 'instant', cooldown: 0.52, cat: 'melee',
+    damage: 52, impulse: 30, up: 10, radius: 0.75, shake: 0.7, hitstop: 0.075, fov: 2.4, swing: 0.36, contact: 0.14,
+    range: 3.3, cone: 1.0, maxTargets: 4, slash: true, dismember: true, light: true, glow: 0xffd45a,
+    waveDamage: 26, waveRange: 16, waveImpulse: 18, waveUp: 5,
+    desc: '황금빛 성검 X칼리버! 빛나는 칼날 오라와 함께 강력한 베기 + 앞으로 날아가는 황금 검기(충격파)를 발사한다',
+  },
+  {
+    id: 'slingshot', emoji: '🪨', name: '새총', short: '새총', price: 180, kind: 'projectile', cooldown: 0.34, cat: 'gun',
+    proj: 'pebble', damage: 15, impulse: 8, up: 1.6, radius: 0.25, shake: 0.16, hitstop: 0.02, fov: 0.6,
+    speed: 46, gravity: 9, life: 1.6, spread: 0.02, range: 30,
+    desc: 'Y자 나무 새총! 고무줄을 탄성 있게 튕겨 빠른 자갈·쇠구슬을 연달아 날린다',
+  },
+  {
+    id: 'bow', emoji: '🏹', name: '활', short: '활', price: 360, kind: 'projectile', cooldown: 0.72, cat: 'gun',
+    proj: 'arrow', damage: 46, impulse: 20, up: 4.5, radius: 0.35, shake: 0.3, hitstop: 0.04, fov: 1.4,
+    speed: 62, gravity: 5.5, life: 2.2, spread: 0.008, range: 60, stick: true,
+    desc: '목재 곡궁! 시위를 당겨 화살을 중·원거리로 쏘아 보낸다 · 날아가는 화살이 더미에 꽂힌다',
+  },
+  {
+    id: 'crossbow', emoji: '🎯', name: '석궁', short: '석궁', price: 560, kind: 'projectile', cooldown: 0.9, cat: 'gun',
+    proj: 'bolt', damage: 82, impulse: 32, up: 8, radius: 0.4, shake: 0.55, hitstop: 0.055, fov: 2.2,
+    speed: 92, gravity: 2.2, life: 1.5, spread: 0, range: 90, pierce: 2, stick: true,
+    desc: '기계식 볼트 석궁! 빠르고 묵직한 단발 볼트가 일직선 위 여러 더미를 관통한다',
+  },
+  {
+    id: 'nailgun', emoji: '📌', name: '네일건', short: '네일건', price: 520, kind: 'projectile', cooldown: 0.075, cat: 'gun',
+    proj: 'nail', damage: 7.5, impulse: 2.6, up: 0.6, radius: 0.22, shake: 0.06, hitstop: 0.008, fov: 0.3,
+    speed: 86, gravity: 1.0, life: 0.75, spread: 0.03, range: 34, auto: true,
+    desc: '공업용 타정기(못총)! 누르고 있으면 경쾌한 기계음과 함께 작은 금속 못을 빠르게 연사한다',
+  },
+  {
+    id: 'revolver', emoji: '🔫', name: '리볼버', short: '리볼버', price: 600, kind: 'instant', cooldown: 0.52, cat: 'gun',
+    damage: 64, impulse: 26, up: 6.5, radius: 0.42, shake: 0.72, hitstop: 0.065, fov: 2.8, swing: 0.26, contact: 0.015,
+    range: 46, hitscan: true, spread: 0.006, adsSpread: 0.001, ads: { fov: 50 }, adsKick: 0.06, kick: 0.05,
+    desc: '6연발 클래식 리볼버! 묵직한 단발 총성·높은 데미지 · 쏠 때마다 시선이 위로 크게 튀어 오르는 상향 반동',
+  },
 ];
 export const WEAPON_CATS = [
   { id: 'melee', label: '🥊 근접 · 도구' },
@@ -264,7 +332,8 @@ export function isDroppableWeapon(id) { return !!(WEAPON_BY_ID[id] && id !== 'pu
 // v9.1: 더미가 주워 들었을 때 근접 무기로 휘둘러 칠 수 있는지 (총기·폭발물이 아닌 무기)
 export function isMeleeWeapon(id) { const w = WEAPON_BY_ID[id]; return !!(w && w.cat === 'melee' && id !== 'punch' && id !== 'grab'); }
 // v9: 더미가 겁에 질려 도망가는 무기 — 총기·칼·도끼·전기톱·광선검 등 위협적인 무기
-export const SCARY_WEAPONS = ['gun', 'ar', 'railgun', 'sniper', 'smg', 'minigun', 'glauncher', 'rocket', 'plasma', 'katana', 'chainsaw', 'axe', 'lightsaber', 'shuriken', 'mace', 'taser', 'flame', 'bazooka'];
+export const SCARY_WEAPONS = ['gun', 'ar', 'railgun', 'sniper', 'smg', 'minigun', 'glauncher', 'rocket', 'plasma', 'katana', 'chainsaw', 'axe', 'lightsaber', 'shuriken', 'mace', 'taser', 'flame', 'bazooka',
+  'greatsword', 'warhammer', 'excalibur', 'medieval_sword', 'karambit', 'balisong', 'slingshot', 'bow', 'crossbow', 'nailgun', 'revolver'];
 export const SCARY_SET = new Set(SCARY_WEAPONS);
 export function isScaryWeapon(id) { return SCARY_SET.has(id); }
 
@@ -307,6 +376,53 @@ export const STAGES = {
     bounce: 0.3, friction: 0.46, sky: 0xffb45e, fog: 0xffb060, dummyCount: 0, utStage: true, noWanted: true, open: true,
     desc: '심판의 복도(Last Corridor) — 따뜻한 황금빛 스테인드글라스 창문 · 체커보드 대리석 바닥 · 양쪽 금빛 기둥 · 은은한 황금 먼지 · 일반 더미 0마리(경찰 출동 없음) · 12종 언더테일 캐릭터를 버튼으로 소환해 스킬을 감상! (110m × 80m)',
   },
+  // ── v16: ⚔️🏰 중세시대 마을 — 자갈길 광장·목조/석조 중세 집·성문/망루/돌담·우물·시장 천막의 독립 맵 ──
+  //   더미는 중세시대 갑옷 + 롱소드를 들고 · 10% 확률로 말을 탄 기마병 · 경찰/지명수배 출동 없음
+  //   플레이어가 무기를 들면 도망가지 않고 추격해 칼을 휘두른다 (무장하지 않으면 평소처럼 배회, 맞으면 반격)
+  medieval_village: {
+    id: 'medieval_village', name: '중세시대 마을', emoji: '🏰', gravity: 18, halfX: 100, halfZ: 100, height: 36,
+    bounce: 0.3, friction: 0.46, sky: 0x9fd4f5, fog: 0xd9e6f2, dummyCount: 40, noWanted: true, medieval: true, open: true,
+    desc: '자갈길 광장·목조/석조 중세 집·성문과 망루·돌담·중앙 우물·시장 천막·수레·술통의 독립 중세 마을 (200m × 200m) · 중세 갑옷과 칼을 든 더미 40마리(10% 확률로 말을 탄 기마병) · 경찰 출동 없음 · 플레이어가 무기를 들면 도망가지 않고 쫓아와 칼로 공격!',
+  },
+};
+// ── v16: ⚔️ 중세시대 마을 — 갑옷 · 기사 검 · 기마병 · 전투 AI 상수 ──────────────
+// armor: 3D 갑옷 색 바리에이션(철기/청동/흑철/은빛 + 타바드·깃 색)
+export const MEDIEVAL_ARMOR = [
+  { id: 'steel', name: '강철 기사', metal: 0xc3ccd8, trim: 0xd9b04a, cloth: 0xa81f24, plume: 0xd92b2b, leather: 0x5a3a22, dark: 0x3a3f48 },
+  { id: 'bronze', name: '청동 기사', metal: 0xc28a4c, trim: 0xf0d060, cloth: 0x1f4fa8, plume: 0x2f6fe0, leather: 0x5a3a22, dark: 0x4a3a26 },
+  { id: 'iron', name: '흑철 기사', metal: 0x565c66, trim: 0xc9a038, cloth: 0x26262c, plume: 0xe0b23a, leather: 0x2e2620, dark: 0x20242a },
+  { id: 'silver', name: '은빛 기사', metal: 0xe2e7ee, trim: 0x8fb06a, cloth: 0x2f6b2f, plume: 0x49a04a, leather: 0x4a3524, dark: 0x3c4448 },
+];
+// 말 털색 바리에이션(갈색 · 백마 · 흑마 · 밤색)
+export const HORSE_COLORS = [
+  { id: 'brown', name: '갈색', coat: 0x7a4a26, mane: 0x2a1b10, hoof: 0x2a2622, saddle: 0x6b3f22, cloth: 0xa81f24 },
+  { id: 'white', name: '백마', coat: 0xe8e2d6, mane: 0xb9b2a6, hoof: 0x4a4640, saddle: 0x4a3524, cloth: 0x1f4fa8 },
+  { id: 'black', name: '흑마', coat: 0x24242a, mane: 0x121216, hoof: 0x16161a, saddle: 0x2a2a30, cloth: 0xc9a038 },
+  { id: 'bay', name: '밤색', coat: 0x9a5a2c, mane: 0x1a120c, hoof: 0x2a2622, saddle: 0x3c2a1a, cloth: 0x2f6b2f },
+];
+export const MEDIEVAL = {
+  mountChance: 0.1,          // v16 추가 요청: 10% 확률로 말을 탄 기마병 더미
+  footHpMul: 1.0,            // 보병 기사 HP 배율 (기본 더미 HP 그대로)
+  mountedHpMul: 1.5,         // 기마병은 말과 함께 더 튼튼하게 (HP ×1.5)
+  footSpeed: 4.7,            // 추격 달리기 속도 (일반 도망 더미와 같음 · 스태미나 7초 제한)
+  mountedSpeed: 6.6,         // 말을 탄 돌진 추격 속도 (보병보다 빠름 · 스태미나 7초 제한)
+  mountedWalk: 2.2,          // 기마 순찰 속보
+  rideY: 1.72,               // 기마 자세 골반 높이(안장 위 · 말 등 높이와 맞춤)
+  patrolWalk: 1.55,          // 보병 순찰 걷기
+  aggroTime: 6.0,            // 맞아서 반격 상태 유지 시간(초)
+  hitGrace: 0.32,            // 플레이어가 여러 기사에게 둘러싸여도 초당 피해가 과하지 않게 하는 전역 피격 간격(초)
+  sword: {
+    dur: 0.55,               // 칼 휘두르기 모션 길이(초)
+    hitAt: 0.24,             // 타격 판정 시점(초)
+    cooldownMin: 1.15, cooldownMax: 1.55,   // 보병 휘두르기 후 쿨타임
+    mountedCdMin: 1.3, mountedCdMax: 1.7,   // 기마병 쿨타임
+    range: 2.05, mountedRange: 2.55,        // 공격 사거리
+    arc: 0.75,                              // 정면 부채꼴 반각(rad) cos 기준
+    damage: 8, mountedDamage: 11,           // 1회 피해(플레이어 HP 100 기준)
+    knock: 3.4, mountedKnock: 5.2,          // 약한 넉백(플레이어 속도에 더함)
+    up: 0.0, mountedUp: 1.6,
+  },
+  introDelay: 0.0,           // 스폰 직후 바로 반응
 };
 // v11: 거인 소환 — 엄청 큰 더미 (최대 동시 3마리) — ×20 (약 36m, 약 7.2m의 5배)
 export const GIANT = { max: 3, scale: 20.0, hp: 900, speedMul: 0.5, damageTaken: 0.32, knockbackResist: 0.14 };
@@ -452,7 +568,7 @@ export const UT_PHASE = {
 export const STAGE_IDS = Object.keys(STAGES);
 export const DEFAULT_STAGE = 'park';
 // v9: 맵별 독립 구성 — 공원(+쥬라기) · 도시 · 거인의 집은 서로 연결되지 않고 맵 선택/순간이동으로만 이동한다
-export const TELEPORT_ONLY_STAGES = ['city', 'giant_house', 'undertale'];
+export const TELEPORT_ONLY_STAGES = ['city', 'giant_house', 'undertale', 'medieval_village'];
 export const CITY_HALF = 150;
 export const PARK_PROPER_HALF = 175;
 
@@ -579,6 +695,8 @@ export const SAY_LINES = {
   brawl: ['한판 붙자!', '죽어라!', '맞아라!', '덤벼!'],
   // v15: 7초 달리고 지친 더미의 가쁜 숨
   pant: ['헉…', '헉헉…', '허억…', '숨… 차…', '헉헉…'],
+  // v16: 중세시대 마을 기사 더미의 외침
+  knight: ['돌격!!', '받아라!', '적이다!!', '가자!!', '토벌하라!', '칼을 들어라!'],
 };
 
 // ── 콤보 / 코인 경제 ─────────────────────────────────────────

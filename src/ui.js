@@ -4,7 +4,7 @@ import {
   PART_ORDER, PART_LABEL, PART_STATE_LABEL, comboMult, SLOT_COUNT, isRangedWeapon, isGunWeapon, isDroppableWeapon,
   PLAYER_SKIN_PARTS, PLAYER_SKIN_PALETTE, HAT_STYLES, defaultPlayerSkin, sanitizePlayerSkin,
   HERO_SKILL_BY_ID, UT_CHARS, UT_IDS, UT_BY_ID, UT,
-} from './config.js?v=15';
+} from './config.js?v=16';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -855,7 +855,7 @@ export class UI {
         const st = STAGES[id];
         const active = save.stage === id;
         const grav = st.gravity === 18 ? '표준' : '저중력 ×0.3';
-        const pop = st.utStage ? '언더테일 캐릭터 12종 소환' : `더미 ${st.dummyCount}마리`;
+        const pop = st.utStage ? '언더테일 캐릭터 12종 소환' : st.medieval ? `더미 ${st.dummyCount}마리 · 10% 기마병 · 경찰 없음` : `더미 ${st.dummyCount}마리`;
         return `<div class="card owned ${active ? 'active' : ''} stage-card">
           <div class="card-emoji">${st.emoji}</div>
           <div class="card-main"><div class="card-name">${esc(st.name)} <small>${st.halfX * 2}m × ${st.halfZ * 2}m · 중력 ${grav} · ${pop}</small></div><div class="card-desc">${esc(st.desc)}</div></div>

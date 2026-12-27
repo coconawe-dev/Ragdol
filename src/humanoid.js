@@ -181,6 +181,67 @@ export function writeHumanPose(rd, o = {}) {
   applyNodes(rd, L, x, y, z, yaw);
 }
 
+// ── 🐎 v16: 말 타기(기마) 자세 — 안장 위에 앉아 다리를 벌리고 왼손은 고삐, 오른손은 칼 ──────
+// o = { x, y(바닥 기준 0), z, yaw, phase, time, walk(0..1), run(0..1), seatY(골반 월드 높이), armR({swing,spread,bend}), headUp, flinch, flinchBack, jolt }
+export function writeRidePose(rd, o = {}) {
+  const x = o.x || 0, y = o.y || 0, z = o.z || 0, yaw = o.yaw || 0;
+  const phase = o.phase || 0, time = o.time || 0;
+  const walk = clamp01(o.walk || 0), run = clamp01(o.run || 0);
+  const seatY = o.seatY ?? 1.72;
+  const flinch = clamp01(o.flinch || 0), flBack = o.flinchBack ?? 1;
+  const jt = clamp01(o.jolt ? o.jolt.t : 0);
+  const jAmt = o.jolt ? clamp01(o.jolt.amt ?? 1) * clamp01(jt * 1.25) : 0;
+  const jF = o.jolt ? (o.jolt.f || 0) : 0, jS = o.jolt ? (o.jolt.s || 0) : 0;
+  const jE = 1 - jt;
+  const jOsc = Math.cos(jE * Math.PI * 4.4) * Math.exp(-3.1 * jE);
+  const jOscS = Math.cos(jE * Math.PI * 4.8 + 0.9) * Math.exp(-3.4 * jE);
+  const jLean = -jAmt * jF * jOsc * 0.34;
+  const lean = 0.1 + walk * (0.04 + run * 0.14) + (o.leanAdd || 0) - flinch * 0.24 * flBack + jLean;
+  const bob = Math.sin(phase * 2) * 0.04 * walk * (0.5 + run) + Math.sin(time * 1.7) * 0.006;
+  const pelvis = [Math.sin(phase) * 0.02 * walk, seatY + bob, 0];
+  const chest = [pelvis[0] * 0.6 + jAmt * jS * jOscS * 0.08, pelvis[1] + 0.39 * Math.cos(lean), 0.39 * Math.sin(lean)];
+  const neckA = lean * 0.62;
+  const neck = [chest[0], chest[1] + 0.175 * Math.cos(neckA), chest[2] + 0.175 * Math.sin(neckA)];
+  const headTilt = (o.headUp || 0) * 1.15;
+  const headA = Math.max(lean - 0.9, Math.min(lean + 0.35, lean * 0.4 - headTilt));
+  const head = [neck[0], neck[1] + 0.185 * Math.cos(headA), neck[2] + 0.185 * Math.sin(headA) + 0.02];
+  // 다리: 골반에서 바깥으로 벌려 말 몸통(반폭 0.4)을 감싸고 무릎을 굽혀 등자 쪽 발
+  const leg = (side) => {
+    const geo = -side;
+    const hip = [pelvis[0] + geo * 0.145, pelvis[1] - 0.035, pelvis[2]];
+    const kick = Math.sin(phase + (side > 0 ? Math.PI : 0)) * 0.012 * walk;
+    const knee = [pelvis[0] + geo * 0.43, pelvis[1] - 0.3 + kick, pelvis[2] + 0.16];
+    const foot = [pelvis[0] + geo * 0.46, pelvis[1] - 0.71 + kick * 1.4, pelvis[2] + 0.02];
+    return { hip, knee, foot };
+  };
+  const arm = (side) => {
+    const geo = -side; // 오른팔 = -X
+    const sh = [chest[0] + geo * 0.31, chest[1] + 0.06, chest[2] + 0.01];
+    let swing, spread, bend;
+    if (side > 0) {
+      const a = o.armR;
+      if (a && typeof a === 'object') { swing = a.swing; spread = a.spread; bend = a.bend; }
+      else { swing = 0.82 + Math.sin(phase + 0.5) * 0.05 * walk; spread = 0.3; bend = 0.86; }
+    } else {
+      swing = 1.02 + Math.sin(phase) * 0.04 * walk; spread = 0.14; bend = 0.62; // 고삐를 쥔 앞팔
+    }
+    const ed = limbDir(swing, spread, geo);
+    const elbow = [sh[0] + ed[0] * 0.33, sh[1] + ed[1] * 0.33, sh[2] + ed[2] * 0.33];
+    const hd = limbDir(swing + bend, spread * 0.5, geo);
+    const hand = [elbow[0] + hd[0] * 0.3, elbow[1] + hd[1] * 0.3, elbow[2] + hd[2] * 0.3];
+    return { sh, elbow, hand };
+  };
+  const lL = leg(-1), lR = leg(1), aL = arm(-1), aR = arm(1);
+  const L = {
+    pelvis, chest, neck, head,
+    shoulderL: aL.sh, elbowL: aL.elbow, handL: aL.hand,
+    shoulderR: aR.sh, elbowR: aR.elbow, handR: aR.hand,
+    hipL: lL.hip, kneeL: lL.knee, footL: lL.foot,
+    hipR: lR.hip, kneeR: lR.knee, footR: lR.foot,
+  };
+  applyNodes(rd, L, x, y, z, yaw);
+}
+
 // ── 무릎 굽혀 치료하기 (의사·구급요원) ───────────────────────
 // o = { x, y, z, yaw, time, work(0..1: 팔을 앞뒤로 움직이는 치료 동작) }
 export function writeKneelPose(rd, o = {}) {

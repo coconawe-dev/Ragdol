@@ -6,16 +6,18 @@ import {
   equipWeapon, unequipWeapon, isRangedWeapon, SLOT_COUNT, CAMERA_PITCH, DINO_SPECIES,
   isGunWeapon, isScaryWeapon, isDroppableWeapon, GIANT, PET_DEFS, sanitizePlayerSkin, defaultPlayerSkin,
   HERO, HERO_SKILL_BY_ID, HERO_SKILL_IDS, UT_CHARS, UT_BY_ID, UT_IDS, UT,
-} from './config.js?v=15';
-import { Sandbox, AGENT_NET_KINDS, WANTED_CULPRIT_KINDS, packAgentsSnapshot, packHelisSnapshot, packWantedSnapshot, packUtSnapshot } from './combat.js?v=15';
-import { Ragdoll, clamp, lerp } from './physics.js?v=15';
-import { AudioEngine } from './audio.js?v=15';
-import { Vfx, makeLightningPoints } from './effects.js?v=15';
-import { DummyView, ViewModel, HandTool, LionView, DinoView, HeliView, PetView, HeroFx, applyHeroLook, buildSingleToolModel, setDinoHp } from './models.js?v=15';
-import { buildStage, buildStageEnvironment } from './stages.js?v=15';
-import { UtCharView, UtSkillFx } from './undertale.js?v=15';
-import { writeHumanPose, lerpAngle } from './humanoid.js?v=15';
-import { Party, normalizeRoomCode, isValidRoomCode } from './party.js?v=15';
+  MEDIEVAL, MEDIEVAL_ARMOR, HORSE_COLORS,
+} from './config.js?v=16';
+import { Sandbox, AGENT_NET_KINDS, WANTED_CULPRIT_KINDS, packAgentsSnapshot, packHelisSnapshot, packWantedSnapshot, packUtSnapshot } from './combat.js?v=16';
+import { Ragdoll, clamp, lerp } from './physics.js?v=16';
+import { AudioEngine } from './audio.js?v=16';
+import { Vfx, makeLightningPoints } from './effects.js?v=16';
+import { DummyView, ViewModel, HandTool, LionView, DinoView, HeliView, PetView, HeroFx, applyHeroLook, buildSingleToolModel, setDinoHp } from './models.js?v=16';
+import { buildStage, buildStageEnvironment } from './stages.js?v=16';
+import { UtCharView, UtSkillFx } from './undertale.js?v=16';
+import { writeHumanPose, lerpAngle } from './humanoid.js?v=16';
+import { Party, normalizeRoomCode, isValidRoomCode } from './party.js?v=16';
+import { setDummyArmor, SwordView, HorseView } from './medieval.js?v=16';
 
 const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3();
 const _camEuler = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -27,6 +29,8 @@ const PET_NET_ANIMS = ['idle', 'walk', 'run', 'eat', 'dead'];
 const GIANT_NET_SKINS = ['crash', 'wood', 'gold', 'robot']; // 거인 외형(스냅샷에 함께 실어 양쪽 화면 색을 맞춘다)
 const _r1 = (v) => Math.round((+v || 0) * 10) / 10;
 const _r2 = (v) => Math.round((+v || 0) * 100) / 100;
+const _zAxis = new THREE.Vector3(0, 0, 1);
+const _dirTmp = new THREE.Vector3();
 
 const SKIN_FX = {
   crash: { palette: [1, 0.82, 0.38], debrisColors: [0xffc233, 0x2d3142, 0xff6b35, 0xf2e3c6] },
@@ -41,6 +45,9 @@ const BREAK_COLORS = {
   sign: [0xf3e3b8, 0x8a5a34, 0x7a4f28, 0xd9c9a4],
   bench: [0x9c6b3d, 0x3f3a35, 0x6b4425, 0xb07a45],
   fence: [0xf1ece0, 0xd9d2c2, 0xa9743f],
+  barrel: [0x8a5a34, 0x6b4425, 0x3a3f48, 0xa9743f],
+  haybale: [0xd9b85a, 0xc9a64a, 0x8a6b30, 0x6b4a2a],
+  marketStall: [0xb3282e, 0xf1e6c8, 0xa9743f, 0x6b4425],
 };
 
 export class Game {
@@ -167,6 +174,8 @@ export class Game {
     this.utFx = new UtSkillFx(this.scene); this.utFx.setVfx(this.vfx); // v13: 언더테일 소환·스킬 VFX 매니저
     // v9: 바닥에 버린 총 뷰 · 총을 든 더미의 손 무기 뷰
     this.droppedViews = new Map(); this.dummyGunViews = new Map();
+    // v16: 중세시대 마을 기사 — 손에 든 롱소드 뷰 · 말을 탄 기마병의 말 뷰
+    this.knightSwords = new Map(); this.knightHorses = new Map();
 
     this.applyStage(this.sandbox.stage.id);
     this.faceAnimT = 0;
@@ -294,6 +303,7 @@ export class Game {
   syncStageExtras() {
     for (const v of this.petViews.values()) v.dispose();
     this.petViews.clear();
+    this._clearKnightViews();
     // v13: 언더테일 캐릭터 뷰·스킬 이펙트 정리 (스테이지 전환·리셋)
     for (const v of this.utViews.values()) { try { v.dispose(); } catch { /* ignore */ } }
     this.utViews.clear();
@@ -326,7 +336,54 @@ export class Game {
     this.keyViews.set(k.id, g);
   }
 
+  _clearKnightViews() {
+    for (const s of this.knightSwords.values()) { try { s.dispose(); } catch { /* ignore */ } }
+    this.knightSwords.clear();
+    for (const h of this.knightHorses.values()) { try { h.dispose(); } catch { /* ignore */ } }
+    this.knightHorses.clear();
+  }
+  // v16: 중세시대 마을 — 더미 갑옷·손에 든 기사 검·말(기마병) 뷰를 시뮬레이션 상태에 맞춘다
+  updateKnightViews(realDt) {
+    const sb = this.sandbox;
+    const dummies = sb.dummies || [];
+    // 제거된 더미의 검·말 정리
+    if (this.knightSwords.size) {
+      const live = new Set(); for (const d of dummies) if (d.medieval) live.add(d.id);
+      for (const [id, sw] of this.knightSwords) if (!live.has(id)) { sw.dispose(); this.knightSwords.delete(id); }
+      for (const [id, hs] of this.knightHorses) if (!live.has(id)) { hs.dispose(); this.knightHorses.delete(id); }
+    }
+    const life = sb._medHostile ? sb : null; void life;
+    for (const dm of dummies) {
+      if (!dm.medieval) continue;
+      const view = this.dummyViews.get(dm.id);
+      if (view) setDummyArmor(view, dm.armorIdx);
+      const hn = dm.rd.node('handR');
+      const S = MEDIEVAL.sword;
+      let sw = this.knightSwords.get(dm.id);
+      if (!sw) { sw = new SwordView(this.scene); this.knightSwords.set(dm.id, sw); }
+      const swVis = dm.alive && dm.rd.state === 'kin';
+      if (swVis) {
+        const fx = Math.sin(dm.ai.facing), fz = Math.cos(dm.ai.facing);
+        let pitch = 0.92 + Math.sin(sb.time * 2.2 + dm.id * 1.7) * 0.06, roll = 0;
+        if (dm.attackAnim > 0.015) {
+          const k = clamp(1 - dm.attackAnim / S.dur, 0, 1);
+          pitch = k < 0.4 ? 0.92 + (k / 0.4) * 1.14 : 2.06 - ((k - 0.4) / 0.6) * 2.78;
+          roll = k < 0.4 ? 0 : -((k - 0.4) / 0.6) * 0.55;
+        } else if (dm.ai.state === 'knightChase') pitch = 1.02 + Math.sin(sb.time * 9 + dm.id) * 0.05;
+        sw.update(realDt, { vis: true, x: hn.x + fx * 0.05, y: hn.y + 0.02, z: hn.z + fz * 0.05, facing: dm.ai.facing, pitch, roll });
+      } else sw.update(realDt, { vis: false });
+      // 말 — 살아 있을 땐 타고 있을 때만(기승 중), KO 시엔 낙마하며 옆으로 쓰러진다
+      let hs = this.knightHorses.get(dm.id);
+      const horseVis = !!dm.mounted && (dm.alive ? dm.rd.state === 'kin' : true);
+      if (horseVis) {
+        if (!hs) { hs = new HorseView(this.scene, dm.horseColor || 0); this.knightHorses.set(dm.id, hs); }
+        hs.update(realDt, { vis: true, x: dm.ai.x, z: dm.ai.z, yaw: dm.ai.facing, phase: dm.ai.phase || 0, move: dm.ai.moveAmt || 0, run: dm.ai.runAmt || 0, dead: !dm.alive });
+      } else if (hs) hs.update(realDt, { vis: false });
+    }
+  }
+
   updateStageExtras(realDt) {
+    this.updateKnightViews(realDt);
     for (let i = 0; i < this.dinoViews.length; i++) {
       const dn = this.sandbox.dinos[i];
       if (dn) { this.dinoViews[i].update(realDt, dn); setDinoHp(this.dinoViews[i], dn.hp, dn.maxHp, dn.alive); }
@@ -1727,24 +1784,29 @@ export class Game {
     const vm = this.handTool, vmf = this.viewModel, au = this.audio, vfx = this.vfx;
     const anim = (type, dur) => { this.playerAnim = { type, t: 0, dur }; };
     switch (w.id) {
-      case 'punch': case 'hammer': case 'bat': case 'katana': case 'chainsaw': case 'axe': case 'lightsaber': case 'mace': {
+      case 'punch': case 'hammer': case 'bat': case 'katana': case 'chainsaw': case 'axe': case 'lightsaber': case 'mace':
+      case 'medieval_sword': case 'greatsword': case 'warhammer': case 'karambit': case 'balisong': case 'excalibur': {
         const type = w.id;
-        const isSlash = type === 'katana' || type === 'lightsaber';
-        const isChop = type === 'hammer' || type === 'axe' || type === 'mace';
-        const animDur = { punch: 0.26, katana: 0.24, lightsaber: 0.28, hammer: 0.42, axe: 0.52, mace: 0.56, bat: 0.34, chainsaw: 0.16 }[type] || 0.32;
-        anim(type === 'lightsaber' ? 'katana' : type === 'axe' || type === 'mace' ? 'hammer' : type, animDur);
-        const trig = type === 'punch' ? 'swing' : isChop ? 'chop' : isSlash ? 'slash' : type === 'chainsaw' ? 'grind' : 'sweep';
+        const isSlash = type === 'katana' || type === 'lightsaber' || type === 'medieval_sword' || type === 'excalibur' || type === 'karambit' || type === 'balisong';
+        const isChop = type === 'hammer' || type === 'axe' || type === 'mace' || type === 'warhammer';
+        const isWide = type === 'bat' || type === 'greatsword';
+        const animDur = { punch: 0.26, katana: 0.24, lightsaber: 0.28, hammer: 0.42, axe: 0.52, mace: 0.56, bat: 0.34, chainsaw: 0.16, medieval_sword: 0.3, greatsword: 0.5, warhammer: 0.52, karambit: 0.16, balisong: 0.18, excalibur: 0.38 }[type] || 0.32;
+        anim(type === 'lightsaber' ? 'katana' : isChop ? 'hammer' : isWide ? 'bat' : isSlash ? 'katana' : type, animDur);
+        const trig = type === 'punch' ? 'swing' : isChop ? 'chop' : type === 'balisong' ? 'flip' : type === 'chainsaw' ? 'grind' : isSlash ? 'slash' : 'sweep';
         vm.trigger(trig); vmf.trigger(trig);
-        const arcColor = type === 'katana' ? 0x9ff6ff : type === 'lightsaber' ? 0x6feaff : type === 'bat' ? 0xffffff : type === 'hammer' ? 0xffd9a0 : type === 'axe' ? 0xffe6c0 : type === 'mace' ? 0xffc48a : type === 'chainsaw' ? 0xffd27a : 0xfff0d0;
+        const arcColor = type === 'katana' ? 0x9ff6ff : type === 'lightsaber' ? 0x6feaff : type === 'bat' ? 0xffffff : type === 'hammer' ? 0xffd9a0 : type === 'axe' ? 0xffe6c0 : type === 'mace' ? 0xffc48a : type === 'chainsaw' ? 0xffd27a : type === 'excalibur' ? 0xffe27a : type === 'greatsword' ? 0xfff2d8 : type === 'medieval_sword' ? 0xe8f2ff : type === 'karambit' || type === 'balisong' ? 0xd8f0ff : 0xfff0d0;
         let spin = 1;
         if (isSlash) { this.slashDir = -(this.slashDir || 1); spin = this.slashDir; }
-        const arcR1 = type === 'punch' ? 1.15 : type === 'chainsaw' ? 1.35 : type === 'hammer' ? 1.75 : type === 'axe' || type === 'mace' ? 2.05 : 2.0;
-        vfx.swingArc({ x: pl.x + fwd.x * 0.55, y: 1.08 + pl.y, z: pl.z + fwd.z * 0.55 }, this.playerFacing + (isSlash || type === 'bat' ? -0.45 : 0), {
-          color: arcColor, r0: type === 'punch' || type === 'chainsaw' ? 0.55 : 0.8, r1: arcR1,
-          dur: isSlash ? 0.16 : type === 'chainsaw' ? 0.12 : 0.2, tilt: isChop ? 0.95 : (type === 'punch' ? 0.35 : 0), spin, peak: isSlash ? 0.95 : 0.7,
+        if (type === 'greatsword' || type === 'warhammer') { this.slashDir = -(this.slashDir || 1); spin = this.slashDir; }
+        const arcR1 = type === 'punch' ? 1.15 : type === 'chainsaw' ? 1.35 : type === 'hammer' || type === 'warhammer' ? 1.85 : type === 'axe' || type === 'mace' ? 2.05 : type === 'greatsword' ? 2.65 : type === 'karambit' ? 1.45 : type === 'balisong' ? 1.5 : type === 'medieval_sword' ? 2.15 : type === 'excalibur' ? 2.3 : 2.0;
+        vfx.swingArc({ x: pl.x + fwd.x * 0.55, y: 1.08 + pl.y, z: pl.z + fwd.z * 0.55 }, this.playerFacing + (isSlash || isWide ? -0.45 : 0), {
+          color: arcColor, r0: type === 'punch' || type === 'chainsaw' ? 0.55 : type === 'karambit' || type === 'balisong' ? 0.55 : 0.8, r1: arcR1,
+          dur: isSlash ? 0.16 : type === 'chainsaw' ? 0.12 : type === 'greatsword' ? 0.24 : 0.2, tilt: isChop ? 0.95 : (type === 'punch' || type === 'greatsword' ? 0.35 : 0), spin, peak: isSlash ? 0.95 : type === 'excalibur' || type === 'greatsword' ? 0.9 : 0.7,
         });
         if (isSlash && this.viewMode === 'first') vmf.playArc(arcColor, 0.18, false);
-        if (type === 'lightsaber') this.audio.saberSwing(); else if (type === 'axe') this.audio.axeSwing(); else if (type === 'mace') this.audio.maceSwing(); else if (type === 'chainsaw') this.audio.chainsawRev(); else au.swing(w.id);
+        if (type === 'lightsaber') this.audio.saberSwing(); else if (type === 'axe') this.audio.axeSwing(); else if (type === 'mace') this.audio.maceSwing(); else if (type === 'warhammer') this.audio.warhammerSwing(); else if (type === 'greatsword') this.audio.greatSwing(); else if (type === 'excalibur') this.audio.excaliburSwing(); else if (type === 'medieval_sword') this.audio.swordSwing(); else if (type === 'karambit' || type === 'balisong') this.audio.knifeSwing(); else if (type === 'chainsaw') this.audio.chainsawRev(); else au.swing(w.id);
+        if (type === 'balisong') this.audio.butterflyFlip();
+        if (type === 'excalibur') { const gr = 0xffd45a; vfx.lightFlash({ x: pl.x + fwd.x * 1.4, y: 1.25 + pl.y, z: pl.z + fwd.z * 1.4 }, { color: gr, intensity: 22, dur: 0.22, distance: 10 }); }
         this.pendingStrikes.push({
           t: w.contact || 0.06, fn: () => {
             let dirH = { x: Math.sin(this.playerFacing), z: Math.cos(this.playerFacing) };
@@ -1777,8 +1839,83 @@ export class Game {
               if (hits.length) vfx.ring({ x: tip.x, y: tip.y, z: tip.z }, { billboard: true, color: type === 'mace' ? 0xffc48a : 0xffe6c0, from: 0.3, to: 1.8, dur: 0.24 });
               if (!hits.length && (aim.kind === 'ground' || aim.kind === 'obstacle' || aim.kind === 'breakable')) this.impactAtAim(aim, type === 'mace' ? 0.8 : 0.6, [0.85, 0.82, 0.78], type === 'mace');
             }
+            if (type === 'warhammer' || type === 'greatsword') {
+              const tip = aim.point ? { x: aim.point.x, y: aim.point.y, z: aim.point.z } : { x: pl.x + dirH.x * 2.3, y: 0.9 + pl.y, z: pl.z + dirH.z * 2.3 };
+              if (hits.length) vfx.ring({ x: tip.x, y: tip.y, z: tip.z }, { billboard: true, color: type === 'warhammer' ? 0xffd9a0 : 0xfff2d8, from: 0.3, to: type === 'greatsword' ? 2.4 : 1.9, dur: 0.24 });
+              if (!hits.length && (aim.kind === 'ground' || aim.kind === 'obstacle' || aim.kind === 'breakable')) this.impactAtAim(aim, type === 'warhammer' ? 0.9 : 0.7, [0.85, 0.82, 0.78], true);
+            }
+            if (type === 'excalibur') {
+              // v16: X칼리버 신성 검기 — 전방 일직선을 관통하는 황금 충격파 (경로 위 모든 더미 타격)
+              const waveW = { id: 'excaliburWave', damage: w.waveDamage ?? 26, impulse: w.waveImpulse ?? 18, up: w.waveUp ?? 5, radius: 0.6, range: w.waveRange ?? 16 };
+              const wdir = { x: dirH.x, z: dirH.z };
+              const wr = this.sandbox.waveStrike({ x: pl.x + dirH.x * 0.4, y: 1.05 + pl.y, z: pl.z + dirH.z * 0.4 }, wdir, waveW);
+              const wEnd = wr.end || { x: pl.x + dirH.x * 12, y: 1.2 + pl.y, z: pl.z + dirH.z * 12 };
+              const wStart = { x: pl.x + dirH.x * 0.5, y: 1.12 + pl.y, z: pl.z + dirH.z * 0.5 };
+              vfx.tracer(wStart, wEnd, 0xffe27a, 0.2, 2.1);
+              vfx.tracer(wStart, wEnd, 0xfff6d0, 0.12, 1.1);
+              vfx.lightFlash(wEnd, { color: 0xffd45a, intensity: wr.hits.length ? 30 : 14, dur: 0.18, distance: 12 });
+              for (const h of wr.hits) vfx.ring(h.point, { billboard: true, color: 0xffe27a, from: 0.25, to: 1.9, dur: 0.3 });
+              vfx.flash({ x: wEnd.x, y: wEnd.y, z: wEnd.z }, { star: true, color: 0xffe9a8, from: 0.25, to: wr.hits.length ? 1.5 : 0.7, dur: 0.14 });
+            }
           },
         });
+        break;
+      }
+      case 'revolver': {
+        // v16: 리볼버 — 묵직한 단발 히트스캔 · 높은 데미지 · 쏠 때마다 시선이 위로 튀는 상향 반동
+        const adsOn = this.adsActive;
+        if (adsOn) { anim('adsRecoil', 0.2); vm.trigger('kickback'); vmf.trigger('kickback'); }
+        else { anim('recoil', 0.3); vm.trigger('recoil'); vmf.trigger('recoil'); }
+        au.revolverShot();
+        const muzzle = this.muzzleWorld(new THREE.Vector3());
+        const dir = this.aimDirFrom(muzzle, aim);
+        const spread = this.adsSpreadFor(w);
+        this._netAct({ k: 'hitscan', tool: w.id, ox: muzzle.x, oy: muzzle.y, oz: muzzle.z, dx: dir.x, dy: dir.y, dz: dir.z, spread });
+        const res = this.sandbox.hitscanShot(muzzle, dir, w, { spread });
+        for (const end of res.tracers) { vfx.tracer(muzzle, end, 0xfff1c8, 0.14, 1.15); }
+        vfx.flash(muzzle, { star: true, color: 0xffe2a0, from: 0.36, to: 1.6, dur: 0.09 });
+        vfx.burst(muzzle, { count: 5, speed: 2.4, spread: 0.5, dir, c0: [0.86, 0.86, 0.88], c1: [0.6, 0.6, 0.64], life: 0.5, size: 0.16, sizeEnd: 0.55, gravity: -0.5, drag: 2.4, alpha: 0.3, pool: 'smoke', jitter: 0.05 });
+        vfx.burst(muzzle, { count: 5, speed: 6.2, spread: 0.5, dir, c0: [1, 0.86, 0.48], c1: [1, 0.45, 0.12], life: 0.22, size: 0.05, sizeEnd: 0.01, gravity: 4, drag: 2.2, pool: 'sparks', jitter: 0.03 });
+        vmf.muzzleFlash(1.35);
+        // 상향 반동 — 조준 여부와 무관하게 시선이 위로 튀어 오른다
+        this.pitchRecoil = Math.min(0.4, this.pitchRecoil + (adsOn ? w.adsKick : (w.kick || 0.05)));
+        if (adsOn) { this.addShake(w.shake * 0.5); this.hitstop = Math.max(this.hitstop, w.hitstop); this.fovKick = Math.max(this.fovKick, w.fov * 0.22); }
+        else { this.addShake(w.shake); this.hitstop = Math.max(this.hitstop, w.hitstop); this.fovKick = Math.max(this.fovKick, w.fov); }
+        if (res.hits.length === 0) { this.impactAtAim(aim, 0.55, [1, 0.85, 0.5], false); if (aim.kind === 'breakable' || aim.kind === 'obstacle' || aim.kind === 'ground') au.bulletHit({ power: 0.4 }); }
+        break;
+      }
+      case 'slingshot': case 'bow': case 'crossbow': case 'nailgun': {
+        // v16: 새총(자갈) · 활(화살) · 석궁(볼트 관통) · 네일건(못 연사) — 전용 투사체
+        if (w.id === 'nailgun') { anim('recoil', 0.07); vm.trigger('recoil'); vmf.trigger('recoil'); au.nailgunShot(); }
+        else if (w.id === 'slingshot') { anim('cast', 0.18); vm.trigger('swing'); vmf.trigger('swing'); au.slingshotShot(); }
+        else if (w.id === 'bow') { anim('cast', 0.26); vm.trigger('cast'); vmf.trigger('cast'); au.bowShot(); }
+        else { anim('recoil', 0.3); vm.trigger('recoil'); vmf.trigger('recoil'); au.crossbowShot(); }
+        const muzzle = this.muzzleWorld(new THREE.Vector3());
+        const target = aim.point.clone();
+        if (aim.dummy) { const n = aim.dummy.rd.nodes[aim.nodeIndex]; target.set(n.x, n.y, n.z); }
+        const stg = this.sandbox.stage;
+        target.x = clamp(target.x, -stg.halfX + 0.3, stg.halfX - 0.3);
+        target.z = clamp(target.z, -stg.halfZ + 0.3, stg.halfZ - 0.3);
+        target.y = clamp(target.y, 0.15, stg.height - 0.5);
+        const dir = target.clone().sub(muzzle).normalize();
+        // 멀티 동기화: 같은 조줄선으로 호스트에서도 피해를 적용한다 (히트스캔 근사)
+        this._netAct({ k: 'hitscan', tool: w.id, ox: muzzle.x, oy: muzzle.y, oz: muzzle.z, dx: dir.x, dy: dir.y, dz: dir.z, spread: 0 });
+        this.launchBolt(w, muzzle, dir);
+        if (w.id === 'nailgun') {
+          if (seq % 3 === 0) vfx.flash(muzzle, { star: true, color: 0xffe2a0, from: 0.06, to: 0.26, dur: 0.03 });
+          vmf.muzzleFlash(0.3, 0.03, 0.45);
+          this.addShake(w.shake); this.fovKick = Math.max(this.fovKick, w.fov); this.hitstop = Math.max(this.hitstop, w.hitstop);
+        } else if (w.id === 'crossbow') {
+          vfx.flash(muzzle, { star: true, color: 0xfff0c0, from: 0.2, to: 0.9, dur: 0.08 });
+          vmf.muzzleFlash(0.85);
+          this.addShake(w.shake); this.fovKick = Math.max(this.fovKick, w.fov); this.hitstop = Math.max(this.hitstop, w.hitstop);
+        } else if (w.id === 'bow') {
+          vfx.burst(muzzle, { count: 4, speed: 2.2, dir, spread: 0.4, c0: [0.9, 0.86, 0.74], c1: [0.7, 0.64, 0.5], life: 0.3, size: 0.08, sizeEnd: 0.24, gravity: -0.4, drag: 2.4, alpha: 0.25, pool: 'smoke', jitter: 0.03 });
+          this.addShake(w.shake * 0.4); this.fovKick = Math.max(this.fovKick, w.fov * 0.4);
+        } else {
+          vfx.flash(muzzle, { star: true, color: 0xfff0c8, from: 0.08, to: 0.34, dur: 0.04 });
+          this.addShake(w.shake * 0.4);
+        }
         break;
       }
       case 'gun': {
@@ -2027,6 +2164,36 @@ export class Game {
   }
 
   // ── 투척/설치물 ─────────────────────────────────────────────
+  // ── v16: 투사체 무기 공용 발사 (화살·볼트·자갈·못) ────────────
+  //   로컬 +Z가 날아가는 방향 (quaternion = fromUnitVectors(+Z, dir))
+  launchBolt(w, muzzle, dir) {
+    const kind = w.proj || 'pebble';
+    const mesh = new THREE.Group();
+    const matW = new THREE.MeshStandardMaterial({ color: 0x8a5a34, roughness: 0.72, metalness: 0.03 });
+    const matS = new THREE.MeshStandardMaterial({ color: 0xd4dbe4, roughness: 0.25, metalness: 0.92, envMapIntensity: 1.3 });
+    if (kind === 'arrow') {
+      const sh = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.72, 6), matW); sh.rotation.x = Math.PI / 2; mesh.add(sh);
+      const hd = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.1, 4), matS); hd.rotation.x = Math.PI / 2; hd.position.z = 0.4; mesh.add(hd);
+      const fMat = new THREE.MeshStandardMaterial({ color: 0xb3282e, roughness: 0.8, side: THREE.DoubleSide });
+      for (const a of [0.5, 2.0, 3.7, 5.2]) { const fl = new THREE.Mesh(new THREE.PlaneGeometry(0.05, 0.12), fMat); fl.position.set(Math.cos(a) * 0.03, Math.sin(a) * 0.03, -0.3); fl.rotation.set(0, Math.PI / 2, a); mesh.add(fl); }
+    } else if (kind === 'bolt') {
+      const sh = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.4, 6), matW); sh.rotation.x = Math.PI / 2; mesh.add(sh);
+      const hd = new THREE.Mesh(new THREE.ConeGeometry(0.036, 0.12, 4), matS); hd.rotation.x = Math.PI / 2; hd.position.z = 0.25; mesh.add(hd);
+      for (const sx of [-1, 1]) { const fin = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.055, 0.1), new THREE.MeshStandardMaterial({ color: 0x2a2a30, roughness: 0.6 })); fin.position.set(sx * 0.025, 0, -0.17); mesh.add(fin); }
+    } else if (kind === 'nail') {
+      const sh = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.16, 5), matS); sh.rotation.x = Math.PI / 2; mesh.add(sh);
+      const hd = new THREE.Mesh(new THREE.ConeGeometry(0.018, 0.045, 4), matS); hd.rotation.x = Math.PI / 2; hd.position.z = 0.1; mesh.add(hd);
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.012, 6), matS); cap.rotation.x = Math.PI / 2; cap.position.z = -0.08; mesh.add(cap);
+    } else {
+      const sh = new THREE.Mesh(new THREE.SphereGeometry(0.062, 8, 6), new THREE.MeshStandardMaterial({ color: 0x8c9096, roughness: 0.85, metalness: 0.1 })); mesh.add(sh);
+    }
+    mesh.position.copy(muzzle);
+    mesh.quaternion.setFromUnitVectors(_zAxis, dir);
+    this.scene.add(mesh);
+    const life = w.life ?? Math.min(2.5, (w.range || 30) / (w.speed || 40));
+    this.projectiles.push({ type: 'bolt', kind, mesh, pos: muzzle.clone(), vel: dir.clone().multiplyScalar(w.speed || 40), life, w, grav: w.gravity ?? 0, pierce: w.pierce ?? 0, hitIds: null, stick: !!w.stick });
+  }
+
   throwShuriken(w, aim) {
     const start = this.muzzleWorld(new THREE.Vector3());
     const target = aim.point.clone();
@@ -2357,6 +2524,59 @@ export class Game {
         }
         if (pr.life <= 0) remove = true;
         if (Math.random() < dt * 50) this.vfx.sparks.spawn({ x: pr.pos.x, y: pr.pos.y, z: pr.pos.z, vx: (Math.random() - 0.5), vy: (Math.random() - 0.5), vz: (Math.random() - 0.5), life: 0.2, s0: 0.08, s1: 0.01, c0: [0.85, 0.92, 1], c1: [0.5, 0.65, 0.9], gravity: 0, drag: 2, pool: 'sparks' });
+      } else if (pr.type === 'bolt') {
+        // v16: 화살·볼트·자갈·못 — 중력 낙하 + 서브스텝 충돌 + 볼트 관통 + 화살/볼트는 더미에 꽂힘
+        pr.life -= dt;
+        const px0 = pr.pos.x, py0 = pr.pos.y, pz0 = pr.pos.z;
+        pr.vel.y -= (pr.grav || 0) * dt;
+        pr.pos.addScaledVector(pr.vel, dt);
+        pr.mesh.position.copy(pr.pos);
+        _dirTmp.copy(pr.vel).normalize(); pr.mesh.quaternion.setFromUnitVectors(_zAxis, _dirTmp);
+        const nSub = Math.min(10, Math.max(3, Math.ceil(Math.hypot(pr.vel.x, pr.vel.y, pr.vel.z) * dt / 0.22)));
+        let hit = null;
+        for (let s = 1; s <= nSub && !hit; s++) {
+          const frac = s / nSub;
+          const sx = px0 + (pr.pos.x - px0) * frac, sy = py0 + (pr.pos.y - py0) * frac, sz = pz0 + (pr.pos.z - pz0) * frac;
+          for (const dm of dummies) {
+            if (!dm.alive && dm.corpseT > 2.5) continue;
+            if (pr.hitIds && pr.hitIds.has(dm.id)) continue;
+            const rd = dm.rd;
+            for (let ni = 0; ni < rd.nodes.length; ni++) {
+              const n = rd.nodes[ni];
+              if (Math.hypot(sx - n.x, sy - n.y, sz - n.z) < n.r + 0.24) { hit = { dm, ni, pt: { x: sx, y: sy, z: sz } }; break; }
+            }
+            if (hit) break;
+          }
+        }
+        if (hit) {
+          const dir = pr.vel.clone().normalize();
+          const dm = hit.dm;
+          if (dm.alive) {
+            this.sandbox.applyHit(dm, { point: hit.pt, dir: { x: dir.x, y: dir.y + 0.05, z: dir.z }, damage: w.damage, impulse: w.impulse, up: w.up || 0, radius: w.radius, source: w.id, fromX: px0 - dir.x * 2, fromZ: pz0 - dir.z * 2 });
+            this.audio.bulletHit({ power: pr.kind === 'bolt' ? 0.62 : pr.kind === 'arrow' ? 0.5 : 0.32, part: dm.rd.nodes[hit.ni].group });
+            this.vfx.impact(hit.pt, dir, { power: 0.65, debris: false, palette: [0.95, 0.92, 0.85] });
+          }
+          if (!pr.hitIds) pr.hitIds = new Set();
+          pr.hitIds.add(dm.id);
+          if (pr.pierce > 0) { pr.pierce -= 1; }
+          else if (pr.stick && dm.rd.nodes[hit.ni]) {
+            const n = dm.rd.nodes[hit.ni];
+            pr.mesh.position.copy(hit.pt);
+            this.stuck.push({ mesh: pr.mesh, dm, nodeIdx: hit.ni, ox: hit.pt.x - n.x, oy: hit.pt.y - n.y, oz: hit.pt.z - n.z });
+            if (this.stuck.length > 14) { const old = this.stuck.shift(); this.removeObj(old.mesh); }
+            this.removeFromProjectiles(i, false);
+            continue;
+          } else remove = true;
+        }
+        if (!remove) {
+          const blocked = this._pointBlocked(pr.pos.x, pr.pos.y, pr.pos.z);
+          if (pr.pos.y < 0.05 || blocked || Math.abs(pr.pos.x) > st.halfX || Math.abs(pr.pos.z) > st.halfZ || pr.pos.y > st.height) {
+            this.vfx.impact({ x: clamp(pr.pos.x, -st.halfX, st.halfX), y: Math.max(0.03, pr.pos.y), z: clamp(pr.pos.z, -st.halfZ, st.halfZ) }, { x: 0, y: 1, z: 0 }, { power: 0.4, debris: false, palette: [0.9, 0.88, 0.8] });
+            this.audio.thud(4);
+            remove = true;
+          }
+          if (pr.life <= 0) remove = true;
+        }
       } else if (pr.type === 'bomb') {
         pr.fuse -= dt;
         pr.vel.y -= st.gravity * dt;
@@ -2596,6 +2816,11 @@ export class Game {
         case 'spawn': {
           const view = new DummyView(this.scene, ev.skinId);
           this.dummyViews.set(ev.id, view);
+          if (ev.medieval) {
+            // v16: 중세시대 마을 더미 — 갑옷 변형(armorIdx) 즉시 부착 (검·말 뷰는 updateKnightViews 가 관리)
+            const dm = this.sandbox.dummies.find((d) => d.id === ev.id);
+            setDummyArmor(view, dm ? dm.armorIdx : (ev.armor ?? 0));
+          }
           if (ev.drop) {
             vfx.ring({ x: ev.x, y: 0.05, z: ev.z }, { floor: true, color: 0x9be8ff, from: 0.2, to: 2.6, dur: 0.55 });
             vfx.burst({ x: ev.x, y: 0.6, z: ev.z }, { count: 14, speed: 2.8, c0: [1, 0.95, 0.7], c1: [0.5, 0.8, 1], life: 0.8, size: 0.09, sizeEnd: 0.02, gravity: 2.5, drag: 1.8, pool: 'sparks', jitter: 0.5 });
@@ -2607,6 +2832,7 @@ export class Game {
         case 'remove': {
           const view = this.dummyViews.get(ev.id);
           if (view) { view.dispose(); this.dummyViews.delete(ev.id); }
+          { const sw = this.knightSwords.get(ev.id); if (sw) { sw.dispose(); this.knightSwords.delete(ev.id); } const hs = this.knightHorses.get(ev.id); if (hs) { hs.dispose(); this.knightHorses.delete(ev.id); } }
           for (let i = this.stuck.length - 1; i >= 0; i--) {
             if (this.stuck[i].dm && this.stuck[i].dm.id === ev.id) { this.removeObj(this.stuck[i].mesh); this.stuck.splice(i, 1); }
           }
@@ -2616,7 +2842,7 @@ export class Game {
         case 'hit': {
           const fx = SKIN_FX[ev.skinId] || SKIN_FX.crash;
           const src = ev.source;
-          const power = src === 'hammer' ? 1.45 : src === 'bat' ? 1.25 : src === 'gun' ? 1.1 : src === 'ar' ? 0.85 : src === 'railgun' ? 1.7 : src === 'shuriken' ? 0.8 : src === 'katana' ? 1.15 : src === 'collision' ? 0.65 : src === 'shatter' ? 1.5 : src === 'shove' ? 0.45 : src === 'chainsaw' ? 0.7 : src === 'axe' ? 1.5 : src === 'lightsaber' ? 1.2 : src === 'mace' ? 1.6 : src === 'smg' ? 0.45 : src === 'minigun' ? 0.4 : src === 'glauncher' ? 1.2 : src === 'plasma' ? 1.6 : src === 'airstrike' ? 1.5 : src === 'c4' ? 1.6 : 0.95;
+          const power = src === 'hammer' ? 1.45 : src === 'bat' ? 1.25 : src === 'gun' ? 1.1 : src === 'ar' ? 0.85 : src === 'railgun' ? 1.7 : src === 'shuriken' ? 0.8 : src === 'katana' ? 1.15 : src === 'collision' ? 0.65 : src === 'shatter' ? 1.5 : src === 'shove' ? 0.45 : src === 'chainsaw' ? 0.7 : src === 'axe' ? 1.5 : src === 'lightsaber' ? 1.2 : src === 'mace' ? 1.6 : src === 'smg' ? 0.45 : src === 'minigun' ? 0.4 : src === 'glauncher' ? 1.2 : src === 'plasma' ? 1.6 : src === 'airstrike' ? 1.5 : src === 'c4' ? 1.6 : src === 'greatsword' ? 1.65 : src === 'warhammer' ? 1.8 : src === 'medieval_sword' ? 1.15 : src === 'excalibur' ? 1.5 : src === 'revolver' ? 1.3 : src === 'crossbow' ? 1.5 : src === 'bow' ? 1.0 : src === 'karambit' || src === 'balisong' ? 0.55 : src === 'slingshot' ? 0.5 : src === 'nailgun' ? 0.42 : 0.95;
           if (!['burn', 'dot', 'taser', 'flame', 'freeze', 'shove'].includes(src)) {
             vfx.impact({ x: ev.x, y: ev.y, z: ev.z }, { x: ev.dx, y: ev.dy + 0.25, z: ev.dz }, { power, palette: fx.palette, debrisColors: fx.debrisColors });
           }
@@ -2628,14 +2854,19 @@ export class Game {
             ui.damage(ev.x, ev.y + 0.25, ev.z, ev.dealt, { crit: false, part: ev.part, source: src, id: ev.id });
           }
           // 총기 적중음 (샷건·AR·레일건·저격총) — 저~중음 묵직한 타격음, 산탄이 동시에 맞아도 게이트로 한 번만
-          if (ev.dealt > 0 && (src === 'gun' || src === 'ar' || src === 'railgun' || src === 'sniper' || src === 'smg' || src === 'minigun')) {
-            au.bulletHit({ part: ev.part, power: src === 'sniper' ? 1.12 : src === 'railgun' ? 1.0 : src === 'gun' ? 0.85 : src === 'ar' ? 0.6 : src === 'smg' ? 0.32 : 0.3 });
+          if (ev.dealt > 0 && (src === 'gun' || src === 'ar' || src === 'railgun' || src === 'sniper' || src === 'smg' || src === 'minigun' || src === 'revolver' || src === 'nailgun')) {
+            au.bulletHit({ part: ev.part, power: src === 'sniper' ? 1.12 : src === 'railgun' ? 1.0 : src === 'gun' ? 0.85 : src === 'revolver' ? 0.9 : src === 'ar' ? 0.6 : src === 'nailgun' ? 0.3 : src === 'smg' ? 0.32 : 0.3 });
           }
           if (src === 'punch') au.punch();
           else if (src === 'hammer') au.hammer();
           else if (src === 'bat') au.bat();
           else if (src === 'shuriken') au.shurikenHit();
           else if (src === 'katana') au.bat();
+          else if (src === 'medieval_sword') au.bat();
+          else if (src === 'greatsword') au.axeHit();
+          else if (src === 'warhammer') au.maceSlam();
+          else if (src === 'excalibur' || src === 'excaliburWave') au.saberHit();
+          else if (src === 'karambit' || src === 'balisong') au.shurikenHit();
           else if (src === 'chainsaw') au.chainsawRev();
           else if (src === 'axe') au.axeHit();
           else if (src === 'lightsaber') au.saberHit();
@@ -2755,7 +2986,7 @@ export class Game {
           const dp = Math.hypot(ev.x - pl.x, ev.z - pl.z);
           if (dp < 14) this.addShake(0.15 + 0.5 * (1 - dp / 14));
           this.hitstop = Math.max(this.hitstop, 0.035);
-          const nm = { crateTower: '📦 상자 탑', scarecrow: '🧙 허수아비', sign: '🪧 안내판', bench: '🪑 벤치', fence: '🚧 울타리' }[ev.btype] || '오브젝트';
+          const nm = { crateTower: '📦 상자 탑', scarecrow: '🧙 허수아비', sign: '🪧 안내판', bench: '🪑 벤치', fence: '🚧 울타리', barrel: '🛢️ 나무 통', haybale: '🌾 건초 더미', marketStall: '⛱️ 시장 가판대' }[ev.btype] || '오브젝트';
           ui.infoPopup(p.x, p.y + 1.0, p.z, `💥 ${nm} 파괴!`, 'break');
           break;
         }
@@ -2810,6 +3041,7 @@ export class Game {
         case 'resetAll': {
           for (const [, view] of this.dummyViews) view.dispose();
           this.dummyViews.clear();
+          this._clearKnightViews();
           for (const b of this.sandbox.breakables) this.stageInfo?.setBreakable?.(b.id, false);
           this.clearTransient();
           // 쥬라기 공원 게이트 문도 모두 닫힌 상태로
@@ -2846,9 +3078,25 @@ export class Game {
         case 'playerHurt': {
           ui.flashOverlay(ev.source === 'lion' ? '120,24,18' : '120,24,18', 0.42);
           au._gate && au._gate('pHurt', 220) && au._tone({ type: 'sine', freq: 120, freqTo: 52, dur: 0.2, gain: 0.5 });
+          if (ev.source === 'knight') { this.addShake(ev.mounted ? 0.34 : 0.2); au.thud(ev.mounted ? 10 : 7); }
           if (ui.el.hpWrap) {} // 더미 HP 바와 무관 — 플레이어는 피해를 입어도 쓰러지지 않는다
           break;
         }
+        case 'knightSwing': {
+          // v16: 중세 기사 칼 휘두르기 — 칼 바람 호 + 금속 휘두름 소리
+          const ky = ev.mounted ? 2.05 : 1.16;
+          vfx.swingArc({ x: ev.x + Math.sin(ev.yaw) * 0.7, y: ky, z: ev.z + Math.cos(ev.yaw) * 0.7 }, ev.yaw, { color: 0xf2f6ff, r0: 0.5, r1: 1.65, dur: 0.2, tilt: 0.35, peak: 0.55 });
+          if (au._gate && au._gate('knightSwing', 110)) { au._noise({ type: 'bandpass', freq: 520, freqTo: 1700, q: 1.4, dur: 0.2, gain: 0.26, attack: 0.03 }); au._noise({ type: 'highpass', freq: 2400, dur: 0.1, gain: 0.12, delay: 0.02 }); }
+          break;
+        }
+        case 'knightHit': {
+          if (ev.hit) {
+            if (au._gate && au._gate('knightHit', 110)) { au._noise({ type: 'bandpass', freq: 420, freqTo: 190, q: 1.1, dur: 0.14, gain: 0.4 }); au._tone({ type: 'sine', freq: 118, freqTo: 46, dur: 0.16, gain: 0.5 }); }
+            vfx.burst({ x: ev.x, y: ev.y, z: ev.z }, { count: 5, speed: 2.6, c0: [1, 0.92, 0.8], c1: [1, 0.5, 0.25], life: 0.28, size: 0.07, sizeEnd: 0.01, gravity: 6, drag: 1.8, pool: 'sparks', jitter: 0.2 });
+          }
+          break;
+        }
+        case 'knightChase': break;
         case 'wanted': {
           const star = ev.star;
           if (ev.off || star === 0) { if (ui && ev.prev > 0) ui.toast('🚔 지명수배 해제 — 출동 병력이 철수했어요'); if (ui) ui.refreshWanted?.(); break; }
@@ -4119,7 +4367,13 @@ export class Game {
       const c = dm.rd.center();
       let mask = 0;
       for (let g = 0; g < groups.length; g++) if (dm.rd.broken && dm.rd.broken[groups[g]]) mask |= (1 << g);
-      return [Math.round(c.x * 10) / 10, Math.round(c.z * 10) / 10, Math.round(dm.hp), dm.alive ? 1 : 0, dm.rd.state === 'kin' ? 1 : 0, mask];
+      // v16: 중세 기사 플래그 — bit0 기마(말 탄 기마병) · bit1 칼 휘두르는 중 · bit2 추격 중 · bit3 중세 기사(갑옷·검)
+      let kf = 0;
+      if (dm.mounted) kf |= 1;
+      if (dm.attackAnim > 0.02) kf |= 2;
+      if (dm.ai && dm.ai.state === 'knightChase') kf |= 4;
+      if (dm.medieval) kf |= 8;
+      return [Math.round(c.x * 10) / 10, Math.round(c.z * 10) / 10, Math.round(dm.hp), dm.alive ? 1 : 0, dm.rd.state === 'kin' ? 1 : 0, mask, kf, dm.armorIdx | 0, dm.horseColor | 0];
     });
     // v14: 공룡 상태 — [x, z, yaw, hp, alive, stateIdx, animIdx, skillPhase, deadT]
     const dn = (sb.dinos || []).map((q) => [
@@ -4195,7 +4449,18 @@ export class Game {
     const groups = ['head', 'armL', 'armR', 'legL', 'legR'];
     const n = Math.min(snap.d.length, sb.dummies.length);
     for (let i = 0; i < n; i++) {
-      const dm = sb.dummies[i]; const [x, z, hp, alive, kin, mask] = snap.d[i];
+      const dm = sb.dummies[i]; const [x, z, hp, alive, kin, mask, kf, armorIdx, horseColor] = snap.d[i];
+      // v16: 중세 기사 외형·기마·공격 상태를 호스트 스냅샷에 맞춘다 (상대 화면에서도 같은 갑옷·말·칼 휘두름)
+      if (kf !== undefined) {
+        const med = !!(kf & 8);
+        if (dm.medieval !== med) dm.medieval = med;
+        if (armorIdx !== undefined && dm.armorIdx !== armorIdx) dm.armorIdx = armorIdx;
+        if (horseColor !== undefined) dm.horseColor = horseColor;
+        const mnt = !!(kf & 1);
+        if (dm.mounted !== mnt) dm.mounted = mnt;
+        if (kf & 2) dm.attackAnim = Math.max(dm.attackAnim || 0, 0.22);
+        dm._netKnightChase = !!(kf & 4);
+      }
       if (alive && !dm.alive) sb.reviveDummy(dm);
       else if (!alive && dm.alive) this._syncRemoteDead(dm);
       if (!dm.alive) continue;

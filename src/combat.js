@@ -5,12 +5,13 @@ import {
   PLAYER, DISASTERS, DISASTER_LOCK, SAY_LINES,
   WANTED, UNIT_TYPES, UNIT_ORDER, HELI_TIERS, DINO_SPECIES, SECURITY_KEY_DROP, DINO_WANTED, GIANT, PET_DEFS,
   HERO, HERO_SKILL_BY_ID, HERO_SKILL_IDS, UT_CHARS, UT_BY_ID, UT_IDS, UT, UT_PHASE, DUMMY_STAMINA,
+  MEDIEVAL, MEDIEVAL_ARMOR, HORSE_COLORS,
   isScaryWeapon, isGunWeapon, isDroppableWeapon, isMeleeWeapon,
   coinGain, koReward, comboMult, defaultSave, sanitizeSave, wantedStarForScore, unitCountForStar,
-} from './config.js?v=15';
-import { Ragdoll, STEP_DT, clamp, mulberry32, lerp } from './physics.js?v=15';
-import { getLayout, resolveCircle, isCityZone } from './layout.js?v=15';
-import { writeHumanPose, writeCrawlPose, writeKneelPose, writeFlailPose, lerpAngle } from './humanoid.js?v=15';
+} from './config.js?v=16';
+import { Ragdoll, STEP_DT, clamp, mulberry32, lerp } from './physics.js?v=16';
+import { getLayout, resolveCircle, isCityZone } from './layout.js?v=16';
+import { writeHumanPose, writeCrawlPose, writeKneelPose, writeFlailPose, writeRidePose, lerpAngle } from './humanoid.js?v=16';
 
 export const RESPAWN_DELAY = 2.6;  // KO 후 같은 자리에 새 더미가 나타나기까지(초)
 // v15: 멀티 동기화 — NPC(지명수배 병력·보안요원·의사) 종류 코드와 지명수배 범인 종류 코드 (스냅샷 인덱스)
@@ -132,6 +133,9 @@ export class Sandbox {
     // ── v9: 7칸 인벤토리 연계 · 더미끼리 싸우기 · 바닥에 버린 총 · 거인 소환 · 공룡 HP/경찰 출동 ──
     this.playerTool = null;               // 플레이어가 현재 든 도구 (무서운 무기 감지용)
     this.dummyBrawl = this.save.dummyBrawl === true;
+    // v16: 중세시대 마을 — 기마병 10% 확률 주입용 RNG (기본 Math.random, 테스트에서 주입 가능) · 플레이어 피격 전역 간격
+    this.mountRng = typeof opts.mountRng === 'function' ? opts.mountRng : Math.random;
+    this._knightHitGrace = 0;
     this.droppedWeapons = []; this._weaponId = 1; this._weaponClaimT = 0;
     this.dinoThreat = 0; this._dinoWantedAcc = 0;
     // ── v12: 히어로 알약 변신 · 스킬 6종 · 파괴된 도시 건물 ──
@@ -174,19 +178,30 @@ export class Sandbox {
   _freshDummy(x, z, opts = {}) {
     const skin = opts.skin || this.skin;
     const sc = opts.scale ?? 1;
+    // v16: ⚔️🏰 중세시대 마을 — 일반 더미는 중세 갑옷+칼을 들고, 10% 확률로 말을 탄 기마병 (HP ×1.5)
+    const med = opts.medieval !== undefined ? !!opts.medieval : (!!this.stage.medieval && (opts.kind || 'civilian') === 'civilian');
+    let armorIdx = -1, mounted = false, horseColor = 0;
+    let hpBase = opts.hp ?? skin.hp;
+    if (med) {
+      armorIdx = opts.armorIdx !== undefined ? (opts.armorIdx | 0) : ((this.rng() * MEDIEVAL_ARMOR.length) | 0);
+      mounted = opts.mounted !== undefined ? !!opts.mounted : (this.mountRng() < MEDIEVAL.mountChance);
+      horseColor = opts.horseColor !== undefined ? (opts.horseColor | 0) : ((this.rng() * HORSE_COLORS.length) | 0);
+      hpBase = Math.round(hpBase * (mounted ? MEDIEVAL.mountedHpMul : MEDIEVAL.footHpMul));
+    }
     const rd = new Ragdoll({ ...this._world(), x, z, scale: sc });
     rd.setWorld(this._world());
     rd.setKinematic();
     const seed = this.rng() * 10;
     const dm = {
-      id: this._nextId++, alive: true, hp: opts.hp ?? skin.hp, maxHp: opts.hp ?? skin.hp, skin, skinId: skin.id, rd,
+      id: this._nextId++, alive: true, hp: hpBase, maxHp: hpBase, skin, skinId: skin.id, rd,
+      medieval: med, armorIdx, mounted, horseColor, knightCd: med ? (0.4 + this.rng() * 0.6) : 0.5, knightAggroT: 0, knightHitDone: true, knightSwings: 0,
       kind: opts.kind || 'civilian', city: !!opts.city, docTargetId: -1, docState: '', treatT: 0, shootT: 0, fireCd: 0, leaveT: 0,
       docCd: 0, docSeen: 0, homeIdx: opts.homeIdx ?? -1, respawnT: 0,
       partDmg: { head: 0, body: 0, armL: 0, armR: 0, legL: 0, legR: 0 },
       partState: { head: 'normal', body: 'normal', armL: 'normal', armR: 'normal', legL: 'normal', legR: 'normal' },
       freeze: 0, freezeHold: 0, frozen: false, frozenTime: 0, burning: 0, convulse: 0, shake: 0,
       faint: 0, flinch: 0, flinchDir: { x: 0, z: 0 }, joltT: 0, joltDur: 0.28, joltAmt: 0, joltF: 1, joltS: 0, koTimer: 0, corpseT: 0, hitFlash: 0, spawnAnim: opts.drop ? 1 : 0, grace: opts.grace ?? 0.9,
-      hurtTimer: 0, dropIn: !!opts.drop, wasRagdoll: false, fleeAfterGetup: false, threatX: 0, threatZ: 0,
+      hurtTimer: 0, dropIn: !!opts.drop, spawnDrop: !!opts.drop, wasRagdoll: false, fleeAfterGetup: false, threatX: 0, threatZ: 0,
       lodFar: false, lodAcc: 0, lodSkip: false,
       hz: null, hzTick: 0, iceT: 0, onIce: false, slideVx: 0, slideVz: 0,
       lastImpact: new Float64Array(16).fill(-10), lastAnyImpact: -10,
@@ -252,7 +267,7 @@ export class Sandbox {
       const res = resolveCircle(p.x, p.z, 0.6, this.obstacles, this.stage.halfX - 1, this.stage.halfZ - 1);
       const dm = this._freshDummy(res.x, res.z, { grace: 1.0, city: cityStage0 });
       this.dummies.push(dm);
-      this.events.push({ type: 'spawn', id: dm.id, x: res.x, z: res.z, skinId: dm.skinId, drop: false, initial: true, city: cityStage0 });
+      this.events.push({ type: 'spawn', id: dm.id, x: res.x, z: res.z, skinId: dm.skinId, drop: false, initial: true, city: cityStage0, medieval: dm.medieval, armor: dm.armorIdx, mounted: dm.mounted, horse: dm.horseColor });
     }
     // 🏙️ 도시 사람들 (도시 구역에만 산다 · city=true → 도시에서 KO 시 지명수배 상승)
     const cn = this.stage.cityPeople || 0;
@@ -347,6 +362,7 @@ export class Sandbox {
     this._bh = null;
     for (const b of this.breakables) { b.alive = true; b.hp = b.maxHp; }
     this.combo = 0; this.comboTimer = 0;
+    this._knightHitGrace = 0;
     this.grabbedId = -1;
     // v9: 바닥에 버린 총 정리 · 총을 들고 있던 더미의 총 해제
     for (const w of this.droppedWeapons) this.events.push({ type: 'weaponGone', id: w.id });
@@ -368,7 +384,7 @@ export class Sandbox {
       const res = resolveCircle(jx, jz, 0.6, this.obstacles, this.stage.halfX - 1, this.stage.halfZ - 1);
       const dm = this._freshDummy(res.x, res.z, { drop: true, city: cityStage });
       this.dummies.push(dm);
-      this.events.push({ type: 'spawn', id: dm.id, x: res.x, z: res.z, skinId: dm.skinId, drop: true, city: cityStage });
+      this.events.push({ type: 'spawn', id: dm.id, x: res.x, z: res.z, skinId: dm.skinId, drop: true, city: cityStage, medieval: dm.medieval, armor: dm.armorIdx, mounted: dm.mounted, horse: dm.horseColor });
     }
     const cn = this.stage.cityPeople || 0;
     if (cn > 0) {
@@ -400,6 +416,8 @@ export class Sandbox {
     this.stage = STAGES[stageId];
     this.layout = getLayout(stageId);
     this.obstacles = this.layout.obstacles;
+    // v16 수정: 맵을 바꾸면 그 맵의 파괴 소품(나무 통·상자·가판대 등)으로 교체 — 이전 맵 소품이 남아 있던 문제
+    this.breakables = this.layout.breakables.map((b) => ({ ...b, alive: true }));
     this.petHouses = this.layout.petHouses || [];
     this.resetAll({ drop: true });
     this.events.push({ type: 'stage', stage: stageId });
@@ -555,9 +573,55 @@ export class Sandbox {
     this.events.push({ type: 'say', id: dm.id, text, kind, x: c.x, y: c.y + 0.95, z: c.z });
   }
 
+  // ── v16: ⚔️🏰 중세시대 마을 기사 AI ───────────────────────────
+  //   플레이어가 무기(버리고 들 수 있는 무기류)를 들었으면 → 도망가지 않고 추격·칼 공격
+  //   빈손·구급상자·히어로 알약처럼 비전투 상태면 → 평소처럼 배회 (맞으면 aggroTime 동안 반격)
+  _medArmed() { return !!(this.stage && this.stage.medieval && isDroppableWeapon(this.playerTool)); }
+  _medHostile(dm) { return !!(dm && dm.medieval && (this._medArmed() || (dm.knightAggroT || 0) > 0)); }
+  _knightProvoke(dm, tx, tz, opts = {}) {
+    if (!dm.medieval || dm.isGiant || !dm.alive || dm.frozen) return false;
+    const ai = dm.ai, rd = dm.rd;
+    if (rd.state !== 'kin' && rd.state !== 'stand') { dm.fleeAfterGetup = true; dm.threatX = tx; dm.threatZ = tz; return true; }
+    if (dm.faint > 0) { dm.fleeAfterGetup = true; dm.threatX = tx; dm.threatZ = tz; return true; }
+    if (ai.state === 'flee') { ai.fleeT = 0; ai.threatKind = ''; }
+    if (ai.state !== 'knightChase') {
+      ai.state = 'knightChase'; ai.stuckT = 0; ai.moveAmt = 0; ai.runAmt = 0;
+      if (!opts.silent) this._say(dm, 'knight');
+      this.events.push({ type: 'knightChase', id: dm.id, x: ai.x, z: ai.z, mounted: !!dm.mounted });
+    }
+    return true;
+  }
+  // 기사 칼 타격 판정 — 휘두르기 모션의 hitAt 시점에 호출된다
+  _knightStrike(dm, o = {}) {
+    const S = MEDIEVAL.sword, pl = this.player, ai = dm.ai;
+    const dx = pl.x - ai.x, dz = pl.z - ai.z;
+    const dist = Math.hypot(dx, dz) || 1e-3;
+    const fx = Math.sin(ai.facing), fz = Math.cos(ai.facing);
+    const dot = (dx * fx + dz * fz) / dist;
+    const range = (o.mounted ? S.mountedRange : S.range) + 0.35;
+    let hit = false;
+    const hx = ai.x + fx * Math.min(dist, range - 0.2), hz = ai.z + fz * Math.min(dist, range - 0.2);
+    if (dist <= range && dot >= Math.cos(S.arc)) {
+      if ((this._knightHitGrace || 0) <= 0) {
+        const dmg = o.mounted ? S.mountedDamage : S.damage;
+        pl.hp = Math.max(5, (pl.hp ?? 100) - dmg);
+        const kn = (o.mounted ? S.mountedKnock : S.knock) / Math.max(0.5, Math.min(1.5, dist * 0.6));
+        pl.vx += (dx / dist) * kn; pl.vz += (dz / dist) * kn;
+        if (o.mounted && S.mountedUp > 0) { pl.vy = Math.max(pl.vy || 0, S.mountedUp); pl.onGround = false; }
+        this._knightHitGrace = MEDIEVAL.hitGrace;
+        this.events.push({ type: 'playerHurt', source: 'knight', hp: pl.hp, x: pl.x, z: pl.z, mounted: !!o.mounted, dmg });
+        hit = true;
+      }
+    }
+    this.events.push({ type: 'knightHit', id: dm.id, hit, x: hx, y: 1.15, z: hz, yaw: ai.facing, mounted: !!o.mounted });
+    return hit;
+  }
+
   flee(dm, tx, tz, opts = {}) {
     if (!dm.alive || dm.frozen) return;
     if (dm.isGiant) return; // v10: 거인은 도망치지 않는다 — 맞으면 오히려 공격자를 향해 싸운다
+    // v16: 중세 기사는 플레이어가 무기를 들었거나(또는 맞아 반격 중이면) 도망 대신 추격 반격 (화염만은 예외)
+    if (dm.medieval && opts.kind !== 'burn' && this._medHostile(dm)) { this._knightProvoke(dm, tx, tz, opts); return; }
     dm.threatX = tx; dm.threatZ = tz;
     const rd = dm.rd;
     if (rd.state !== 'kin' && rd.state !== 'stand') { dm.fleeAfterGetup = true; return; }
@@ -598,10 +662,11 @@ export class Sandbox {
     ai.tx = best.x; ai.tz = best.z; ai.stuckT = 0;
   }
 
-  _moveAI(dm, dirX, dirZ, speed, dt) {
+  _moveAI(dm, dirX, dirZ, speed, dt, wide = false) {
     const ai = dm.ai;
     const sc = dm.scale || 1;
     const lim = 1.2 + 0.5 * sc;
+    const colR = (wide ? 0.66 : 0.42) * sc; // v16: 말을 탄 기사는 더 넓은 충돌 반경
     const halfX = this.stage.halfX - lim, halfZ = this.stage.halfZ - lim;
     let mx = dirX, mz = dirZ;
     // 장애물 회피 스티어링 (원기둥 + 상자 건물·울타리)
@@ -634,7 +699,7 @@ export class Sandbox {
     if (ai.z < -halfZ + 1.2) mz -= (ai.z + (halfZ - 1.2)) * 1.2;
     const l = Math.hypot(mx, mz) || 1; mx /= l; mz /= l;
     const nx = ai.x + mx * speed * dt, nz = ai.z + mz * speed * dt;
-    const res = resolveCircle(nx, nz, 0.42 * sc, this.obstacles, this.stage.halfX - 0.8 * sc, this.stage.halfZ - 0.8 * sc);
+    const res = resolveCircle(nx, nz, colR, this.obstacles, this.stage.halfX - 0.8 * sc, this.stage.halfZ - 0.8 * sc);
     const movedX = res.x - ai.x, movedZ = res.z - ai.z;
     const moved = Math.hypot(movedX, movedZ);
     ai.x = res.x; ai.z = res.z;
@@ -797,7 +862,8 @@ export class Sandbox {
     const pl = this.player, ai = dm.ai;
     const wt = this.playerTool;
     const pd = Math.hypot(ai.x - pl.x, ai.z - pl.z);
-    if (isScaryWeapon(wt)) {
+    // v16: 중세 기사는 플레이어의 무기를 무서워하지 않는다 (대신 플레이어가 무기를 들면 되려 달려든다)
+    if (isScaryWeapon(wt) && !dm.medieval) {
       const isGun = isGunWeapon(wt);
       const lim = isGun ? FEAR_DIST_GUN : FEAR_DIST_MELEE;
       if (pd < lim) return { kind: isGun ? 'gunFear' : 'knifeFear', tx: pl.x, tz: pl.z, dist: pd, hold: true };
@@ -1645,6 +1711,8 @@ export class Sandbox {
         // 일어나기 완료 → 포즈(kin) 상태로 전환
         ai.x = rd.baseX; ai.z = rd.baseZ; ai.facing = 0;
         rd.setKinematic();
+        if (dm.medieval && dm.mounted && dm.alive && !dm.spawnDrop) dm.mounted = false; // v16: 쓰러져 말에서 떨어졌다 일어나면 보병으로 (스폰 낙하 착지 때는 기마 유지)
+        dm.spawnDrop = false;
         if (dm.wasRagdoll) {
           dm.wasRagdoll = false;
           if (this.rng() < 0.6) this._say(dm, 'wake');
@@ -1706,8 +1774,17 @@ export class Sandbox {
       }
 
       // ── v9: 더미끼리 싸우기 — 위협이 없으면 서로 달려들어 주먹질·총격 ──
-      if (this.dummyBrawl && !dm.isGiant && !(fear && ai.state === 'flee') && dm.burning <= 0 && ai.state !== 'brawl' && ai.state !== 'flee' && ai.state !== 'fetch') {
+      if (this.dummyBrawl && !dm.isGiant && !(fear && ai.state === 'flee') && dm.burning <= 0 && ai.state !== 'brawl' && ai.state !== 'flee' && ai.state !== 'fetch' && ai.state !== 'knightChase') {
         ai.state = 'brawl'; ai.brawlScanT = 0; ai.brawlTargetId = -1;
+      }
+      // ── v16: 중세 기사 — 플레이어가 무기를 들면(또는 반격 중이면) 도망 대신 추격·칼 공격 상태로 ──
+      if (dm.medieval && dm.burning <= 0 && ai.state === 'knightChase' && !this._medHostile(dm)) {
+        // 무기를 집어넣고 시간이 지나면 추격을 멈추고 다시 마을을 배회한다
+        ai.state = 'idle'; ai.waitT = 0.25 + this.rng() * 0.5; ai.moveAmt = 0; ai.runAmt = 0; ai.stuckT = 0;
+        dm.knightHitDone = true; dm.attackAnim = 0;
+      }
+      if (dm.medieval && dm.burning <= 0 && this._medHostile(dm) && ai.state !== 'knightChase' && rd.state === 'kin') {
+        this._knightProvoke(dm, pl.x, pl.z, { silent: true });
       }
       // 주우러 가던 총이 사라졌으면 포기
       if (dm.fetchWeaponId >= 0) {
@@ -1738,6 +1815,47 @@ export class Sandbox {
         ai.look = 0;
         if (!wind && ai.sayCd <= 0 && this.rng() < adt * 0.45) this._say(dm, ai.threatKind || 'flee');
         if (ai.fleeT <= 0) { ai.state = (this.dummyBrawl && !dm.isGiant) ? 'brawl' : 'idle'; ai.waitT = 0.4 + this.rng() * 0.9; ai.threatKind = ''; }
+      } else if (ai.state === 'knightChase') {
+        // ── v16: 중세 기사 — 무기를 든 플레이어를 향해 달려들어 칼을 휘두른다 (보병 4.7 · 기마 6.6 m/s · 스태미나 공통) ──
+        const S = MEDIEVAL.sword;
+        const mounted = !!dm.mounted;
+        const atkRange = mounted ? S.mountedRange : S.range;
+        if (dm.attackAnim > 0 && !dm.knightHitDone) {
+          const k = 1 - dm.attackAnim / S.dur;
+          if (k >= S.hitAt / S.dur) { dm.knightHitDone = true; this._knightStrike(dm, { mounted }); }
+        }
+        const kdx = pl.x - ai.x, kdz = pl.z - ai.z;
+        const kdist = Math.hypot(kdx, kdz) || 1e-3;
+        ai.facing = lerpAngle(ai.facing, Math.atan2(kdx, kdz), Math.min(1, adt * 10));
+        dm.knightCd = Math.max(0, (dm.knightCd || 0) - adt);
+        if (dm.attackAnim > 0) {
+          // 휘두르는 동안: 보병은 제자리, 기병은 속도를 줄여 말을 몰며 베기
+          ai.moveAmt = mounted ? 0.45 : 0.12; ai.runAmt = 0; ai.look = 0;
+          if (mounted) this._moveAI(dm, kdx / kdist, kdz / kdist, MEDIEVAL.mountedSpeed * 0.32 * windK, adt, true);
+        } else if (kdist > atkRange) {
+          const baseSp = mounted ? MEDIEVAL.mountedSpeed : MEDIEVAL.footSpeed;
+          const sp = baseSp * (headBad ? 0.88 : 1) * (crawl ? 0.2 : limping ? 0.55 : 1) * windK * (dm.flinch > 0.08 ? 0.25 : 1);
+          const moved = this._moveAI(dm, kdx / kdist, kdz / kdist, sp, adt, mounted);
+          ai.stuckT += moved < sp * adt * 0.3 ? adt : -adt * 2;
+          if (ai.stuckT > 1.0) {
+            // 막히면 옆으로 비켜 돌아간다
+            const side = (dm.id % 2) ? 1 : -1;
+            const ox = kdx / kdist - (kdz / kdist) * side * 0.8, oz = kdz / kdist + (kdx / kdist) * side * 0.8;
+            const ol = Math.hypot(ox, oz) || 1;
+            this._moveAI(dm, ox / ol, oz / ol, sp, adt, mounted);
+            if (ai.stuckT > 2.4) ai.stuckT = 0;
+          }
+          ai.moveAmt = 1; ai.runAmt = wind ? 0.15 : (dm.flinch > 0.08 ? 0 : (crawl ? 0.25 : limping ? 0.55 : 1)); ai.look = 0;
+          if (!wind && dm.flinch <= 0.08 && ai.sayCd <= 0 && this.rng() < adt * 0.22) this._say(dm, 'knight');
+        } else {
+          // 사거리 안 — 멈춰 서서(기병은 말 위에서) 칼을 휘두른다
+          ai.moveAmt = 0; ai.runAmt = 0; ai.look = 0;
+          if (dm.knightCd <= 0 && dm.flinch <= 0.08) {
+            dm.knightCd = mounted ? (S.mountedCdMin + this.rng() * (S.mountedCdMax - S.mountedCdMin)) : (S.cooldownMin + this.rng() * (S.cooldownMax - S.cooldownMin));
+            dm.attackAnim = S.dur; dm.knightHitDone = false; dm.knightSwings = (dm.knightSwings || 0) + 1;
+            this.events.push({ type: 'knightSwing', id: dm.id, x: ai.x, z: ai.z, yaw: ai.facing, mounted, n: dm.knightSwings });
+          }
+        }
       } else if (ai.state === 'fetch') {
         // 바닥의 총으로 달려가 주워 든다
         const w = this.droppedWeapons.find((x) => x.id === dm.fetchWeaponId);
@@ -1803,11 +1921,11 @@ export class Sandbox {
         if (dist < 0.55) { ai.state = 'idle'; ai.waitT = 1.0 + this.rng() * 2.4; ai.moveAmt = 0; ai.runAmt = 0; }
         else {
           const dirX = dx / dist, dirZ = dz / dist;
-          const walkSp = (crawl ? 0.68 : limping ? 1.05 : 1.55) * (headBad ? 0.86 : 1) * (dm.flinch > 0.08 ? 0.25 : 1) * gMul;
+          const walkSp = (crawl ? 0.68 : limping ? 1.05 : (dm.mounted ? MEDIEVAL.mountedWalk : MEDIEVAL.patrolWalk)) * (headBad ? 0.86 : 1) * (dm.flinch > 0.08 ? 0.25 : 1) * gMul;
           const moved = this._moveAI(dm, dirX, dirZ, walkSp, adt);
           ai.stuckT += moved < walkSp * adt * 0.3 ? adt : -adt * 2;
           if (ai.stuckT > 0.9) { this._pickWaypoint(dm); ai.stuckT = 0; }
-          ai.moveAmt = 1; ai.runAmt = crawl ? 0.12 : limping ? 0.25 : 0.15;
+          ai.moveAmt = 1; ai.runAmt = crawl ? 0.12 : limping ? 0.25 : (dm.mounted ? 0.5 : 0.15);
           ai.look = lerp(ai.look, 0, Math.min(1, adt * 4));
         }
       } else {
@@ -1889,7 +2007,7 @@ export class Sandbox {
 
       // ── 포즈 ──
       const moving = ai.moveAmt > 0;
-      const gPhase = dm.isGiant ? 0.52 : 1; // 거인은 묵직하고 느린 걸음걸이
+      const gPhase = dm.isGiant ? 0.52 : (dm.mounted ? 0.55 : 1); // 거인은 묵직하고 느린 걸음걸이 · 말은 긴 다리의 갤롭 리듬
       ai.phase += adt * (moving ? lerp(7.2, 11.5, ai.runAmt || 0) : 1.5) * (crawl ? 0.85 : 1) * gPhase;
       if (dm.attackAnim > 0) dm.attackAnim = Math.max(0, dm.attackAnim - adt);
       // 약한 타격을 맞으면 서서 움찔(플린치): 맞은 방향으로 상체가 튕기고 팔이 휘청
@@ -1897,7 +2015,18 @@ export class Sandbox {
       const flBack = fl ? -(Math.sin(ai.facing) * dm.flinchDir.x + Math.cos(ai.facing) * dm.flinchDir.z) : 0;
       let poseArmR = armBadR ? 'limp' : undefined, poseArmL = armBadL ? 'limp' : undefined;
       if (!armBadR) {
-        if (dm.attackAnim > 0.02) {
+        if (dm.medieval && dm.attackAnim > 0.02) {
+          // v16: 중세 기사 칼 휘두르기 — 머리 위로 치켜들었다가(0~0.4) 앞아래로 크게 내리베기
+          const ak = clamp(1 - dm.attackAnim / MEDIEVAL.sword.dur, 0, 1);
+          const sw2 = ak < 0.4 ? 1.05 + (ak / 0.4) * 1.55 : 2.6 - ((ak - 0.4) / 0.6) * 1.85;
+          poseArmR = { swing: sw2, spread: 0.26, bend: 0.32 };
+          if (!armBadL && !dm.mounted) poseArmL = { swing: ak < 0.4 ? 1.3 : 0.8, spread: 0.3, bend: 0.7 };
+        } else if (dm.medieval) {
+          // 칼을 든 자세 — 추격 중엔 앞으로 들고, 배회 중엔 살짝 내려 쥔다
+          const chasing = ai.state === 'knightChase';
+          poseArmR = chasing ? { swing: 0.96 + Math.sin(ai.phase) * 0.1, spread: 0.28, bend: 0.6 } : { swing: 0.58 + Math.sin(ai.phase * 0.5) * 0.05, spread: 0.3, bend: 0.92 };
+          if (dm.mounted && !armBadL) poseArmL = undefined;
+        } else if (dm.attackAnim > 0.02) {
           // 주먹질(또는 총 발사 반동) 팔 동작
           const ak = 1 - dm.attackAnim / 0.26;
           const ext = Math.sin(clamp(ak, 0, 1) * Math.PI);
@@ -1908,7 +2037,16 @@ export class Sandbox {
           if (!armBadL) poseArmL = { swing: 1.4, spread: 0.24, bend: 0.5 };
         }
       }
-      if (crawl) {
+      if (dm.medieval && dm.mounted && !crawl) {
+        // v16: 말을 탄 기사 — 안장 위 승마 자세(다리를 벌리고 왼손은 고삐, 오른손은 칼)
+        writeRidePose(rd, {
+          x: ai.x, y: 0, z: ai.z, yaw: ai.facing, phase: ai.phase, time: this.time,
+          walk: ai.moveAmt, run: ai.runAmt || 0, seatY: MEDIEVAL.rideY,
+          armR: poseArmR && typeof poseArmR === 'object' ? poseArmR : undefined,
+          leanAdd: dm.attackAnim > 0.02 ? 0.14 : (ai.state === 'knightChase' ? 0.08 : 0),
+          flinch: fl, flinchBack: flBack, jolt: this._joltOf(dm),
+        });
+      } else if (crawl) {
         writeCrawlPose(rd, { x: ai.x, z: ai.z, yaw: ai.facing, phase: ai.phase, time: this.time, look: ai.look * 0.5, armL: armBadL, armR: armBadR });
       } else {
         writeHumanPose(rd, {
@@ -1972,6 +2110,7 @@ export class Sandbox {
     dm.hp = Math.max(0, dm.hp - dealt);
     this.save.totalDamage += dealt;
     dm.hurtTimer = 0.5;
+    if (dm.medieval && opts.source && opts.source !== 'burn' && opts.source !== 'dot') dm.knightAggroT = Math.max(dm.knightAggroT || 0, MEDIEVAL.aggroTime);
     const coins = this._gainCoins(coinGain(dealt, opts.noCombo ? 1 : this.combo, dm.skin.coinMult), null, null, null);
     if (!opts.noCombo) this._addCombo();
     if (opts.addPartDmg && part && dm.partDmg[part] !== undefined) {
@@ -2073,6 +2212,8 @@ export class Sandbox {
     if (hit && hit.byDummyId !== undefined) dm._lastByDummy = hit.byDummyId;
     dm.hitFlash = Math.min(0.8, 0.32 + dealt / 75);
     dm.hurtTimer = 0.55;
+    // v16: 중세 기사는 플레이어에게 맞으면 반격 상태가 된다 (빈손이어도 맞으면 달려든다)
+    if (dm.medieval && dmg > 0 && hit.byDummyId === undefined && hit.source !== 'sync' && hit.source !== 'burn') dm.knightAggroT = Math.max(dm.knightAggroT || 0, MEDIEVAL.aggroTime);
     dm.shake = Math.max(dm.shake, Math.min(1, (dmg + imp * 0.4) / 60));
     this.save.totalDamage += dealt;
 
@@ -2105,6 +2246,8 @@ export class Sandbox {
       if (shouldTopple) {
         rd.wake(); dm.wasRagdoll = true;
         dm.ai.moveAmt = 0; dm.ai.state = 'idle'; dm.ai.fleeT = 0;
+        // v16: 중세 기마병이 강한 타격으로 말에서 떨어지면(생존 시) 보병으로 재정식
+        if (dm.medieval && dm.mounted && dm.hp > 0 && !rd.broken.head) { dm.mounted = false; dm.knightAggroT = Math.max(dm.knightAggroT || 0, MEDIEVAL.aggroTime); }
       } else {
         dm.flinch = Math.max(dm.flinch, FLINCH_TIME * (0.7 + Math.min(0.6, dmg / 40)));
         dm.flinchDir.x = d.x; dm.flinchDir.z = d.z;
@@ -2121,6 +2264,10 @@ export class Sandbox {
         dm.joltS = d.x * jcy - d.z * jsy;
         this.flee(dm, hit.fromX ?? this.player.x, hit.fromZ ?? this.player.z, { silent: true });
       }
+    }
+    // v16: 기마 중세 기사가 생존 상태로 어떤 경로로든 래그돌이 되면 말에서 떨어져 보병으로 재정식
+    if (dm.medieval && dm.mounted && dm.alive && dm.hp > 0 && rd.state !== 'kin' && rd.state !== 'stand' && rd.state !== 'getup') {
+      dm.mounted = false; dm.knightAggroT = Math.max(dm.knightAggroT || 0, MEDIEVAL.aggroTime);
     }
 
     if (dealt > 0) {
@@ -3183,6 +3330,35 @@ export class Sandbox {
     return { hits, end: mainEnd, tracers, res: firstRes, pellets };
   }
 
+  // v16: X칼리버 검기 — 전방 일직선의 관통 충격파 (경로 위의 모든 더미를 차례로 타격 · 최대 6명)
+  waveStrike(origin, dir, w) {
+    const range = w.range ?? 16, rad = w.radius ?? 0.6;
+    const dl = Math.hypot(dir.x, dir.z) || 1; const dx = dir.x / dl, dz = dir.z / dl;
+    const list = [];
+    for (const dm of this.allHumans()) {
+      if (!dm.alive) continue;
+      const rd = dm.rd;
+      for (let i = 0; i < rd.nodes.length; i++) {
+        const n = rd.nodes[i];
+        const ox = n.x - origin.x, oz = n.z - origin.z;
+        const t = ox * dx + oz * dz;
+        if (t < 0.05 || t > range) continue;
+        const perp = Math.abs(ox * dz - oz * dx);
+        if (perp <= n.r + rad) { list.push({ dm, t, point: { x: n.x, y: n.y, z: n.z } }); break; }
+      }
+    }
+    list.sort((a, b) => a.t - b.t);
+    const hits = [];
+    for (const h of list) {
+      const res = this.applyHit(h.dm, { point: h.point, dir: { x: dx, y: 0.05, z: dz }, damage: w.damage, impulse: w.impulse, up: w.up || 0, radius: 0.55, source: w.id || 'excaliburWave', fromX: origin.x, fromZ: origin.z });
+      hits.push({ ...h, res });
+      if (hits.length >= 6) break;
+    }
+    const last = hits[hits.length - 1];
+    const end = last ? { x: last.point.x, y: origin.y + 0.02, z: last.point.z } : { x: origin.x + dx * range, y: origin.y + 0.02, z: origin.z + dz * range };
+    return { hits, end };
+  }
+
   // 레일건: 직선 관통
   railgunShot(origin, dir, w) {
     const range = w.range ?? 60;
@@ -3449,7 +3625,7 @@ export class Sandbox {
       dm.rd.setKinematic();
       this.resetPartDmg(dm);
       Object.assign(dm.ai, { x: res.x, z: res.z, facing: 0, state: 'idle', waitT: 0.5 + this.rng() * 0.5, moveAmt: 0, runAmt: 0, fleeT: 0, stuckT: 0, sta: 1, exhaustT: 0, pantK: 0 });
-      Object.assign(dm, { faint: 0, flinch: 0, joltT: 0, joltAmt: 0, burning: 0, frozen: false, freeze: 0, freezeHold: 0, frozenTime: 0, convulse: 0, wasRagdoll: false, fleeAfterGetup: false, grace: 1.1, hitFlash: 0.8, shake: 0 });
+      Object.assign(dm, { faint: 0, flinch: 0, joltT: 0, joltAmt: 0, burning: 0, frozen: false, freeze: 0, freezeHold: 0, frozenTime: 0, convulse: 0, wasRagdoll: false, fleeAfterGetup: false, grace: 1.1, hitFlash: 0.8, shake: 0, knightAggroT: 0, knightCd: 0.6, knightHitDone: true, knightSwings: 0 });
       dm.lastImpact.fill(-10); dm.lastAnyImpact = -10;
       writeHumanPose(dm.rd, { x: res.x, z: res.z, yaw: dm.ai.facing, phase: 0, time: this.time });
       if (this._bh) dm.rd.attractors.push(this._bh.at);
@@ -3468,6 +3644,7 @@ export class Sandbox {
     if (dm.rd.state === 'rest' || dm.rd.state === 'limbo') { dm.rd.autoGetUp = true; dm.wasRagdoll = true; }
     else if (dm.rd.state === 'kin') { dm.wasRagdoll = false; }
     dm.fleeAfterGetup = false;
+    dm.knightAggroT = 0; dm.knightHitDone = true;
     dm.grace = 1.0;
     this.events.push({ type: 'revive', id: dm.id, x: dm.ai.x, z: dm.ai.z, full: false });
     return true;
@@ -5193,6 +5370,7 @@ export class Sandbox {
   // ── 프레임 상태 갱신 ─────────────────────────────────────────
   _status(dt) {
     // 타이머
+    if (this._knightHitGrace > 0) this._knightHitGrace = Math.max(0, this._knightHitGrace - dt);
     for (const k of Object.keys(this.disasterCd)) if (this.disasterCd[k] > 0) this.disasterCd[k] = Math.max(0, this.disasterCd[k] - dt);
     if (this.disasterLock > 0) this.disasterLock = Math.max(0, this.disasterLock - dt);
     if (this.comboTimer > 0) {
@@ -5227,6 +5405,7 @@ export class Sandbox {
       if (dm.spawnAnim > 0) dm.spawnAnim = Math.max(0, dm.spawnAnim - dt * 1.6);
       if (dm.convulse > 0) dm.convulse = Math.max(0, dm.convulse - dt);
       if (dm.hurtTimer > 0) dm.hurtTimer = Math.max(0, dm.hurtTimer - dt);
+      if (dm.knightAggroT > 0) dm.knightAggroT = Math.max(0, dm.knightAggroT - dt);
       if (dm.flinch > 0) dm.flinch = Math.max(0, dm.flinch - dt);
       if (dm.joltT > 0) { dm.joltT = Math.max(0, dm.joltT - dt); if (dm.joltT <= 0) dm.joltAmt = 0; }
       if (dm.grace > 0) dm.grace = Math.max(0, dm.grace - dt);
@@ -5341,7 +5520,7 @@ export class Sandbox {
     this.events.push({ type: 'remove', id: oldDm.id, x: res.x, z: res.z, respawn: true });
     const dm = this._freshDummy(res.x, res.z, { drop: true, city: !!oldDm.city || !!this.stage.cityStage });
     this.dummies[idx] = dm;
-    this.events.push({ type: 'spawn', id: dm.id, x: res.x, z: res.z, skinId: dm.skinId, drop: true, respawn: true, city: dm.city });
+    this.events.push({ type: 'spawn', id: dm.id, x: res.x, z: res.z, skinId: dm.skinId, drop: true, respawn: true, city: dm.city, medieval: dm.medieval, armor: dm.armorIdx, mounted: dm.mounted, horse: dm.horseColor });
   }
 
   // ── 프레임 스텝 ──────────────────────────────────────────────

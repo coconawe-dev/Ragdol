@@ -1,6 +1,6 @@
-// RAGDOL 라이브 배포 확인 — 실제 GitHub Pages URL(?v=15) 부팅 · 상태 · D-렉스/이름표 · v9/v10 기능(스킬·확대 공원·독립 도시) · v13 언더테일 소환/스킬 · 콘솔 오류 0 · 간단한 타격 동작
+// RAGDOL 라이브 배포 확인 — 실제 GitHub Pages URL(?v=16) 부팅 · 상태 · D-렉스/이름표 · v9/v10 기능 · v13 언더테일 · v16 중세시대 마을·갑옷·기마병·중세 무기 11종 · 콘솔 오류 0
 import { chromium } from '/workspace/.headless/node_modules/playwright/index.mjs';
-const URL = process.env.URL || 'https://coconawe-dev.github.io/Ragdol/?v=15';
+const URL = process.env.URL || 'https://coconawe-dev.github.io/Ragdol/?v=16';
 const b = await chromium.launch({ args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-dev-shm-usage'] });
 const ctx = await b.newContext({ viewport: { width: 1180, height: 820 } });
 const p = await ctx.newPage();
@@ -44,7 +44,7 @@ const st = await p.evaluate(() => ({
 }));
 console.log('STATE', JSON.stringify(st));
 check(st.stage === 'park', '라이브 기본 맵 = 공원');
-check(st.stages.length === 7 && st.stages.includes('giant_house') && st.stages.includes('city') && st.stages.includes('undertale'), `맵 7곳 (${st.stages.join(', ')})`);
+check(st.stages.length === 8 && st.stages.includes('giant_house') && st.stages.includes('city') && st.stages.includes('undertale') && st.stages.includes('medieval_village'), `맵 8곳 (${st.stages.join(', ')})`);
 check(st.utDef && st.utDef.hx === 55 && st.utDef.hz === 40 && st.utDef.dummies === 0 && st.utDef.ut && st.utPanel && st.utPanelHidden === true && st.utBtns === 12 && st.utClear && st.utToggle && st.utFx && st.utViews === 0 && st.utSkills, `💛 v13: 언더테일 맵(${st.utDef?.hx * 2}×${st.utDef?.hz * 2}m · 더미 0) · 소환 패널(버튼 ${st.utBtns}개 · 공원에서는 숨김) · 스킬 VFX/사운드 준비`);
 check(st.n === 82 && st.alive === 82 && st.views >= 82, `확대 공원 더미 82마리 · 뷰 ${st.views}개 (${st.alive}/${st.n})`);
 check(st.hudAlive === '82/82', `상단 더미 카운터 표시 (${st.hudAlive})`);
@@ -67,6 +67,32 @@ check(st.drex === 1 && st.croc === 1 && st.boa === 1 && st.pens === 12 && st.gat
 const v15 = await p.evaluate(() => { const g = __ragdol; const bv = g.dinoViews.find((v) => v.meta && v.meta.isBoa); const sw = document.getElementById('set-compact'); return { segs: bv ? bv.meta.segments : 0, len: bv ? +bv.meta.approxLength.toFixed(1) : 0, sw: !!sw, aria: sw ? sw.getAttribute('aria-checked') : null, compactFn: typeof g.setCompactButtons, save: g.save.compactButtons, cls: document.body.classList.contains('compact-buttons'), phaseFn: typeof g.sandbox._utTryTransform, stam: typeof g.sandbox.dummies[0].ai.sta }; });
 check(v15.segs === 28 && v15.len >= 10 && v15.sw && v15.aria === 'false' && v15.compactFn === 'function' && v15.save === false && !v15.cls && v15.phaseFn === 'function' && v15.stam === 'number',
   `🐍📏💀 v15: 티타노보아 ${v15.segs}세그먼트 ≈${v15.len}m(2배) · 설정 '버튼 작게' 스위치(기본 OFF · body 클래스 없음) · 더미 스태미나·언더테일 페이즈 시스템 로드`);
+// v16: ⚔️🏰 중세시대 마을 · 중세 갑옷+칼 더미 40 · 10% 기마병(말) · 중세 무기 11종 · 무기 들면 추격
+const v16 = await p.evaluate(() => { const g = __ragdol; const md = g.stageDefs && g.stageDefs.medieval_village; const ids = ['medieval_sword', 'greatsword', 'warhammer', 'karambit', 'balisong', 'excalibur', 'slingshot', 'bow', 'crossbow', 'nailgun', 'revolver']; return { md: md ? { hx: md.halfX, hz: md.halfZ, n: md.dummyCount, med: !!md.medieval, nw: !!md.noWanted } : null, tools: Object.keys(g.weaponDefs || {}).length, newTools: ids.filter((i) => g.weaponDefs && g.weaponDefs[i]).length, names: ids.map((i) => (g.weaponDefs && g.weaponDefs[i] ? g.weaponDefs[i].name : '?')), hold: Object.keys(g.handTool.models).length, vm: Object.keys(g.viewModel.models).length }; });
+check(v16.md && v16.md.hx === 100 && v16.md.hz === 100 && v16.md.n === 40 && v16.md.med && v16.md.nw && v16.tools === 41 && v16.newTools === 11 && v16.hold === 41 && v16.vm === 41,
+  `⚔️🏰 v16: 중세시대 마을 ${v16.md?.hx * 2}×${v16.md?.hz * 2}m · 더미 ${v16.md?.n} · 경찰 없음 · 도구 ${v16.tools}종(신규 ${v16.newTools}: ${v16.names.join('/')}) · 모델 ${v16.vm}/${v16.hold}`);
+{
+  await p.evaluate(() => { const g = __ragdol; g.sandbox.mountRng = () => 0.9; g.switchStage('medieval_village'); });
+  await p.waitForFunction(() => __ragdol.sandbox.stage.id === 'medieval_village' && __ragdol.sandbox.dummies.length === 40, null, { timeout: 30000 });
+  await p.waitForFunction(() => __ragdol.sandbox.dummies.length === 40 && __ragdol.sandbox.dummies.every((d) => d.rd.state === 'kin'), null, { timeout: 40000 }).catch(() => {});
+  await p.waitForTimeout(300);
+  const m1 = await p.evaluate(() => { const g = __ragdol, sb = g.sandbox; let armorMin = 99, swords = 0; for (const dm of sb.dummies) { const v = g.dummyViews.get(dm.id); armorMin = Math.min(armorMin, v && v._armorParts ? v._armorParts.length : 0); if (g.knightSwords.get(dm.id) && g.knightSwords.get(dm.id).root.visible) swords++; } return { stage: sb.stage.id, n: sb.dummies.length, wanted: sb.wanted.enabled, armorMin, swords, meta: g.stageInfo && g.stageInfo.meta, horses: g.knightHorses.size }; });
+  check(m1.stage === 'medieval_village' && m1.n === 40 && m1.wanted === false && m1.armorMin >= 20 && m1.swords === 40 && m1.meta && m1.meta.houses === 31 && m1.meta.towers === 8 && m1.horses === 0,
+    `🏰 중세시대 마을 라이브 전환: 더미 ${m1.n} · 지명수배 OFF · 갑옷 파츠 최소 ${m1.armorMin} · 손에 든 검 ${m1.swords}자루 · 집 ${m1.meta?.houses}채/망루 ${m1.meta?.towers}기 · 말 ${m1.horses}필`);
+  await p.evaluate(() => { const g = __ragdol, sb = g.sandbox; let i = 0; sb.mountRng = () => ((i++ % 10) / 10); g.switchStage('park'); g.switchStage('medieval_village'); });
+  await p.waitForFunction(() => __ragdol.sandbox.stage.id === 'medieval_village' && __ragdol.sandbox.dummies.length === 40 && __ragdol.sandbox.dummies.every((d) => d.rd.state === 'kin'), null, { timeout: 40000 }).catch(() => {});
+  await p.waitForTimeout(300);
+  const m3 = await p.evaluate(() => { const g = __ragdol, sb = g.sandbox; const mounted = sb.dummies.filter((d) => d.mounted); return { mounted: mounted.length, horseViews: [...g.knightHorses.values()].filter((h) => h.root.visible && h.meta && h.meta.kind === 'horse').length, hp: mounted[0] && mounted[0].maxHp }; });
+  check(m3.mounted === 4 && m3.horseViews === 4 && m3.hp === 150, `🐎 기마병 10% — ${m3.mounted}/40 탑승(HP ${m3.hp}) · 말 뷰 ${m3.horseViews}필`);
+  const m4 = await p.evaluate(() => { const g = __ragdol, sb = g.sandbox; if (!g.save.unlocked.includes('medieval_sword')) g.save.unlocked.push('medieval_sword'); g.selectTool('medieval_sword'); const orig = g.renderer.render; g.renderer.render = () => {}; for (let i = 0; i < 60; i++) g.update(1 / 60); g.renderer.render = orig; return { chase: sb.dummies.filter((d) => d.ai.state === 'knightChase').length, n: sb.dummies.length, escaped: sb.dummies.filter((d) => d.ai.state === 'flee').length }; });
+  await p.waitForTimeout(150);
+  check(m4.chase === 40 && m4.escaped === 0, `⚔️ 중세시대 검 장착 → ${m4.chase}/${m4.n} 추격(knightChase) · 도망 ${m4.escaped} (무기를 들면 도망 대신 달려듦)`);
+  await p.evaluate(() => { const g = __ragdol; if (!g.save.unlocked.includes('punch')) g.save.unlocked.push('punch'); g.selectTool('punch'); g.switchStage('park'); });
+  await p.waitForFunction(() => __ragdol.sandbox.stage.id === 'park' && __ragdol.sandbox.dummies.length > 0, null, { timeout: 30000 });
+  await p.waitForTimeout(400);
+  const m5 = await p.evaluate(() => ({ stage: __ragdol.sandbox.stage.id, n: __ragdol.sandbox.dummies.length, utHidden: document.getElementById('ut-panel').classList.contains('hidden') }));
+  check(m5.stage === 'park' && m5.n === 82 && m5.utHidden === true, '↩️ 공원 복귀 (더미 82마리 · 언더테일 패널 숨김)');
+}
 // 간단한 타격 동작 (펀치)
 await p.evaluate(() => {
   const g = __ragdol, sb = g.sandbox; g.save.unlocked.includes('punch') || g.save.unlocked.push('punch'); g.selectTool('punch');

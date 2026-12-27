@@ -9,11 +9,14 @@ import {
   DINO_SKILLS, DINO_SKILL_IDS, DINO_SKILL_COUNT, TELEPORT_ONLY_STAGES, GIANT, PET_DEFS,
   DINO_SPECIES, HERO, HERO_SKILL_BY_ID, HERO_SKILL_IDS, isDroppableWeapon, isMeleeWeapon, isGunWeapon, isRangedWeapon,
   UT_CHARS, UT_BY_ID, UT_IDS, UT_SKILLS, UT_SKILL_IDS, UT, UT_PHASE,
+  MEDIEVAL, MEDIEVAL_ARMOR, HORSE_COLORS, isScaryWeapon,
 } from '../src/config.js';
 import { Ragdoll, STEP_DT, STAND_POSE, NODE_DEFS } from '../src/physics.js';
 import { Sandbox, RESPAWN_DELAY, CORPSE_TIME, LOD_FAR_DIST, LOD_FAR_INTERVAL, LOD_NEAR_DIST, AGENT_NET_KINDS, WANTED_CULPRIT_KINDS, packAgentsSnapshot, packHelisSnapshot, packWantedSnapshot, packUtSnapshot } from '../src/combat.js';
 import { getLayout, resolveCircle } from '../src/layout.js';
-import { writeHumanPose, writeCrawlPose, lerpAngle } from '../src/humanoid.js';
+import { writeHumanPose, writeCrawlPose, writeRidePose, lerpAngle } from '../src/humanoid.js';
+import { HAND_HOLDS, ViewModel } from '../src/models.js';
+import { Game } from '../src/game.js';
 
 let pass = 0, fail = 0;
 const check = (cond, msg) => { if (cond) { pass++; console.log('ok   ' + msg); } else { fail++; console.log('FAIL ' + msg); } };
@@ -42,7 +45,7 @@ const hitPart = (sb, dm, part, damage, opts = {}) => {
 
 // ── 1. 설정 무결성 ──────────────────────────────────────────
 section('1. 설정 무결성');
-check(WEAPONS.length === 30 && new Set(WEAPON_IDS).size === WEAPONS.length, `도구 30종(v7 19종 + v8 신규 10종 + v12 히어로 알약 1종), ID 중복 없음`);
+check(WEAPONS.length === 41 && new Set(WEAPON_IDS).size === WEAPONS.length, `도구 41종(v7 19종 + v8 신규 10종 + v12 히어로 알약 1종 + v16 중세 무기 11종), ID 중복 없음`);
 check(WEAPON_IDS.every((id) => WEAPON_BY_ID[id].emoji && WEAPON_BY_ID[id].name && WEAPON_BY_ID[id].desc && WEAPON_BY_ID[id].cooldown >= 0), '모든 도구에 이모지·이름·설명·쿨다운 존재');
 const requiredKinds = ['grab', 'instant', 'beam', 'projectile', 'place', 'sky', 'heal'];
 check(requiredKinds.every((k) => WEAPONS.some((w) => w.kind === k)), '7가지 도구 방식(grab/instant/beam/projectile/place/sky/heal) 모두 존재');
@@ -55,10 +58,10 @@ check(WEAPON_BY_ID.ar && WEAPON_BY_ID.ar.auto === true && WEAPON_BY_ID.ar.cooldo
   `🪖 돌격소총(AR) 추가 — 풀오토 cooldown ${WEAPON_BY_ID.ar?.cooldown}s · 가격 ${WEAPON_BY_ID.ar?.price} (샷건 ${WEAPON_BY_ID.gun.price} ~ 레일건 ${WEAPON_BY_ID.railgun.price} 사이)`);
 check(WEAPON_BY_ID.ar.spread > WEAPON_BY_ID.ar.adsSpread && WEAPON_BY_ID.gun.adsSpread < WEAPON_BY_ID.gun.spread && WEAPON_BY_ID.railgun.ads && WEAPON_BY_ID.railgun.ads.fov < 40,
   `🎯 조준(ADS) 설정: AR ${WEAPON_BY_ID.ar.spread}→${WEAPON_BY_ID.ar.adsSpread} · 샷건 ${WEAPON_BY_ID.gun.spread}→${WEAPON_BY_ID.gun.adsSpread} · 레일건 FOV ${WEAPON_BY_ID.railgun.ads.fov}`);
-check(RANGED_WEAPONS.join() === 'gun,ar,railgun,sniper,smg,minigun', `조준 지원 원거리 무기: ${RANGED_WEAPONS.join(', ')}`);
+check(RANGED_WEAPONS.join() === 'gun,ar,railgun,sniper,smg,minigun,revolver', `조준 지원 원거리 무기: ${RANGED_WEAPONS.join(', ')}`);
 check(WEAPON_BY_ID.medkit && WEAPON_BY_ID.medkit.kind === 'heal' && WEAPON_BY_ID.medkit.price === 0, '🩹 구급상자 무료 도구');
 check(SKIN_IDS.length === 4 && ['crash', 'wood', 'gold', 'robot'].every((s) => SKINS[s]), '더미 스킨 4종(크래시·나무·골드·로봇)');
-check(STAGE_IDS.length === 7 && STAGE_IDS[0] === 'park' && DEFAULT_STAGE === 'park' && STAGES.city && STAGES.giant_house && STAGES.undertale, `스테이지 7곳(공원·도시·실험실·아레나·우주기지·거인의 집·언더테일) · 기본 맵은 공원 (${STAGE_IDS.join(', ')})`);
+check(STAGE_IDS.length === 8 && STAGE_IDS[0] === 'park' && DEFAULT_STAGE === 'park' && STAGES.city && STAGES.giant_house && STAGES.undertale && STAGES.medieval_village, `스테이지 8곳(공원·도시·실험실·아레나·우주기지·거인의 집·언더테일·중세시대 마을) · 기본 맵은 공원 (${STAGE_IDS.join(', ')})`);
 check(STAGES.park.halfX === 259 && STAGES.park.halfZ === 175 && STAGES.city.halfX === 150 && STAGES.city.halfZ === 150 && STAGES.giant_house.halfX === 88 && STAGES.giant_house.halfZ === 74 && STAGES.giant_house.height === 80,
   `맵 크기: 공원 350×350m(+서쪽 쥬라기 84m = ${STAGES.park.halfX * 2}×${STAGES.park.halfZ * 2}m) · 독립 도시 ${STAGES.city.halfX * 2}×${STAGES.city.halfZ * 2}m · 거인의 집 ${STAGES.giant_house.halfX * 2}×${STAGES.giant_house.halfZ * 2}×${STAGES.giant_house.height}m`);
 check(WEAPON_BY_ID.sniper && WEAPON_BY_ID.sniper.price >= 640 && WEAPON_BY_ID.sniper.price <= 680 && WEAPON_BY_ID.sniper.range >= 200 && WEAPON_BY_ID.sniper.cooldown >= 1.0 && WEAPON_BY_ID.sniper.cooldown <= 1.2 && WEAPON_BY_ID.sniper.ads.fov >= 16 && WEAPON_BY_ID.sniper.ads.fov <= 18 && WEAPON_BY_ID.sniper.adsKick >= 0.10 && WEAPON_BY_ID.sniper.adsKick <= 0.13, `🎯 저격총: 가격 ${WEAPON_BY_ID.sniper?.price} · 사거리 ${WEAPON_BY_ID.sniper?.range}m · 쿨다운 ${WEAPON_BY_ID.sniper?.cooldown}s · 스코프 FOV ${WEAPON_BY_ID.sniper?.ads?.fov}° · 조준 반동 ${WEAPON_BY_ID.sniper?.adsKick}rad`);
@@ -3213,6 +3216,217 @@ section('39. v15 설정 — 버튼 작게(compactButtons) 기본 false · 세이
   check(s3.compactButtons === false && back.compactButtons === false, '↩️ false 저장 → 그대로 false (saveToString → sanitizeSave 왕복)');
   const s4 = sanitizeSave(JSON.stringify({ compactButtons: 'yes' }));
   check(s4.compactButtons === true, '🧪 비불리언 저장값은 불리언으로 정규화 (true)');
+}
+
+// ── 40. ⚔️🏰 v16 중세시대 마을 — 스테이지 정의·레이아웃·경찰 비활성 ─────────────
+section('40. ⚔️🏰 v16 중세시대 마을 — 스테이지 정의 · 레이아웃(집 31·망루 8·시장·마차·우물·파괴 소품) · 경찰 없음');
+{
+  const st = STAGES.medieval_village;
+  check(!!st && st.name === '중세시대 마을' && st.medieval === true && st.noWanted === true && st.halfX === 100 && st.halfZ === 100 && st.dummyCount === 40, `🏰 중세시대 마을 스테이지: ${st.halfX * 2}×${st.halfZ * 2}m · 더미 ${st.dummyCount}마리 · medieval · 지명수배 없음`);
+  check(TELEPORT_ONLY_STAGES.includes('medieval_village'), '중세시대 마을은 맵 선택/순간이동 전용 독립 맵');
+  const L = getLayout('medieval_village');
+  check(L.houses.length === 31 && L.towers.length === 8 && L.stalls.length === 4 && L.carts.length === 8 && L.well.x === 0 && L.well.z === 0 && L.flags.length === 8 && L.torches.length >= 40 && L.trees.length >= 20, `레이아웃: 중세 집 ${L.houses.length}채 · 성문 망루 ${L.towers.length}기 · 시장 천막 ${L.stalls.length}곳 · 마차 ${L.carts.length}대 · 우물 1 · 깃발 ${L.flags.length} · 횃불 ${L.torches.length} · 나무 ${L.trees.length}`);
+  const bkTypes = [...new Set(L.breakables.map((b) => b.type))];
+  check(L.breakables.length >= 30 && ['barrel', 'haybale', 'marketStall', 'crateTower', 'sign'].every((t) => bkTypes.includes(t)), `파괴 가능 소품 ${L.breakables.length}개: ${bkTypes.join(' · ')}`);
+  check(L.obstacles.length >= 120 && L.spawns.length >= 80 && L.waypoints.length >= 60 && L.houses.every((h) => h.obs && h.obs.box), `장애물 ${L.obstacles.length}개(집·망루·시장·마차·횃불·나무) · 스폰 ${L.spawns.length} · 웨이포인트 ${L.waypoints.length}`);
+  let blocked = 0; for (const p of L.spawns) { const r = resolveCircle(p.x, p.z, 0.6, L.obstacles, 99, 99); if (Math.hypot(r.x - p.x, r.z - p.z) > 0.05) blocked++; }
+  const psR = resolveCircle(L.playerStart.x, L.playerStart.z, 0.38, L.obstacles, 99, 99);
+  check(blocked === 0 && Math.hypot(psR.x - L.playerStart.x, psR.z - L.playerStart.z) < 0.01, `스폰 ${L.spawns.length}곳 전부 장애물 밖 · 플레이어 시작점 (${L.playerStart.x}, ${L.playerStart.z})도 비어 있음`);
+  const saved = sanitizeSave({ v: SAVE_VERSION, stage: 'medieval_village' });
+  check(saved.stage === 'medieval_village' && selectStage(saved, 'medieval_village'), '세이브: 중세시대 마을 스테이지 저장/복원');
+  const sb = new Sandbox({ seed: 21, stage: 'medieval_village', mountRng: () => 0.9 });
+  check(sb.stage.id === 'medieval_village' && sb.dummies.length === 40 && sb.wanted.enabled === false && sb.agents.length === 0 && sb.dinos.length === 0, '중세시대 마을 부팅: 더미 40마리 · 지명수배/경찰 비활성');
+  run(sb, 2.5);
+  check(sb.wanted.star === 0 && sb.agents.length === 0 && sb.dummies.every((d) => d.medieval && d.armorIdx >= 0 && d.armorIdx < MEDIEVAL_ARMOR.length), `2.5초 경과: 경찰 0 · 전원 중세 갑옷 변형(${MEDIEVAL_ARMOR.length}종: ${MEDIEVAL_ARMOR.map((a) => a.name).join('/')})`);
+}
+
+// ── 41. ⚔️ v16 중세 갑옷 더미 · 10% 기마병 스폰 ────────────────────
+section('41. ⚔️ v16 중세 갑옷 더미 + 10% 확률 말 탄 기마병 — HP ×1.5 · 말 색 바리에이션 · 주입 RNG');
+{
+  check(MEDIEVAL_ARMOR.length >= 3 && new Set(MEDIEVAL_ARMOR.map((a) => a.metal + '|' + a.cloth + '|' + a.plume)).size === MEDIEVAL_ARMOR.length && MEDIEVAL_ARMOR.every((a) => a.name && a.metal && a.trim && a.cloth && a.plume && a.leather && a.dark), `갑옷 바리에이션 ${MEDIEVAL_ARMOR.length}종: ${MEDIEVAL_ARMOR.map((a) => a.name).join(' · ')}`);
+  check(HORSE_COLORS.length === 4 && HORSE_COLORS.every((c) => c.coat && c.mane && c.hoof && c.saddle && c.cloth), `말 털색 바리에이션: ${HORSE_COLORS.map((c) => c.name).join(' · ')}`);
+  check(MEDIEVAL.mountChance === 0.1 && MEDIEVAL.mountedHpMul === 1.5 && MEDIEVAL.mountedSpeed > MEDIEVAL.footSpeed && MEDIEVAL.sword.damage > 0 && MEDIEVAL.sword.mountedDamage > MEDIEVAL.sword.damage && MEDIEVAL.sword.cooldownMin >= 1 && MEDIEVAL.sword.dur > MEDIEVAL.sword.hitAt, `기마 확률 ${MEDIEVAL.mountChance * 100}% · 기마 HP ×${MEDIEVAL.mountedHpMul} · 속도 보병 ${MEDIEVAL.footSpeed} → 기마 ${MEDIEVAL.mountedSpeed}m/s · 피해 ${MEDIEVAL.sword.damage}/${MEDIEVAL.sword.mountedDamage} · 쿨 ${MEDIEVAL.sword.cooldownMin}~${MEDIEVAL.sword.cooldownMax}s`);
+  let mi = 0;
+  const sbA = new Sandbox({ seed: 31, stage: 'medieval_village', mountRng: () => ((mi++ % 10) / 10) });
+  const mA = sbA.dummies.filter((d) => d.mounted);
+  check(sbA.dummies.length === 40 && mA.length === 4 && sbA.dummies.filter((d) => !d.mounted).length === 36, `10% 확률 검증 — 균등 RNG 주입 시 기마병 ${mA.length}/${sbA.dummies.length} (정확히 10%)`);
+  check(sbA.dummies.every((d) => (d.mounted ? d.maxHp === Math.round(100 * MEDIEVAL.mountedHpMul) : d.maxHp === 100)) && sbA.dummies.every((d) => d.horseColor >= 0 && d.horseColor < 4), `기마병 HP ${mA[0].maxHp} (보병 100 × 1.5) · 말 색 인덱스 ${[...new Set(sbA.dummies.map((d) => d.horseColor))].sort().join(',')}`);
+  const sbAll = new Sandbox({ seed: 32, stage: 'medieval_village', mountRng: () => 0.05 });
+  const sbNone = new Sandbox({ seed: 33, stage: 'medieval_village', mountRng: () => 0.5 });
+  check(sbAll.dummies.every((d) => d.mounted && d.maxHp === 150) && sbNone.dummies.every((d) => !d.mounted && d.maxHp === 100), 'mountRng 주입: 0.05 → 전원 기마병(HP 150) · 0.5 → 전원 보병(HP 100)');
+  const evs = sbA.drainEvents().filter((e) => e.type === 'spawn');
+  check(evs.length === 40 && evs.every((e) => e.medieval === true && e.armor >= 0 && typeof e.mounted === 'boolean' && e.horse >= 0) && evs.filter((e) => e.mounted).length === 4, `스폰 이벤트 ${evs.length}건에 medieval/armor/mounted/horse 포함(기마 ${evs.filter((e) => e.mounted).length}건) — 게스트 화면도 같은 갑옷·말로 표시`);
+  const sbD = new Sandbox({ seed: 34, stage: 'medieval_village' });
+  check(typeof sbD.mountRng === 'function' && sbD.mountRng !== sbA.mountRng && sbD.dummies.length === 40, '실서비스 기본 mountRng = Math.random (외부 주입 없이도 동작)');
+  const sbP = new Sandbox({ seed: 35, stage: 'park' });
+  check(sbP.dummies.every((d) => d.medieval === false && d.armorIdx === -1 && d.mounted === false), '공원 등 다른 맵 더미는 중세 갑옷/기마 없음');
+  // 승마 자세 — 골반이 안장 높이, 다리를 벌려 말몸통 바깥, 왼손 고삐·오른손 칼
+  const rig = new Ragdoll({ gravity: 0, halfX: 100, halfZ: 100, height: 40, x: 0, z: 0 });
+  writeRidePose(rig, { x: 0, y: 0, z: 0, yaw: 0, phase: 0.4, time: 1.2, walk: 1, run: 0.8, seatY: MEDIEVAL.rideY, armR: { swing: 1.1, spread: 0.26, bend: 0.32 } });
+  const N = (n) => rig.node(n);
+  const pelvisY = N('pelvis').y, kneeSpan = Math.abs(N('kneeL').x - N('kneeR').x), footY = (N('footL').y + N('footR').y) / 2, handReach = Math.hypot(N('handR').x - N('shoulderR').x, N('handR').y - N('shoulderR').y, N('handR').z - N('shoulderR').z);
+  check(Math.abs(pelvisY - MEDIEVAL.rideY) < 0.09 && kneeSpan > 0.8 && footY > 0.85 && footY < 1.15 && rig.nodes.every((n) => Number.isFinite(n.x + n.y + n.z)) && handReach > 0.4 && handReach < 0.8, `🐎 승마 자세: 골반 y ${pelvisY.toFixed(2)}m(안장 ${MEDIEVAL.rideY}) · 무릎 좌우 간격 ${kneeSpan.toFixed(2)}m(말 등 바깥) · 발 y ${footY.toFixed(2)}m(등자 높이) · 팔 뻗음 ${handReach.toFixed(2)}m — 노드 유한`);
+}
+
+// ── 42. ⚔️ v16 중세 기사 전투 AI ─────────────────────────────────
+section('42. ⚔️ v16 중세 기사 AI — 무기를 들면 도망 대신 추격·칼 공격 · 비무장 배회 · 맞으면 반격 · 스태미나 · 기마 돌진');
+{
+  const sb = new Sandbox({ seed: 41, stage: 'medieval_village', mountRng: () => 0.9 });
+  sb.dummies.forEach((x, i) => { if (i > 0) { x.ai.x = 92 * Math.cos(i); x.ai.z = 92 * Math.sin(i); x.ai.waitT = 999; } });
+  const d = sb.dummies[0], pl = sb.player;
+  pl.x = 0; pl.z = 0; pl.hp = 100;
+  d.ai.x = 12; d.ai.z = 10; d.rd.reset(12, 10, 0, false); d.rd.setKinematic(); d.ai.state = 'idle'; d.ai.waitT = 999;
+  sb.setPlayerTool(null);
+  run(sb, 1.5);
+  check(d.ai.state !== 'knightChase' && d.ai.state !== 'flee' && Math.hypot(d.ai.x - pl.x, d.ai.z - pl.z) > 8, `비무장(도구 없음): 기사가 추격하지 않고 배회 (상태 ${d.ai.state} · 거리 ${Math.hypot(d.ai.x - pl.x, d.ai.z - pl.z).toFixed(1)}m)`);
+  sb.setPlayerTool('medieval_sword');
+  sb.drainEvents();
+  let swings = 0, hurtEv = 0, chaseEv = 0, first = '', minD = 99, firstHurt = null, fleeEv = 0;
+  for (let i = 0; i < 60 * 8; i++) {
+    sb.step(1 / 60);
+    for (const e of sb.drainEvents()) { if (e.type === 'knightSwing') swings++; if (e.type === 'playerHurt') { hurtEv++; if (!firstHurt) firstHurt = { ...e }; } if (e.type === 'knightChase') chaseEv++; if (e.type === 'flee' && e.id === d.id) fleeEv++; }
+    if (!first) first = d.ai.state;
+    minD = Math.min(minD, Math.hypot(d.ai.x - pl.x, d.ai.z - pl.z));
+  }
+  check(first === 'knightChase' && chaseEv >= 1 && fleeEv === 0 && minD <= MEDIEVAL.sword.range + 0.1 && swings >= 3, `무기(중세시대 검) 장착: 도망(flee ${fleeEv}회) 없이 knightChase 돌격 (최단거리 ${minD.toFixed(2)}m ≤ 사거리 ${MEDIEVAL.sword.range} · 칼 휘두름 ${swings}회)`);
+  check(hurtEv >= 1 && firstHurt && firstHurt.source === 'knight' && firstHurt.hp === 100 - MEDIEVAL.sword.damage && pl.hp < 100, `칼 공격 적중 → playerHurt(knight) ${hurtEv}회 · HP 100 → ${firstHurt ? firstHurt.hp : '-'} (피해 ${MEDIEVAL.sword.damage}) · 현재 HP ${pl.hp}`);
+  check(swings >= 3 && 8 / swings >= MEDIEVAL.sword.cooldownMin * 0.75, `칼 공격 쿨타임: 8초에 ${swings}회 (약 ${(8 / swings).toFixed(2)}초 간격 · 최소 쿨 ${MEDIEVAL.sword.cooldownMin}s)`);
+  sb.setPlayerTool(null);
+  let swingsAfter = 0;
+  for (let i = 0; i < 60 * 2.2; i++) { sb.step(1 / 60); for (const e of sb.drainEvents()) if (e.type === 'knightSwing') swingsAfter++; }
+  check(d.ai.state !== 'knightChase' && d.knightAggroT === 0 && swingsAfter === 0, `무기를 집어넣으면 추격 중단 · 배회 복귀 (상태 ${d.ai.state} · 추가 휘두름 ${swingsAfter})`);
+  run(sb, 1.0);
+  d.ai.state = 'idle'; d.ai.waitT = 999; pl.hp = 100;
+  const chest = d.rd.node('chest');
+  sb.applyHit(d, { point: { x: chest.x, y: chest.y, z: chest.z }, dir: { x: 0, y: 0.05, z: 1 }, damage: 5, impulse: 2, up: 0, radius: 0.3, source: 'punch', noCrit: true });
+  run(sb, 0.6);
+  check(d.knightAggroT > 0 && d.ai.state === 'knightChase', `빈손이어도 공격받으면 반격: knightAggroT ${d.knightAggroT.toFixed(1)}s · 상태 ${d.ai.state}`);
+  run(sb, 7.5);
+  check(d.ai.state !== 'knightChase' && d.knightAggroT === 0, `반격 유지 시간(${MEDIEVAL.aggroTime}초)이 지나면 다시 배회 (상태 ${d.ai.state})`);
+
+  // 러닝 스태미나 — 멀리서 달려와 7초 달리면 지쳐 숨 고르고(속도 급감) 다시 추격
+  const sbS = new Sandbox({ seed: 42, stage: 'medieval_village', mountRng: () => 0.9 });
+  sbS.dummies.forEach((x, i) => { if (i > 0) { x.ai.x = 92 * Math.cos(i); x.ai.z = 92 * Math.sin(i); x.ai.waitT = 999; } });
+  const dS = sbS.dummies[0], plS = sbS.player; plS.x = 0; plS.z = 0;
+  dS.ai.x = 60; dS.ai.z = 0; dS.rd.reset(60, 0, 0, false); dS.rd.setKinematic(); dS.ai.state = 'idle'; dS.ai.waitT = 999;
+  sbS.setPlayerTool('katana');
+  let exEv = 0, exT = -1, minSta = 1, maxSpBefore = 0, slowSp = 99, t = 0, recovered = false, pantSeen = false;
+  for (let i = 0; i < 60 * 14; i++) {
+    const px = dS.ai.x, pz = dS.ai.z;
+    sbS.step(1 / 60); t += 1 / 60;
+    for (const e of sbS.drainEvents()) if (e.type === 'exhaust' && e.id === dS.id) { exEv++; if (exT < 0) exT = t; }
+    const sp = Math.hypot(dS.ai.x - px, dS.ai.z - pz) * 60;
+    minSta = Math.min(minSta, dS.ai.sta);
+    if (t < 6.4) maxSpBefore = Math.max(maxSpBefore, sp);
+    if (dS.ai.exhaustT > 0) { slowSp = Math.min(slowSp, sp); if (dS.ai.pantK > 0.2) pantSeen = true; }
+    if (exEv > 0 && dS.ai.exhaustT <= 0 && sp > 3.8) recovered = true;
+  }
+  check(exEv === 1 && exT > 6.3 && exT < 8.2 && minSta < 0.12 && maxSpBefore > MEDIEVAL.footSpeed * 0.9 && slowSp < 1.8 && recovered && pantSeen, `🏃 차량 스태미나: ${exT.toFixed(2)}초 달리면 탈진 → 속도 ${maxSpBefore.toFixed(2)} → ${slowSp.toFixed(2)}m/s(헐떡임) → 회복 후 다시 ${MEDIEVAL.footSpeed}m/s 추격 (잔여 sta ${minSta.toFixed(2)})`);
+
+  // 기마병 — 속도 6.6 · 피해 11 · 승마 자세 유지 · KO 시 말과 함께 쓰러짐
+  const sbM = new Sandbox({ seed: 43, stage: 'medieval_village', mountRng: () => 0.05 });
+  sbM.dummies.forEach((x, i) => { if (i > 0) { x.ai.x = 92 * Math.cos(i); x.ai.z = 92 * Math.sin(i); x.ai.waitT = 999; } });
+  const dM = sbM.dummies[0], plM = sbM.player; plM.x = 0; plM.z = 0; plM.hp = 100;
+  dM.ai.x = 22; dM.ai.z = 0; dM.rd.reset(22, 0, 0, false); dM.rd.setKinematic(); dM.ai.state = 'idle'; dM.ai.waitT = 999;
+  sbM.setPlayerTool('katana'); sbM.drainEvents();
+  let maxSp = 0, prev = { x: dM.ai.x, z: dM.ai.z }, mSwings = 0, mHurts = [], pedY = [], joltKick = 0;
+  for (let i = 0; i < 60 * 6; i++) {
+    sbM.step(1 / 60);
+    const sp = Math.hypot(dM.ai.x - prev.x, dM.ai.z - prev.z) * 60; prev = { x: dM.ai.x, z: dM.ai.z };
+    if (i < 150) maxSp = Math.max(maxSp, sp);
+    for (const e of sbM.drainEvents()) { if (e.type === 'knightSwing') mSwings++; if (e.type === 'playerHurt') { mHurts.push(e); joltKick = Math.max(joltKick, Math.hypot(plM.vx, plM.vz)); } }
+    if (i % 10 === 0 && dM.rd.state === 'kin') pedY.push(dM.rd.node('pelvis').y);
+  }
+  check(maxSp >= MEDIEVAL.mountedSpeed * 0.9 && maxSp > MEDIEVAL.footSpeed + 1, `🐎 기마병 돌진 속도 ${maxSp.toFixed(2)}m/s (보병 ${MEDIEVAL.footSpeed} · 기대 ${MEDIEVAL.mountedSpeed})`);
+  check(mSwings >= 1 && mHurts.some((e) => e.mounted && e.source === 'knight' && e.dmg === MEDIEVAL.sword.mountedDamage), `기마 칼 공격: 휘두름 ${mSwings}회 · 기마 피해 ${MEDIEVAL.sword.mountedDamage} (playerHurt ${mHurts.length}건 · mounted ${mHurts.filter((e) => e.mounted).length})`);
+  check(pedY.length > 5 && pedY.every((y) => Math.abs(y - MEDIEVAL.rideY) < 0.12) && dM.mounted === true, `기승 자세 유지: 골반 y ${Math.min(...pedY).toFixed(2)}~${Math.max(...pedY).toFixed(2)}m (안장 ${MEDIEVAL.rideY}) · mounted 유지`);
+  const chestM = dM.rd.node('chest');
+  sbM.applyHit(dM, { point: { x: chestM.x, y: chestM.y, z: chestM.z }, dir: { x: 0, y: 0.1, z: 1 }, damage: 9999, impulse: 20, up: 5, radius: 0.5, source: 'hammer', noCrit: true });
+  run(sbM, 1.0);
+  check(dM.alive === false && dM.mounted === true && dM.rd.state !== 'kin' && dM.rd.center().y < 1.0, `💀 기마병 KO: 말과 함께 쓰러짐(낙마 래그돌 · mounted 유지로 말 쓰러짐 연출 · 몸통 y ${dM.rd.center().y.toFixed(2)}m)`);
+  const sbF = new Sandbox({ seed: 44, stage: 'medieval_village', mountRng: () => 0.05 });
+  const dF = sbF.dummies[0]; const cF = dF.rd.node('chest');
+  sbF.applyHit(dF, { point: { x: cF.x, y: cF.y, z: cF.z }, dir: { x: 0, y: 0.1, z: 1 }, damage: 20, impulse: 30, up: 8, radius: 0.5, source: 'bat', noCrit: true });
+  run(sbF, 0.5);
+  check(dF.alive && dF.mounted === false && dF.rd.state !== 'kin', '말에서 떨어지면(생존) 기마 해제 → 보병으로 전투 (mounted false · 래그돌)');
+}
+
+// ── 43. ⚔️ v16 중세시대 무기 11종 ───────────────────────────────
+section('43. ⚔️ v16 중세시대 무기 11종 — 정의·가격·분류·그립(HAND_HOLDS)·근접/총격/투사체·검기·멀티 스냅샷');
+{
+  const NEW = ['medieval_sword', 'greatsword', 'warhammer', 'karambit', 'balisong', 'excalibur', 'slingshot', 'bow', 'crossbow', 'nailgun', 'revolver'];
+  const wNew = NEW.map((id) => WEAPON_BY_ID[id]);
+  check(WEAPONS.length === 41 && NEW.every((id) => WEAPON_BY_ID[id]) && new Set(WEAPON_IDS).size === WEAPONS.length, `도구 41종 (30 + v16 중세 무기 11종): ${wNew.map((w) => w.name).join(' · ')}`);
+  check(wNew.every((w) => w.emoji && w.name && w.desc && w.cooldown > 0 && w.price > 0 && w.damage > 0), '11종 전부 이모지·한국어 이름·설명·쿨타임·가격·피해 정의');
+  check(wNew.map((w) => w.price).join() === '120,480,700,260,300,940,180,360,560,520,600' && FREE_WEAPONS.length === 6, `가격: 중세시대 검 ${WEAPON_BY_ID.medieval_sword.price}코인(가장 저렴) → X칼리버 ${WEAPON_BY_ID.excalibur.price}코인 · 무료 도구 6종 유지`);
+  check(isMeleeWeapon('medieval_sword') && isMeleeWeapon('greatsword') && isMeleeWeapon('warhammer') && isMeleeWeapon('karambit') && isMeleeWeapon('balisong') && isMeleeWeapon('excalibur') && isGunWeapon('slingshot') && isGunWeapon('bow') && isGunWeapon('crossbow') && isGunWeapon('nailgun') && isGunWeapon('revolver'), '분류: 근접 6종(검·대검·전투해머·카람빗·발리송·X칼리버) · 원거리 5종(새총·활·석궁·네일건·리볼버)');
+  check(NEW.every((id) => isScaryWeapon(id)) && isDroppableWeapon('greatsword') && isDroppableWeapon('revolver'), '11종 모두 위협 무기(SCARY) · 바닥에 버리기 가능(더미가 주워 듦)');
+  check(WEAPON_BY_ID.hammer && WEAPON_BY_ID.warhammer && WEAPON_BY_ID.hammer.id !== WEAPON_BY_ID.warhammer.id && WEAPON_BY_ID.warhammer.price > 0 && WEAPON_BY_ID.warhammer.damage > WEAPON_BY_ID.hammer.damage && WEAPON_BY_ID.warhammer.name === '전투 해머', `해머: 기본 '${WEAPON_BY_ID.hammer.name}'(무료)와 별개로 '${WEAPON_BY_ID.warhammer.name}' 추가 (피해 ${WEAPON_BY_ID.hammer.damage} → ${WEAPON_BY_ID.warhammer.damage} · ${WEAPON_BY_ID.warhammer.price}코인)`);
+  const rots = ViewModel.baseRots();
+  const holdsOk = NEW.every((id) => HAND_HOLDS[id] && Array.isArray(HAND_HOLDS[id].r) && Array.isArray(HAND_HOLDS[id].p) && HAND_HOLDS[id].p.every((v) => Number.isFinite(v)) && Array.isArray(rots[id]) && rots[id].every((v) => Number.isFinite(v)));
+  check(holdsOk, '🖐️ 3인칭 HAND_HOLDS 그립 표 + 1인칭 baseRots 11종 모두 정의 (그립 오프셋 유한)');
+  const swP = HAND_HOLDS.medieval_sword.p, swLen = Math.hypot(...swP);
+  check(Math.abs(swLen - 0.12) < 1e-4 && HAND_HOLDS.warhammer.p[1] > 0 && HAND_HOLDS.bow.p.every((v) => Math.abs(v) < 1e-9), `그립 검증: 중세시대 검 |p| = ${swLen.toFixed(3)}m(= 손잡이 오프셋 0.12m, 손이 칼자루를 쥠) · 전투해머 p.y ${HAND_HOLDS.warhammer.p[1].toFixed(3)} · 활 원점 그립`);
+  // 무기별 특성 수치
+  check(WEAPON_BY_ID.greatsword.maxTargets >= 3 && WEAPON_BY_ID.greatsword.damage > WEAPON_BY_ID.medieval_sword.damage && WEAPON_BY_ID.warhammer.impulse > WEAPON_BY_ID.greatsword.impulse && WEAPON_BY_ID.excalibur.waveDamage > 0 && WEAPON_BY_ID.excalibur.waveRange >= 10 && WEAPON_BY_ID.karambit.cooldown < 0.25 && WEAPON_BY_ID.balisong.cooldown < 0.25, `특성: 대검 ${WEAPON_BY_ID.greatsword.damage}피해·최대 ${WEAPON_BY_ID.greatsword.maxTargets}명 · 전투해머 ${WEAPON_BY_ID.warhammer.damage}피해·충격 ${WEAPON_BY_ID.warhammer.impulse} · X칼리버 검기 ${WEAPON_BY_ID.excalibur.waveDamage}피해×${WEAPON_BY_ID.excalibur.waveRange}m · 카람빗/발리송 쿨 ${WEAPON_BY_ID.karambit.cooldown}/${WEAPON_BY_ID.balisong.cooldown}s`);
+  check(WEAPON_BY_ID.slingshot.proj === 'pebble' && WEAPON_BY_ID.bow.proj === 'arrow' && WEAPON_BY_ID.crossbow.proj === 'bolt' && WEAPON_BY_ID.crossbow.pierce >= 1 && WEAPON_BY_ID.nailgun.proj === 'nail' && WEAPON_BY_ID.nailgun.auto === true && WEAPON_BY_ID.revolver.kind === 'instant' && WEAPON_BY_ID.revolver.kick > 0 && WEAPON_BY_ID.revolver.ads, `원거리: 새총 자갈 · 활 화살 · 석궁 볼트(관통 ${WEAPON_BY_ID.crossbow.pierce}) · 네일건 못 연사(쿨 ${WEAPON_BY_ID.nailgun.cooldown}s) · 리볼버 단발 히트스캔(상향 반동 ${WEAPON_BY_ID.revolver.kick})`);
+  // 근접 타격 — 다중 타격/피해/사거리
+  const mkPark = (seed) => { const s = new Sandbox({ seed, stage: 'park' }); s.dummies.forEach((x, i) => { if (i > 0) { x.ai.x = 92 * Math.cos(i); x.ai.z = 92 * Math.sin(i); x.ai.waitT = 999; x.ai.state = 'idle'; } }); return s; };
+  const place = (s, d, x, z) => { d.ai.x = x; d.ai.z = z; d.rd.reset(x, z, 0, false); d.rd.setKinematic(); writeHumanPose(d.rd, { x, z, yaw: Math.PI, phase: 0, time: 0 }); d.ai.state = 'idle'; d.ai.waitT = 999; d.grace = 0; };
+  {
+    const s = mkPark(51);
+    const d0 = s.dummies[0], d1 = s.dummies[1], d2 = s.dummies[2], far = s.dummies[3];
+    place(s, d0, 0, 2.3); place(s, d1, 0.75, 2.5); place(s, d2, -0.7, 2.6); place(s, far, 0, 8);
+    const gs = WEAPON_BY_ID.greatsword;
+    const res = s.meleeStrike({ x: 0, y: 1.1, z: 0 }, { x: 0, z: 1 }, gs);
+    const ids = res.map((h) => h.dm.id);
+    check(res.length === 3 && ids.includes(d0.id) && ids.includes(d1.id) && ids.includes(d2.id) && d0.hp < 100 && far.hp === 100, `⚔️ 대검 광역 베기: 전방 3명 동시 타격 (${res.length}명 · 사거리 ${gs.range}m · 8m 뒤 더미는 그대로)`);
+  }
+  {
+    const checks = [];
+    for (const [id, dist] of [['medieval_sword', 2.4], ['warhammer', 2.5], ['karambit', 1.8], ['balisong', 1.9], ['excalibur', 2.6]]) {
+      const s = mkPark(52);
+      const d = s.dummies[0]; place(s, d, 0, dist);
+      const w = WEAPON_BY_ID[id];
+      const r = s.meleeStrike({ x: 0, y: 1.1, z: 0 }, { x: 0, z: 1 }, w);
+      checks.push({ id, hit: !!(r.length === 1 && r[0].dm.id === d.id), dealt: 100 - d.hp, w });
+    }
+    check(checks.every((c) => c.hit && c.dealt >= c.w.damage * 0.8 && c.dealt <= c.w.damage * 1.6), `근접 5종 타격 성공: ${checks.map((c) => `${WEAPON_BY_ID[c.id].name} ${c.dealt}피해`).join(' · ')}`);
+    const s2 = mkPark(53); const df = s2.dummies[0]; place(s2, df, 0, 6);
+    const rFar = s2.meleeStrike({ x: 0, y: 1.1, z: 0 }, { x: 0, z: 1 }, WEAPON_BY_ID.medieval_sword);
+    check(rFar.length === 0, `중세시대 검 사거리 ${WEAPON_BY_ID.medieval_sword.range}m — 6m 밖은 안 맞음`);
+  }
+  // X칼리버 검기(관통 충격파) · 리볼버 히트스캔
+  {
+    const s = mkPark(54);
+    const d = s.dummies[0], d2 = s.dummies[1]; place(s, d, 0, 6); place(s, d2, 0.3, 11);
+    const w = WEAPON_BY_ID.excalibur;
+    const waveW = { id: 'excaliburWave', damage: w.waveDamage, impulse: w.waveImpulse, up: w.waveUp, radius: 0.6, range: w.waveRange };
+    const r = s.waveStrike({ x: 0, y: 1.1, z: 0 }, { x: 0, z: 1 }, waveW);
+    check(r.hits.length === 2 && d.hp <= 100 - w.waveDamage * 0.85 && d2.hp <= 100 - w.waveDamage * 0.85, `✨ X칼리버 검기: 6m·11m 두 더미 관통 적중 (${r.hits.length}명 · 피해 ${100 - d.hp}/${100 - d2.hp} · 사거리 ${w.waveRange}m)`);
+  }
+  {
+    const s = mkPark(55);
+    const d = s.dummies[0]; place(s, d, 0, 20);
+    const w = WEAPON_BY_ID.revolver;
+    const r = s.hitscanShot({ x: 0, y: 1.1, z: 0 }, { x: 0, y: 0.0, z: 1 }, w, { spread: 0 });
+    check(r.hits.length >= 1 && d.hp <= 100 - w.damage * 0.85, `🔫 리볼버 히트스캔: 20m 밖 더미 적중 (피해 ${100 - d.hp} · 명중 ${r.hits.length} · 넉백 충격 ${w.impulse})`);
+  }
+  // 멀티 스냅샷 — 중세 외형/기마/공격 플래그가 게스트에게 그대로
+  {
+    let mi2 = 0;
+    const host = new Sandbox({ seed: 61, stage: 'medieval_village', mountRng: () => ((mi2++ % 10) / 10) });
+    const guest = new Sandbox({ seed: 62, stage: 'medieval_village', mountRng: () => 0.9 });
+    host.dummies[5].attackAnim = 0.3; host.dummies[5].ai.state = 'knightChase';
+    const snap = Game.prototype.buildSnapshot.call({ sandbox: host });
+    const d5 = snap.d[5];
+    const guestOk = (() => {
+      Game.prototype._applyDummySnap.call({ sandbox: guest, _syncRemoteDead() {} }, snap);
+      return guest.dummies.every((g, i) => g.medieval === true && g.armorIdx === host.dummies[i].armorIdx && g.mounted === host.dummies[i].mounted && g.horseColor === host.dummies[i].horseColor);
+    })();
+    check(snap.d.length === 40 && snap.d[0].length >= 9 && guestOk && guest.dummies.filter((g) => g.mounted).length === 4 && guest.dummies[5].attackAnim > 0 && guest.dummies[5]._netKnightChase === true, `🌐 멀티 스냅샷: 더미 항목 9필드 [x,z,hp,alive,kin,mask,기사플래그,갑옷,말색] — 게스트 40마리가 갑옷·기마(${guest.dummies.filter((g) => g.mounted).length}마리)·말색·칼 휘두름(0.22s)까지 동기화`);
+    check((d5[6] & 8) !== 0 && (d5[6] & 2) !== 0 && (d5[6] & 4) !== 0, `기사 플래그 비트 검증: 더미#5 kf=${d5[6]} (bit3 중세=${(d5[6] & 8) ? 1 : 0} · bit1 휘두름=${(d5[6] & 2) ? 1 : 0} · bit2 추격=${(d5[6] & 4) ? 1 : 0})`);
+  }
 }
 
 console.log(`\n결과: ${pass} 통과 / ${fail} 실패`);
