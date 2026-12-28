@@ -3,7 +3,7 @@
 밝은 낮의 **공원**을 뛰어다니며, **나도 더미 같은 관절형 사람**이 되어 공원을 산책하는 **AI 더미 28마리**를 19종 무기·도구로 날려 버리는 웹 샌드박스 게임.
 (로블록스 *초현실적인 래그돌* 감성 — 부위별 부상·바디 스캔 X-ray·말풍선·잡기/던지기·재해 이벤트)
 
-- **라이브**: https://coconawe-dev.github.io/Ragdol/?v=16
+- **라이브**: https://coconawe-dev.github.io/Ragdol/?v=17
 - **저장소**: https://github.com/coconawe-dev/Ragdol
 - 설치 없이 브라우저에서 바로 실행 — Three.js 0.169 는 저장소에 포함된 로컬 벤더(`vendor/three.module.js`), 모든 3D 모델·무대·이펙트·효과음은 **코드로 절차 생성**(외부 이미지·모델·음원 파일 없음)
 - **아이패드(iPadOS Safari)·스마트폰 터치 최적화** + 데스크톱 마우스/키보드 지원, `localStorage` 자동 저장
@@ -157,7 +157,7 @@ src/
   stages.js     공원(절차적 캔버스 텍스처·분수·나무/벤치/가로등 인스턴싱·정자·아치·울타리·꽃밭) + 실험실/아레나/우주기지/거인의 집/도시/언더테일 + 파괴물
   undertale.js  v13: 언더테일 캐릭터 12종 전용 3D 모델·모션(UtCharView) + 소환/스킬 VFX 매니저(UtSkillFx)
   medieval.js   v16: 중세 기사 갑옷 29파츠(setDummyArmor) · 기사 롱소드(SwordView) · 절차적 말+승마(HorseView)
-  effects.js    파티클 풀 · 충격파 링 · 스윙 궤적 · 번개 아크 · 빔 · 얼음 파편 · 블랙홀 소용돌이 · 코인/파편
+  effects.js    파티클 풀 · 충격파 링 · 스윙 궤적 · 번개 아크 · 빔 · 얼음 파편 · 블랙홀 소용돌이 · 파편 (v17: 코인 버스트 제거)
   audio.js      프로시저럴 Web Audio 효과음(발소리 없는 스윙·타격·폭발·번개·냉동·화염·재해 루프 등) — iOS/iPadOS Safari: interrupted 복구·무음 스위치 우회(audioSession=playback)·제스처 언락
   game.js       렌더러·3인칭 오버더숄더 카메라·키보드/마우스/터치 입력·무기 18종 발사/빔/잡기·투사체·재해 연출·적응형 해상도
   ui.js         HUD·팝업·말풍선·바디 스캔 패널·재해 메뉴·상점/맵/스킨 시트·구매 모달
@@ -177,7 +177,8 @@ qa/run.sh qa/mobile.mjs       # iPad 세로/가로 · iPhone 세로/가로: 겹�
 qa/run.sh qa/visual.mjs       # 비주얼 투어 스크린샷 + 보조 맵 3곳 렌더 확인
 qa/run.sh qa/audio.mjs        # 오디오: 첫 제스처 언락(터치 포함)·AudioContext running·master→comp→destination 배선·Analyser 실파형·효과음 28종·루프 4종·음소거 버튼·interrupted 복구·audioSession=playback
 qa/run.sh qa/v16.mjs          # v16: 중세시대 마을(집 31·망루 8·소품 41) · 갑옷+검 더미 40 · 10% 기마병(말) · 무기 들면 추격·칼 공격 AI · 중세 무기 11종
-qa/run.sh qa/live.mjs         # 라이브 배포(https://coconawe-dev.github.io/Ragdol/?v=16) HTTP 200 · 부팅 · 타격 · 언더테일 12종 소환/스킬 · 중세시대 마을 · 오류 0
+qa/run.sh qa/v17.mjs          # v17: 석궁 ADS(1인칭·3인칭·모바일 🎯 조준 버튼·FOV 46°·반동/명중) · 더미 코인 연출 제거 · 히어로 변신 위협(공원 도망·중세 추격)
+qa/run.sh qa/live.mjs         # 라이브 배포(https://coconawe-dev.github.io/Ragdol/?v=17) HTTP 200 · 부팅 · 타격 · 언더테일 12종 소환/스킬 · 중세시대 마을 · v17 석궁 ADS/코인/히어로 · 오류 0
 qa/run.sh qa/v6.mjs           # v6: 도시(건물 54·사람 26)·지명수배 1~10별 출동 병력·헬기·설정 ON/OFF·의사 소환·180° 시점·쥬라기 공원(우리 10·공룡 13·열쇠)
 qa/run.sh qa/v7.mjs           # v7: D-렉스 6지·돔 머리·텍스처·다각도 캡처·우리 해금/탈출/포식 · 공룡 13마리 이름표 스프라이트 · 지명수배 1→10별 상승·상향 병력·병력 KO 점수
 qa/run.sh qa/v8.mjs           # v8: 화질(DPR·그림자 4096·PMREM 환경맵·이방성 16·3구역 PBR 바닥·건물 창문·하늘) · 표지판 리디자인(PBR 판면·입체 테두리·땅에 박힌 기둥) · 신규 무기 10종(상점 구매·3D 모델·발사) · KO 시 몸 분리 없음
@@ -313,6 +314,17 @@ qa/run.sh qa/party.mjs        # 👥 멀티플레이(방 만들기·코드 입�
 - 🐍 **티타노보아 크기 1/2.3배** (`scale: 1 → 0.435`) — 몸길이 약 12.9m → **약 5.6m**, 굵기·히트박스·이름표 높이·스킬 사거리까지 비례 축소. 바닥에 자연스럽게 붙고, 물기 돌진 속도·물기 판정에 하한을 두어 작아져도 도망가는 더미를 잡는다.
 - 🐊 사르코수쿠스 HP는 **1,850 유지**(3200 상향 요청은 취소됨).
 - 테스트: `tests/smoke.mjs` 590건 통과 (v14 섹션 33 추가) · `qa/v14.mjs` 26건 통과(콘솔 오류 0) · `qa/party.mjs` 23건 · `qa/v11.mjs` 25건 · `qa/v12.mjs` 45건 · `qa/v13.mjs` 39건 통과.
+---
+
+## 🆕 v17 업데이트 요약 (`?v=17`)
+- 🎯 **석궁(`crossbow`) ADS(정밀 조준) 추가** — 기존 총기·리볼버와 같은 조준 체계에 석궁을 연결:
+  - `src/config.js`: `ads: { fov: 46 }`(비조준 62° → 조준 46°, 리볼버/소총급 확대) · `adsKick: 0.08`(조준 사격 시 시선이 위로 약 4.6° 반동) · `adsSpread: 0`(비조준·조준 모두 퍼짐 0 정밀) · `RANGED_WEAPONS` 8종에 포함 (`gun,ar,railgun,sniper,smg,minigun,crossbow,revolver`) → 모바일 `🎯 조준` 버튼 · PC 우클릭 홀드 / `Shift` · 크로스헤어 조준 모드 · 3인칭 오버더숄더 전환 · 지수 보간(`adsT`) 그대로 동작. `bow`(활)·새총·네일건은 조준 미지원 유지.
+  - `src/game.js`: 조준 사격 시 `adsRecoil`/`kickback`(미세 킥백) + `addAdsRecoil`(시선 상향 반동 0.08rad) + 흔들림 0.5배 · fovKick 0.22배, 비조준 사격은 기존 `recoil` 그대로. 발사 방향은 조준점을 향해 조준선 중앙에서 곧게 날아간다.
+  - `src/models.js` (`ViewModel.update`): 1인칭 ADS에서 석궁 모델 회전을 시선 축에 나란히 맞추고(그립 y 0.10 → 0) 모델을 중앙으로 끌어올려(-0.012, +0.135) 볼트 끝이 화면 중앙 크로스헤어 바로 아래 가늠자에 오도록 정렬(다른 총기 포즈는 변경 없음).
+- 🪙 **더미 코인나오는 연출 제거** — 더미 타격·KO 시 3D 코인 버스트(`Vfx.coinBurst`·코인 풀), `+N🪙` 코인 팝업(`UI.coinPopup`), 격파 토스트의 `+N코인/+N🪙` 표기를 모두 제거. 내부 코인 잔액(`save.coins`)은 상점 구매를 위해 그대로 조용히 적립된다(상단 HUD·상점 가격 표시는 유지).
+- 🦸 **히어로 변신 = 무기를 든 것과 동일한 위협** — `_fearCheck`: 히어로 변신 중이면 일반 맵 더미가 `flee(gunFear, 15m)`로 도망 · `_medArmed`: 중세시대 마을 기사(보병·기마병)는 도망 없이 `knightChase` 로 추격·칼 공격 · 해제하면 평소 배회로 복귀.
+- 테스트: `tests/smoke.mjs` **734건** 통과 (v17 섹션 44~46, 30건 추가) · `qa/v17.mjs` 33건 통과(콘솔 오류 0 · 캡처 `/workspace/render-local/ragdol-v17/`) · `qa/live.mjs` 갱신.
+
 ---
 
 ## 🆕 v16 업데이트 요약 (`?v=16`)

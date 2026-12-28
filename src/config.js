@@ -77,6 +77,7 @@ export const CAMERA_PITCH = { min: -Math.PI, max: 1.12 };
 // ── 무기·도구 18종 ─────────────────────────────────────────
 // kind: 'grab' | 'instant' | 'beam' | 'projectile' | 'place' | 'sky' | 'heal'
 // hitscan 총기: pellets(산탄 수) · spread(집탄 반경 rad) · adsSpread(조준 시 집탄 반경) · ads:{ fov }(조준 FOV) · auto(누르고 있으면 연사)
+// v17: ads:{ fov } · adsKick(조준 중 상향 반동 rad)은 투사체 석궁(crossbow)도 지원
 export const WEAPONS = [
   {
     id: 'grab', emoji: '✋', name: '잡기/던지기', short: '잡기', price: 0, kind: 'grab', cooldown: 0, cat: 'melee',
@@ -296,8 +297,9 @@ export const WEAPONS = [
   {
     id: 'crossbow', emoji: '🎯', name: '석궁', short: '석궁', price: 560, kind: 'projectile', cooldown: 0.9, cat: 'gun',
     proj: 'bolt', damage: 82, impulse: 32, up: 8, radius: 0.4, shake: 0.55, hitstop: 0.055, fov: 2.2,
-    speed: 92, gravity: 2.2, life: 1.5, spread: 0, range: 90, pierce: 2, stick: true,
-    desc: '기계식 볼트 석궁! 빠르고 묵직한 단발 볼트가 일직선 위 여러 더미를 관통한다',
+    speed: 92, gravity: 2.2, life: 1.5, spread: 0, adsSpread: 0, range: 90, pierce: 2, stick: true,
+    ads: { fov: 46 }, adsKick: 0.08, // v17: 석궁 ADS 정밀 조준 — 시선이 위로 약 4.6° 튀어 오른다
+    desc: '기계식 볼트 석궁! 빠르고 묵직한 단발 볼트가 일직선 위 여러 더미를 관통한다 · 조준(ADS)하면 볼트가 화면 중앙 조준선으로 곧게 날아가며 조준 사격 시 화면이 위로 튀어 오름',
   },
   {
     id: 'nailgun', emoji: '📌', name: '네일건', short: '네일건', price: 520, kind: 'projectile', cooldown: 0.075, cat: 'gun',

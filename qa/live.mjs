@@ -1,7 +1,7 @@
-// RAGDOL 라이브 배포 확인 — 실제 GitHub Pages URL(?v=16) 부팅 · 상태 · D-렉스/이름표 · v9/v10 기능 · v13 언더테일 · v16 중세시대 마을·갑옷·기마병·중세 무기 11종 · 콘솔 오류 0
+// RAGDOL 라이브 배포 확인 — 실제 GitHub Pages URL(?v=17) 부팅 · 상태 · D-렉스/이름표 · v9/v10 기능 · v13 언더테일 · v16 중세시대 마을·갑옷·기마병·중세 무기 11종 · v17 석궁 ADS·코인 연출 제거·히어로 변신 위협 · 콘솔 오류 0
 import { chromium } from '/workspace/.headless/node_modules/playwright/index.mjs';
 // noreload=1: SwiftShader 장시간 렌더로 WebGL 컨텍스트가 복구될 때 페이지 새로고침 대신 제자리 복구 (QA 전용)
-const URL = process.env.URL || 'https://coconawe-dev.github.io/Ragdol/?v=16&noreload=1';
+const URL = process.env.URL || 'https://coconawe-dev.github.io/Ragdol/?v=17&noreload=1';
 const b = await chromium.launch({ args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-dev-shm-usage'] });
 const ctx = await b.newContext({ viewport: { width: 1180, height: 820 } });
 const p = await ctx.newPage();
@@ -137,6 +137,80 @@ check(hit, `👊 펀치 타격 동작 (더미 hp 100 → ${hp.toFixed(1)})`);
   await p.waitForFunction(() => __ragdol.sandbox.stage.id === 'park' && __ragdol.sandbox.dummies.length > 0, null, { timeout: 30000 });
   const u5 = await p.evaluate(() => ({ stage: __ragdol.sandbox.stage.id, panelHidden: document.getElementById('ut-panel').classList.contains('hidden'), dummies: __ragdol.sandbox.dummies.length }));
   check(u5.stage === 'park' && u5.panelHidden === true && u5.dummies === 82, '↩️ 공원 복귀 · 소환 패널 숨김 · 더미 82마리 복구');
+}
+// v17: 🎯 석궁 ADS(1인칭) · 🪙 더미 코인 연출 제거(내부 코인은 적립) · 🦸 히어로 변신 → 공원 더미 도망
+{
+  const v17 = await p.evaluate(() => {
+    const g = __ragdol, sb = g.sandbox, ui = __ui, pl = sb.player;
+    const orig = g.renderer.render; g.renderer.render = () => {};
+    const wdef = g.weaponDefs && g.weaponDefs.crossbow;
+    // ── 석궁 ADS ──
+    if (!g.save.unlocked.includes('crossbow')) g.save.unlocked.push('crossbow');
+    g.selectTool('crossbow');
+    if (g.viewMode !== 'first') g.toggleView();
+    g.setAds(true);
+    for (let i = 0; i < 70; i++) g.update(1 / 60);
+    const m = g.viewModel.models.crossbow, root = g.viewModel.root.position;
+    const ads = {
+      canAds: g.canAds, ads: g.ads, adsT: +g.adsT.toFixed(3), fov: +g.camera.fov.toFixed(2),
+      crossAdss: document.getElementById('crosshair').classList.contains('ads'),
+      rot: [m.rotation.x, m.rotation.y, m.rotation.z].map((v) => +v.toFixed(3)), pos: [m.position.x, m.position.y, m.position.z].map((v) => +v.toFixed(3)), rootZ: +root.z.toFixed(2),
+      aimBtnShow: document.getElementById('btn-aim').classList.contains('show'),
+    };
+    g.cooldowns.crossbow = 0; const p0 = g.cam.pitch; g.fireTool();
+    const shot = { anim: g.playerAnim && g.playerAnim.type, pr: g.pitchRecoil, p0 };
+    for (let i = 0; i < 40; i++) g.update(1 / 60);
+    shot.p1 = g.cam.pitch;
+    g.setAds(false);
+    for (let i = 0; i < 70; i++) g.update(1 / 60);
+    ads.fovOff = +g.camera.fov.toFixed(2);
+    // ── 코인 연출 제거 + 내부 코인 적립 ──
+    window.__popups = [];
+    if (!ui.__qaHook) { const op = ui.popupWorld.bind(ui); ui.popupWorld = (...a) => { window.__popups.push({ text: String(a[3]), kind: a[4] || '' }); return op(...a); }; ui.__qaHook = true; }
+    const dm = sb.dummies[0];
+    if (!dm.alive) sb.reviveDummy(dm);
+    dm.hp = dm.maxHp = 100; dm.grace = 0; dm.ai.state = 'idle'; dm.ai.waitT = 999; dm.ai.fleeT = 0;
+    const coins0 = g.save.coins;
+    for (let k = 0; k < 3 && dm.alive; k++) {
+      const cc = dm.rd.node('chest');
+      sb.applyHit(dm, { point: { x: cc.x, y: cc.y, z: cc.z }, dir: { x: 0, y: 0.1, z: 1 }, damage: 45, impulse: 6, up: 1, radius: 0.4, source: 'hammer', noCrit: true });
+      for (let i = 0; i < 4; i++) g.update(1 / 60);
+    }
+    const coin = { coins0, coins1: g.save.coins, alive: dm.alive, popups: window.__popups.slice(), hasPool: !!g.vfx.coins, hasBurst: typeof g.vfx.coinBurst, hasPopup: typeof ui.coinPopup };
+    // ── 히어로 변신 → 공원 더미 도망 → 해제 후 배회 ──
+    const clear = (x, z) => { for (const o of sb.obstacles) { if (o.enabled === false) continue; if (o.box) { if (Math.abs(x - o.x) < o.hw + 1.6 && Math.abs(z - o.z) < o.hd + 1.6) return false; } else if (Math.hypot(x - o.x, z - o.z) < (o.r || 0) + 1.6) return false; } return Math.abs(x) < sb.stage.halfX - 4 && Math.abs(z) < sb.stage.halfZ - 4; };
+    let sp = null;
+    for (let r = 10; r <= 70 && !sp; r += 5) for (let a = 0; a < 16; a++) { const ang = (a / 16) * Math.PI * 2; const px = Math.round(Math.cos(ang) * r), pz = Math.round(Math.sin(ang) * r); let ok = true; for (let k = 0; k <= 7; k += 0.5) if (!clear(px, pz - k)) { ok = false; break; } if (ok) { sp = { px, pz, tx: px, tz: pz - 7 }; break; } }
+    if (!sp) sp = { px: pl.x, pz: pl.z, tx: pl.x, tz: pl.z - 7 };
+    if (!dm.alive) sb.reviveDummy(dm);
+    dm.hp = dm.maxHp = 100; dm.grace = 99; dm.ai.state = 'idle'; dm.ai.waitT = 999; dm.ai.fleeT = 0;
+    dm.rd.reset(sp.tx, sp.tz, 0, false); dm.rd.setKinematic(); dm.ai.x = sp.tx; dm.ai.z = sp.tz;
+    pl.x = sp.px; pl.z = sp.pz; pl.y = 0; pl.vx = 0; pl.vz = 0; pl.onGround = true; g.cam.target.set(pl.x, 1.42, pl.z);
+    g.selectTool('hero_pill'); g.setHeroMode(false);
+    for (let i = 0; i < 20; i++) g.update(1 / 60);
+    const hero = { pre: dm.ai.state };
+    g.setHeroMode(true);
+    for (let i = 0; i < 40; i++) g.update(1 / 60);
+    hero.mid = dm.ai.state; hero.kind = dm.ai.threatKind; hero.z0 = dm.ai.z;
+    for (let i = 0; i < 45; i++) g.update(1 / 60);
+    hero.z1 = dm.ai.z;
+    g.setHeroMode(false);
+    for (let i = 0; i < 200; i++) g.update(1 / 60);
+    hero.after = dm.ai.state;
+    g.renderer.render = orig;
+    return { wdef: wdef ? { ads: wdef.ads, adsKick: wdef.adsKick } : null, ads, shot, coin, hero };
+  });
+  check(v17.wdef && v17.wdef.ads && v17.wdef.ads.fov === 46 && v17.wdef.adsKick === 0.08 && v17.ads.canAds && v17.ads.ads === true && v17.ads.adsT > 0.95 && Math.abs(v17.ads.fov - 46) < 0.6 && v17.ads.crossAdss,
+    `🎯 v17 석궁 ADS: fov ${v17.wdef?.ads?.fov}° · adsKick ${v17.wdef?.adsKick} · adsT ${v17.ads.adsT} · FOV ${v17.ads.fov}° → 해제 ${v17.ads.fovOff}°`);
+  check(Math.abs(v17.ads.rot[0]) < 1e-3 && Math.abs(v17.ads.rot[1]) < 1e-3 && Math.abs(v17.ads.pos[0] + 0.012) < 1e-3 && Math.abs(v17.ads.pos[1] - 0.135) < 1e-3 && Math.abs(v17.ads.rootZ + 0.78) < 0.02 && v17.ads.aimBtnShow,
+    `🎯 1인칭 석궁 중앙 정렬: 회전 [${v17.ads.rot.join(',')}] · pos [${v17.ads.pos.join(',')}] · root.z ${v17.ads.rootZ} · 🎯 조준 버튼 표시 ${v17.ads.aimBtnShow}`);
+  check(v17.shot.anim === 'adsRecoil' && v17.shot.pr > 0 && (v17.shot.p0 - v17.shot.p1) > 0.05,
+    `📈 조준 사격 반동: ${v17.shot.anim} · 시선 pitch ${v17.shot.p0.toFixed(3)} → ${v17.shot.p1.toFixed(3)} (위로 ${((v17.shot.p0 - v17.shot.p1) * 180 / Math.PI).toFixed(1)}°)`);
+  const coinPops = v17.coin.popups.filter((x) => x.kind === 'coin' || /🪙/.test(x.text));
+  check(!v17.coin.alive && v17.coin.coins1 > v17.coin.coins0 && coinPops.length === 0 && v17.coin.hasPool === false && v17.coin.hasBurst === 'undefined' && v17.coin.hasPopup === 'undefined',
+    `🪙 코인 연출 제거: KO 내부 코인 +${v17.coin.coins1 - v17.coin.coins0} 적립 · 코인 팝업 ${coinPops.length}건 (popupWorld ${v17.coin.popups.length}건) · vfx.coins ${v17.coin.hasPool ? '있음' : '없음'} · coinBurst ${v17.coin.hasBurst} · coinPopup ${v17.coin.hasPopup}`);
+  check(v17.hero.pre !== 'flee' && v17.hero.mid === 'flee' && v17.hero.kind === 'gunFear' && v17.hero.z1 < v17.hero.z0 - 0.8 && v17.hero.after !== 'flee',
+    `🦸 히어로 변신 → 공원 더미 도망: ${v17.hero.pre} → ${v17.hero.mid}(${v17.hero.kind}) z ${v17.hero.z0.toFixed(1)} → ${v17.hero.z1.toFixed(1)} · 해제 후 ${v17.hero.after}`);
 }
 check(errs.length === 0, `라이브 콘솔/페이지 오류 0건 (${errs.length}) · SwiftShader 장시간 세션 컨텍스트 복구 셰이더 경고 ${ctxNoise}건 제외`);
 check(!(await p.evaluate(() => __ragdol.renderer.getContext().isContextLost())), 'WebGL 컨텍스트 정상');

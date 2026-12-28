@@ -1,7 +1,7 @@
 // medieval.js — v16 ⚔️🏰 중세시대 마을: 기사 갑옷 파츠(투구·흉갑·타바드·견갑·정강이) · 기사 롱소드(SwordView) · 말(HorseView)
 // three.js 의존. 갑옷/검/말 지오메트리·재질은 모듈 캐시로 공유하고, 각 더미 뷰(root)에 붙여 물리 노드를 따라 움직인다.
 import * as THREE from '../vendor/three.module.js';
-import { MEDIEVAL_ARMOR, HORSE_COLORS } from './config.js?v=16';
+import { MEDIEVAL_ARMOR, HORSE_COLORS } from './config.js?v=17';
 
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
 

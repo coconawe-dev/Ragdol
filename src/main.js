@@ -1,5 +1,5 @@
-import { Game } from './game.js?v=16';
-import { UI } from './ui.js?v=16';
+import { Game } from './game.js?v=17';
+import { UI } from './ui.js?v=17';
 
 // iOS/iPadOS Safari 두 손가락/두 번 탭 확대·축소 방지 (게임 조작은 pointer 이벤트로 그대로 동작)
 function installTouchGuards() {

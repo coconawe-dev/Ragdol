@@ -327,11 +327,6 @@ export class Vfx {
       new THREE.BoxGeometry(1, 1, 1),
       new THREE.MeshStandardMaterial({ roughness: 0.55, metalness: 0.15 })
     );
-    this.coins = new DebrisPool(
-      scene, 90,
-      new THREE.CylinderGeometry(0.11, 0.11, 0.03, 12),
-      new THREE.MeshStandardMaterial({ color: 0xffd24a, metalness: 0.8, roughness: 0.22, emissive: 0x6b4a00, emissiveIntensity: 0.5 })
-    );
 
     // 충격파 링 풀
     this.rings = [];
@@ -434,7 +429,7 @@ export class Vfx {
 
   clearAll() {
     this.sparks.clear(); this.soft.clear(); this.smoke.clear();
-    this.debris.clear(); this.coins.clear();
+    this.debris.clear();
     for (const r of this.rings) { r.active = false; r.mesh.visible = false; }
     for (const a of this.arcs) { a.active = false; a.mesh.visible = false; }
     for (const f of this.flashes) { f.active = false; f.sprite.visible = false; }
@@ -634,21 +629,6 @@ export class Vfx {
         life: (o.life ?? 2.6) * (0.75 + Math.random() * 0.5), fadeFrom: 0.25,
         color: colors[(Math.random() * colors.length) | 0], gravity: o.gravity ?? 18,
         bounce: o.bounce ?? 0.42, walls: o.walls, sx0: 0,
-      });
-    }
-  }
-
-  coinBurst(pos, o = {}) {
-    const n = o.count ?? 12;
-    for (let i = 0; i < n; i++) {
-      const a = Math.random() * Math.PI * 2, sp = 2.2 + Math.random() * 3.2;
-      this.coins.spawn({
-        x: pos.x, y: pos.y, z: pos.z,
-        vx: Math.cos(a) * sp * 0.7, vy: 4.5 + Math.random() * 4.5, vz: Math.sin(a) * sp * 0.7,
-        rx: Math.random() * 3, ry: Math.random() * 3, rz: 0,
-        vrx: (Math.random() - 0.5) * 4, vry: (Math.random() - 0.5) * 22, vrz: 0,
-        size: 1, life: 1.2 + Math.random() * 0.9, fadeFrom: 0.35, gravity: o.gravity ?? 16, bounce: 0.5,
-        color: 0xffd24a, drag: 0.5, sx: 1, sy: 1, sz: 1,
       });
     }
   }
@@ -896,7 +876,6 @@ export class Vfx {
     this.soft.update(dt);
     this.smoke.update(dt);
     this.debris.update(dt, this.floorY);
-    this.coins.update(dt, this.floorY);
 
     for (const a of this.arcs) {
       if (!a.active) continue;

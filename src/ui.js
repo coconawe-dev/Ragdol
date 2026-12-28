@@ -4,7 +4,7 @@ import {
   PART_ORDER, PART_LABEL, PART_STATE_LABEL, comboMult, SLOT_COUNT, isRangedWeapon, isGunWeapon, isDroppableWeapon,
   PLAYER_SKIN_PARTS, PLAYER_SKIN_PALETTE, HAT_STYLES, defaultPlayerSkin, sanitizePlayerSkin,
   HERO_SKILL_BY_ID, UT_CHARS, UT_IDS, UT_BY_ID, UT,
-} from './config.js?v=16';
+} from './config.js?v=17';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -678,10 +678,7 @@ export class UI {
     this._popupDamage(x, y, z, amount, { crit, part, source });
   }
 
-  coinPopup(x, y, z, amount) {
-    if (amount >= 1) this.popupWorld(x, y + 0.25, z, `+${amount}🪙`, 'coin', { life: 900 });
-  }
-
+  // v17: 지우 님 요청 "더미 코인나오는걸 없애줘" — +N🪙 코인 팝업 제거 (코인 잔액은 상단 HUD와 상점에서만 보인다)
   infoPopup(x, y, z, text, kind = 'info') {
     this.popupWorld(x, y, z, text, kind, { life: 1300 });
   }

@@ -7,17 +7,17 @@ import {
   isGunWeapon, isScaryWeapon, isDroppableWeapon, GIANT, PET_DEFS, sanitizePlayerSkin, defaultPlayerSkin,
   HERO, HERO_SKILL_BY_ID, HERO_SKILL_IDS, UT_CHARS, UT_BY_ID, UT_IDS, UT,
   MEDIEVAL, MEDIEVAL_ARMOR, HORSE_COLORS,
-} from './config.js?v=16';
-import { Sandbox, AGENT_NET_KINDS, WANTED_CULPRIT_KINDS, packAgentsSnapshot, packHelisSnapshot, packWantedSnapshot, packUtSnapshot } from './combat.js?v=16';
-import { Ragdoll, clamp, lerp } from './physics.js?v=16';
-import { AudioEngine } from './audio.js?v=16';
-import { Vfx, makeLightningPoints } from './effects.js?v=16';
-import { DummyView, ViewModel, HandTool, LionView, DinoView, HeliView, PetView, HeroFx, applyHeroLook, buildSingleToolModel, setDinoHp } from './models.js?v=16';
-import { buildStage, buildStageEnvironment } from './stages.js?v=16';
-import { UtCharView, UtSkillFx } from './undertale.js?v=16';
-import { writeHumanPose, lerpAngle } from './humanoid.js?v=16';
-import { Party, normalizeRoomCode, isValidRoomCode } from './party.js?v=16';
-import { setDummyArmor, SwordView, HorseView } from './medieval.js?v=16';
+} from './config.js?v=17';
+import { Sandbox, AGENT_NET_KINDS, WANTED_CULPRIT_KINDS, packAgentsSnapshot, packHelisSnapshot, packWantedSnapshot, packUtSnapshot } from './combat.js?v=17';
+import { Ragdoll, clamp, lerp } from './physics.js?v=17';
+import { AudioEngine } from './audio.js?v=17';
+import { Vfx, makeLightningPoints } from './effects.js?v=17';
+import { DummyView, ViewModel, HandTool, LionView, DinoView, HeliView, PetView, HeroFx, applyHeroLook, buildSingleToolModel, setDinoHp } from './models.js?v=17';
+import { buildStage, buildStageEnvironment } from './stages.js?v=17';
+import { UtCharView, UtSkillFx } from './undertale.js?v=17';
+import { writeHumanPose, lerpAngle } from './humanoid.js?v=17';
+import { Party, normalizeRoomCode, isValidRoomCode } from './party.js?v=17';
+import { setDummyArmor, SwordView, HorseView } from './medieval.js?v=17';
 
 const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3();
 const _camEuler = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -1886,9 +1886,12 @@ export class Game {
       }
       case 'slingshot': case 'bow': case 'crossbow': case 'nailgun': {
         // v16: 새총(자갈) · 활(화살) · 석궁(볼트 관통) · 네일건(못 연사) — 전용 투사체
+        // v17: 석궁은 ADS 조준을 지원 — 조준 중에는 총열이 젖혀지지 않고(미세 킥백) 시선이 위로 반동한다
+        const adsOn = this.adsActive && w.id === 'crossbow';
         if (w.id === 'nailgun') { anim('recoil', 0.07); vm.trigger('recoil'); vmf.trigger('recoil'); au.nailgunShot(); }
         else if (w.id === 'slingshot') { anim('cast', 0.18); vm.trigger('swing'); vmf.trigger('swing'); au.slingshotShot(); }
         else if (w.id === 'bow') { anim('cast', 0.26); vm.trigger('cast'); vmf.trigger('cast'); au.bowShot(); }
+        else if (adsOn) { anim('adsRecoil', 0.22); vm.trigger('kickback'); vmf.trigger('kickback'); au.crossbowShot(); }
         else { anim('recoil', 0.3); vm.trigger('recoil'); vmf.trigger('recoil'); au.crossbowShot(); }
         const muzzle = this.muzzleWorld(new THREE.Vector3());
         const target = aim.point.clone();
@@ -1906,9 +1909,10 @@ export class Game {
           vmf.muzzleFlash(0.3, 0.03, 0.45);
           this.addShake(w.shake); this.fovKick = Math.max(this.fovKick, w.fov); this.hitstop = Math.max(this.hitstop, w.hitstop);
         } else if (w.id === 'crossbow') {
-          vfx.flash(muzzle, { star: true, color: 0xfff0c0, from: 0.2, to: 0.9, dur: 0.08 });
-          vmf.muzzleFlash(0.85);
-          this.addShake(w.shake); this.fovKick = Math.max(this.fovKick, w.fov); this.hitstop = Math.max(this.hitstop, w.hitstop);
+          vfx.flash(muzzle, { star: true, color: 0xfff0c0, from: adsOn ? 0.14 : 0.2, to: adsOn ? 0.62 : 0.9, dur: 0.08 });
+          vmf.muzzleFlash(adsOn ? 0.6 : 0.85);
+          if (adsOn) { this.addAdsRecoil(w); this.addShake(w.shake * 0.5); this.fovKick = Math.max(this.fovKick, w.fov * 0.22); this.hitstop = Math.max(this.hitstop, w.hitstop); }
+          else { this.addShake(w.shake); this.fovKick = Math.max(this.fovKick, w.fov); this.hitstop = Math.max(this.hitstop, w.hitstop); }
         } else if (w.id === 'bow') {
           vfx.burst(muzzle, { count: 4, speed: 2.2, dir, spread: 0.4, c0: [0.9, 0.86, 0.74], c1: [0.7, 0.64, 0.5], life: 0.3, size: 0.08, sizeEnd: 0.24, gravity: -0.4, drag: 2.4, alpha: 0.25, pool: 'smoke', jitter: 0.03 });
           this.addShake(w.shake * 0.4); this.fovKick = Math.max(this.fovKick, w.fov * 0.4);
@@ -2893,8 +2897,7 @@ export class Game {
         case 'ko': {
           // 지우 님 요청: 더미가 죽을 때 터지는 폭발(화염구·충격파·파편·폭발음·과한 넉백) 없음 — 그 자리에서 힘이 풀려 쓰러지는 래그돌만.
           // (폭탄·다이너마이트·로켓·운석 같은 폭발성 무기 자체의 폭발은 explodeAt 에서 그대로 유지)
-          const pos = { x: ev.x, y: Math.max(0.5, ev.y), z: ev.z };
-          if (ev.reward > 0) vfx.coinBurst(pos, { count: 8, gravity: st.gravity, slow: true });
+          // v17: 지우 님 요청 "더미 코인나오는걸 없애줘" — KO 순간 튀어나오던 3D 코인(coinBurst) 연출 없음
           au.thud(8);
           break;
         }
@@ -2951,8 +2954,8 @@ export class Game {
           break;
         }
         case 'coins': {
-          // 코인 획득 사운드 없음 (지우 님 요청으로 "띵" 소리 제거) — 팝업만 표시
-          if (ev.x !== null && ev.x !== undefined && ev.amount >= 4) ui.coinPopup(ev.x, ev.y + 0.3, ev.z, ev.amount);
+          // v17: 지우 님 요청 "더미 코인나오는걸 없애줘" — "띵" 소리(v4 제거)에 이어 +N🪙 코인 팝업과 3D 코인 연출도 없음
+          //      내부 코인 잔액(save.coins)은 상점 구매를 위해 그대로 조용히 적립된다
           this.dirty = true;
           break;
         }
@@ -3390,7 +3393,7 @@ export class Game {
           au.explosion(0.6);
           this.slowmo = Math.max(this.slowmo, 0.3);
           this.addShake(0.7);
-          ui.toast(`🦖 ${ev.name} 격파! +${ev.reward}🪙`);
+          ui.toast(`🦖 ${ev.name} 격파!`);
           ui.infoPopup(p.x, p.y + 1.6 * (ev.scale || 1), p.z, `💀 ${ev.name} 격파!`, 'big');
           break;
         }
@@ -3470,7 +3473,7 @@ export class Game {
         }
         case 'petDown': {
           ui.infoPopup(ev.x, 12, ev.z, ev.kind === 'cat' ? '🐱 거대 고양이 쓰러짐!' : '🐶 거대 개 쓰러짐!', 'big');
-          if (this.ui) this.ui.toast(`💥 ${ev.name || (ev.kind === 'cat' ? '거대 고양이' : '거대 개')} KO! +${ev.reward || 0}코인`);
+          if (this.ui) this.ui.toast(`💥 ${ev.name || (ev.kind === 'cat' ? '거대 고양이' : '거대 개')} KO!`);
           this.addShake(0.5);
           break;
         }
@@ -3544,7 +3547,7 @@ export class Game {
           au.utDown();
           this.addShake(0.5); this.slowmo = Math.max(this.slowmo, 0.16);
           ui.infoPopup(p.x, 2.4, p.z, `💀 ${ev.name} 격파!`, 'big');
-          ui.toast(`💛 ${ev.name} 격파! +${ev.reward}🪙`);
+          ui.toast(`💛 ${ev.name} 격파!`);
           if (this.ui && this.ui.refreshUtPanel) this.ui.refreshUtPanel();
           break;
         }

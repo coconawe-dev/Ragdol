@@ -17,6 +17,8 @@ import { getLayout, resolveCircle } from '../src/layout.js';
 import { writeHumanPose, writeCrawlPose, writeRidePose, lerpAngle } from '../src/humanoid.js';
 import { HAND_HOLDS, ViewModel } from '../src/models.js';
 import { Game } from '../src/game.js';
+import { Vfx } from '../src/effects.js';
+import { UI } from '../src/ui.js';
 
 let pass = 0, fail = 0;
 const check = (cond, msg) => { if (cond) { pass++; console.log('ok   ' + msg); } else { fail++; console.log('FAIL ' + msg); } };
@@ -58,7 +60,7 @@ check(WEAPON_BY_ID.ar && WEAPON_BY_ID.ar.auto === true && WEAPON_BY_ID.ar.cooldo
   `🪖 돌격소총(AR) 추가 — 풀오토 cooldown ${WEAPON_BY_ID.ar?.cooldown}s · 가격 ${WEAPON_BY_ID.ar?.price} (샷건 ${WEAPON_BY_ID.gun.price} ~ 레일건 ${WEAPON_BY_ID.railgun.price} 사이)`);
 check(WEAPON_BY_ID.ar.spread > WEAPON_BY_ID.ar.adsSpread && WEAPON_BY_ID.gun.adsSpread < WEAPON_BY_ID.gun.spread && WEAPON_BY_ID.railgun.ads && WEAPON_BY_ID.railgun.ads.fov < 40,
   `🎯 조준(ADS) 설정: AR ${WEAPON_BY_ID.ar.spread}→${WEAPON_BY_ID.ar.adsSpread} · 샷건 ${WEAPON_BY_ID.gun.spread}→${WEAPON_BY_ID.gun.adsSpread} · 레일건 FOV ${WEAPON_BY_ID.railgun.ads.fov}`);
-check(RANGED_WEAPONS.join() === 'gun,ar,railgun,sniper,smg,minigun,revolver', `조준 지원 원거리 무기: ${RANGED_WEAPONS.join(', ')}`);
+check(RANGED_WEAPONS.join() === 'gun,ar,railgun,sniper,smg,minigun,crossbow,revolver', `조준 지원 원거리 무기: ${RANGED_WEAPONS.join(', ')}`);
 check(WEAPON_BY_ID.medkit && WEAPON_BY_ID.medkit.kind === 'heal' && WEAPON_BY_ID.medkit.price === 0, '🩹 구급상자 무료 도구');
 check(SKIN_IDS.length === 4 && ['crash', 'wood', 'gold', 'robot'].every((s) => SKINS[s]), '더미 스킨 4종(크래시·나무·골드·로봇)');
 check(STAGE_IDS.length === 8 && STAGE_IDS[0] === 'park' && DEFAULT_STAGE === 'park' && STAGES.city && STAGES.giant_house && STAGES.undertale && STAGES.medieval_village, `스테이지 8곳(공원·도시·실험실·아레나·우주기지·거인의 집·언더테일·중세시대 마을) · 기본 맵은 공원 (${STAGE_IDS.join(', ')})`);
@@ -2090,6 +2092,7 @@ section('31. 💊 v12 히어로 알약 — 변신 · 비행 · 스킬 6종(강�
     s.wanted.enabled = false;
     for (const d of s.dummies) { d.ai.x = 120; d.ai.z = 120; d.ai.state = 'idle'; d.ai.waitT = 999; writeHumanPose(d.rd, { x: 120, z: 120, yaw: 0 }); }
     s.setHero(true);
+    s._fearCheck = () => null; // v17: 히어로 변신 도망은 섹션 46에서 검증 — 여기서는 스킬 판정/넉백만 측정하도록 도망 판정 고정
     s.drainEvents();
     return s;
   };
@@ -3427,6 +3430,216 @@ section('43. ⚔️ v16 중세시대 무기 11종 — 정의·가격·분류·�
     check(snap.d.length === 40 && snap.d[0].length >= 9 && guestOk && guest.dummies.filter((g) => g.mounted).length === 4 && guest.dummies[5].attackAnim > 0 && guest.dummies[5]._netKnightChase === true, `🌐 멀티 스냅샷: 더미 항목 9필드 [x,z,hp,alive,kin,mask,기사플래그,갑옷,말색] — 게스트 40마리가 갑옷·기마(${guest.dummies.filter((g) => g.mounted).length}마리)·말색·칼 휘두름(0.22s)까지 동기화`);
     check((d5[6] & 8) !== 0 && (d5[6] & 2) !== 0 && (d5[6] & 4) !== 0, `기사 플래그 비트 검증: 더미#5 kf=${d5[6]} (bit3 중세=${(d5[6] & 8) ? 1 : 0} · bit1 휘두름=${(d5[6] & 2) ? 1 : 0} · bit2 추격=${(d5[6] & 4) ? 1 : 0})`);
   }
+}
+
+// ── 44. 🎯 v17 석궁 ADS 정밀 조준 ────────────────────────────
+section('44. 🎯 v17 석궁 ADS — ads 설정 · 토글 · 줌 FOV · 발사 반동/명중 · 1인칭 뷰모델 정렬');
+{
+  const cb = WEAPON_BY_ID.crossbow;
+  check(!!cb.ads && cb.ads.fov >= 42 && cb.ads.fov <= 52 && cb.adsKick >= 0.05 && cb.adsKick <= 0.12 && cb.adsSpread === 0 && isRangedWeapon('crossbow') && RANGED_WEAPONS.includes('crossbow'),
+    `🎯 석궁 조준 설정: ads.fov ${cb.ads?.fov}° · adsKick ${cb.adsKick}rad(약 ${(cb.adsKick * 180 / Math.PI).toFixed(1)}°) · adsSpread ${cb.adsSpread} · isRangedWeapon('crossbow') ${isRangedWeapon('crossbow')}`);
+  check(!WEAPON_BY_ID.bow.ads && !isRangedWeapon('bow') && !WEAPON_BY_ID.slingshot.ads && !WEAPON_BY_ID.nailgun.ads,
+    '활(bow)·새총·네일건은 조준 미지원 그대로 (지우 님은 석궁만 요청)');
+  check(RANGED_WEAPONS.join() === 'gun,ar,railgun,sniper,smg,minigun,crossbow,revolver', `조준 지원 무기 8종: ${RANGED_WEAPONS.join(', ')}`);
+
+  // ADS 토글 · 지수 보간 · 조준 반동 (Game.prototype 메서드를 가짜 this 로 검증)
+  const gA = Object.create(Game.prototype);
+  Object.assign(gA, { tool: 'crossbow', ads: false, adsT: 0, pitchRecoil: 0, cam: { pitch: 0.2 }, crosshair: null, scopeEl: null, ui: null });
+  check(gA.canAds === true && gA.adsActive === false, '석궁 장착 → canAds true (조준 가능) · 처음엔 비조준');
+  const t1 = Game.prototype.toggleAds.call(gA);
+  for (let i = 0; i < 30; i++) Game.prototype.updateAds.call(gA, 1 / 60);
+  check(t1 === true && gA.ads === true && gA.adsActive === true && gA.adsT > 0.99, `🎯 toggleAds → 조준 ON · adsT ${gA.adsT.toFixed(3)} (지수 보간으로 0.5초 안에 1 수렴)`);
+  const pitch0 = gA.cam.pitch;
+  Game.prototype.addAdsRecoil.call(gA, cb);
+  const kick = gA.pitchRecoil;
+  Game.prototype.updateAds.call(gA, 1 / 60);
+  const pitchAfter = gA.cam.pitch;
+  for (let i = 0; i < 40; i++) Game.prototype.updateAds.call(gA, 1 / 60);
+  check(Math.abs(kick - cb.adsKick) < 1e-9 && pitchAfter < pitch0 && Math.abs(gA.cam.pitch - (pitch0 - cb.adsKick)) < 0.01 && gA.pitchRecoil < 1e-4,
+    `📈 조준 반동: pitchRecoil +${kick}rad → 시선 pitch ${pitch0.toFixed(3)} → ${gA.cam.pitch.toFixed(3)} (상향 약 ${((pitch0 - gA.cam.pitch) * 180 / Math.PI).toFixed(1)}° 후 복귀)`);
+  const t2 = Game.prototype.toggleAds.call(gA);
+  for (let i = 0; i < 60; i++) Game.prototype.updateAds.call(gA, 1 / 60);
+  check(t2 === false && gA.ads === false && gA.adsT < 0.01, `🎯 toggleAds 다시 → 조준 해제 · adsT ${gA.adsT.toFixed(4)}`);
+  gA.tool = 'punch';
+  check(gA.canAds === false, '맨손(punch)은 조준 대상이 아님 (canAds false)');
+
+  // 줌 FOV — updateCamera 가 석궁 ads.fov 로 확대
+  const cam3 = { fov: 62, position: { set() {} }, quaternion: { setFromEuler() {} }, updateProjectionMatrix() {} };
+  const gC = Object.create(Game.prototype);
+  Object.assign(gC, {
+    cam: { yaw: 0, pitch: 0, zoomMul: 1, target: { x: 0, y: 1.42, z: 0 }, dist: 4 }, baseDist: 4, viewMode: 'first', adsT: 0, baseFov: 62, fovKick: 0,
+    tool: 'crossbow', trauma: 0, camFwd: { x: 0, y: 0, z: 0 }, camera: cam3,
+    sandbox: { stage: { id: 'park', halfX: 259, halfZ: 175, height: 60 }, player: { x: 0, y: 0, z: 0 } }, _pointBlocked: () => false,
+  });
+  Game.prototype.updateCamera.call(gC, 1 / 60);
+  const fovHip = cam3.fov;
+  gC.adsT = 1; Game.prototype.updateCamera.call(gC, 1 / 60);
+  const fovAds = cam3.fov;
+  check(Math.abs(fovHip - 62) < 1e-6 && Math.abs(fovAds - cb.ads.fov) < 1e-6 && fovAds < fovHip - 10,
+    `🔭 줌 FOV: 비조준 ${fovHip.toFixed(1)}° → 석궁 조준 ${fovAds.toFixed(1)}° (리볼버/소총급 자연스러운 확대)`);
+
+  // 발사 반동/명중 — fireTool 을 가짜 this 로 실행 (비조준 vs 조준)
+  const V3 = (x, y, z) => ({ x, y, z, clone() { return V3(this.x, this.y, this.z); }, sub(o) { this.x -= o.x; this.y -= o.y; this.z -= o.z; return this; }, normalize() { const l = Math.hypot(this.x, this.y, this.z) || 1; this.x /= l; this.y /= l; this.z /= l; return this; }, length() { return Math.hypot(this.x, this.y, this.z); } });
+  const mkFire = (adsOn) => {
+    const log = { vm: [], vmf: [], flashes: 0, shots: 0, net: [], bolt: null, shake: 0 };
+    const g = Object.create(Game.prototype);
+    Object.assign(g, {
+      tool: 'crossbow', ads: adsOn, adsT: adsOn ? 1 : 0, pitchRecoil: 0, fovKick: 0, hitstop: 0, cooldowns: {}, _shotSeq: {}, playerFacing: 0, playerAnim: null,
+      cam: { yaw: 0, pitch: 0 }, ui: null,
+      sandbox: { player: { x: 0, y: 0, z: 0 }, stage: { halfX: 259, halfZ: 175, height: 60 }, hero: { on: false } },
+      aimInfo: { point: V3(0, 1.62, -24), dummy: null, kind: 'none' },
+      handTool: { trigger: (t) => log.vm.push(t) }, viewModel: { trigger: (t) => log.vmf.push(t), muzzleFlash: () => {} },
+      audio: { crossbowShot: () => { log.shots++; } },
+      vfx: { flash: () => { log.flashes++; }, burst: () => {}, tracer: () => {} },
+      muzzleWorld: () => (adsOn ? V3(0, 1.59, -0.85) : V3(0.3, 1.3, -0.9)),
+      _netAct: (a) => log.net.push(a),
+      launchBolt: (w, m, d) => { log.bolt = { wid: w.id, mx: m.x, my: m.y, mz: m.z, dx: d.x, dy: d.y, dz: d.z }; },
+      addShake: (v) => { log.shake += v; },
+    });
+    return { g, log };
+  };
+  const aimErr = (bolt) => {
+    const ex = 0 - bolt.mx, ey = 1.62 - bolt.my, ez = -24 - bolt.mz;
+    const el = Math.hypot(ex, ey, ez);
+    const dl = Math.hypot(bolt.dx, bolt.dy, bolt.dz);
+    return Math.acos(Math.min(1, (ex * bolt.dx + ey * bolt.dy + ez * bolt.dz) / (el * dl))) * 180 / Math.PI;
+  };
+  const fHip = mkFire(false); Game.prototype.fireTool.call(fHip.g);
+  const fAds = mkFire(true); Game.prototype.fireTool.call(fAds.g);
+  check(fHip.g.playerAnim?.type === 'recoil' && fHip.log.vm[0] === 'recoil' && fHip.log.vmf[0] === 'recoil' && fHip.g.pitchRecoil === 0 && Math.abs(fHip.g.fovKick - cb.fov) < 1e-9 && Math.abs(fHip.log.shake - cb.shake) < 1e-9,
+    `🏹 비조준 사격: 총 젖힘 recoil · fovKick ${fHip.g.fovKick} · 흔들림 ${fHip.log.shake} · 시선 반동 없음`);
+  check(fAds.g.playerAnim?.type === 'adsRecoil' && fAds.log.vm[0] === 'kickback' && fAds.log.vmf[0] === 'kickback' && Math.abs(fAds.g.pitchRecoil - cb.adsKick) < 1e-9 && Math.abs(fAds.g.fovKick - cb.fov * 0.22) < 1e-9 && Math.abs(fAds.log.shake - cb.shake * 0.5) < 1e-9,
+    `🎯 조준 사격: 미세 킥백(adsRecoil/kickback) · 시선 상향 반동 ${fAds.g.pitchRecoil}rad · fovKick ${fAds.g.fovKick.toFixed(3)} · 흔들림 ${fAds.log.shake.toFixed(3)}`);
+  check(!!fAds.log.bolt && fAds.log.bolt.wid === 'crossbow' && aimErr(fAds.log.bolt) < 0.01 && aimErr(fHip.log.bolt) < 0.01 && Math.abs(fAds.log.bolt.dx) < 1e-4 && fAds.log.bolt.dy > 0,
+    `🎯 볼트 명중: 발사 방향이 조준점(24m)을 향함 — 오차 조준 ${aimErr(fAds.log.bolt).toFixed(4)}° / 비조준 ${aimErr(fHip.log.bolt).toFixed(4)}° · 조준 시 중앙(x=${fAds.log.bolt.dx.toExponential(1)})에서 곧게`);
+  check(Game.prototype.adsSpreadFor.call({ ads: true }, cb) === 0 && Game.prototype.adsSpreadFor.call({ ads: false }, cb) === 0 && Game.prototype.adsSpreadFor.call({ ads: true }, WEAPON_BY_ID.ar) === WEAPON_BY_ID.ar.adsSpread,
+    '석궁 집탄: 비조준·조준 모두 퍼짐 0(정밀) · 다른 총기(AR) 조준 집탄 감소 로직 유지');
+
+  // 1인칭 뷰모델 ADS 정렬 — 회전을 시선 축에 맞추고 모델을 중앙으로 끌어올림
+  const mkVM = (tool) => {
+    const mesh = { visible: true, userData: {}, children: [], position: { x: 0, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; } }, rotation: { x: 0, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; } }, scale: { s: 1, setScalar(s) { this.s = s; } } };
+    const vm = Object.create(ViewModel.prototype);
+    vm.root = { position: { x: 0, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; } }, scale: { setScalar() {} } };
+    vm.models = { [tool]: mesh };
+    vm.tool = tool; vm.basePos = { x: 0.4, y: -0.34, z: -0.97 }; vm._baseRot = ViewModel.baseRots()[tool];
+    vm.time = 0; vm.anim = null; vm.hideT = 0; vm.arcAnim = null; vm._flashT = 0;
+    vm.muzzleSprite = { material: { opacity: 0 }, scale: { setScalar() {} }, visible: false };
+    return { vm, mesh };
+  };
+  const { vm: vmCb, mesh: mCb } = mkVM('crossbow');
+  ViewModel.prototype.update.call(vmCb, 1 / 60, { ads: 0 });
+  const hipRotY = mCb.rotation.y, hipPosY = mCb.position.y;
+  ViewModel.prototype.update.call(vmCb, 1 / 60, { ads: 1 });
+  const rootP = vmCb.root.position;
+  const SC = 0.82; // ViewModel root 스케일
+  const tipX = rootP.x + SC * (mCb.position.x + 0), tipY = rootP.y + SC * (mCb.position.y + 0.06), tipZ = rootP.z + SC * (mCb.position.z - 0.45);
+  const half = Math.tan((cb.ads.fov * Math.PI / 180) / 2);
+  const ndcY = (tipY / -tipZ) / half, ndcX = (tipX / -tipZ) / (half * (1100 / 760));
+  check(hipRotY > 0.05 && Math.abs(mCb.rotation.x) < 1e-6 && Math.abs(mCb.rotation.y) < 1e-6 && Math.abs(mCb.rotation.z) < 1e-6 && Math.abs(mCb.position.x + 0.012) < 1e-6 && Math.abs(mCb.position.y - 0.135) < 1e-6,
+    `🎯 1인칭 ADS 뷰모델: 그립 회전 y ${hipRotY.toFixed(2)}→0 (시선 축 정렬) · 모델 중앙 끌어올림 (pos ${mCb.position.x.toFixed(3)}, ${mCb.position.y.toFixed(3)}) [hip py ${hipPosY.toFixed(2)}]`);
+  check(Math.abs(ndcX) < 0.03 && ndcY <= 0 && ndcY > -0.15,
+    `🎯 볼트 끝이 화면 중앙 크로스헤어 바로 아래(가늠자) — NDC (${ndcX.toFixed(3)}, ${ndcY.toFixed(3)}) · fov ${cb.ads.fov}°`);
+  const { vm: vmGun, mesh: mGun } = mkVM('gun');
+  ViewModel.prototype.update.call(vmGun, 1 / 60, { ads: 1 });
+  check(Math.abs(mGun.rotation.y - ViewModel.baseRots().gun[1]) < 1e-6 && Math.abs(mGun.position.y - 0.08) < 1e-6,
+    '다른 총기(gun) ADS 포즈는 변경 없음 (석궁 전용 정렬)');
+}
+
+// ── 45. 🪙 v17 더미 코인 연출 제거 ───────────────────────────
+section('45. 🪙 v17 더미 코인나오는 연출 제거 — 3D 코인·+N🪙 팝업/토스트 없음 · 내부 코인 잔액 적립은 유지');
+{
+  check(typeof Vfx.prototype.coinBurst === 'undefined' && typeof UI.prototype.coinPopup === 'undefined', '🎯 3D 코인 버스트(Vfx.coinBurst)·+N🪙 코인 팝업(UI.coinPopup) 제거됨');
+  const coinCallsLeft = Object.getOwnPropertyNames(Game.prototype).filter((k) => {
+    const d = Object.getOwnPropertyDescriptor(Game.prototype, k);
+    if (!d || typeof d.value !== 'function') return false;
+    const s = Function.prototype.toString.call(d.value).replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
+    return /coinBurst|coinPopup|🪙|\+\$\{[^}]*\}코인/.test(s);
+  });
+  check(coinCallsLeft.length === 0, `Game 런타임 코드에 코인 연출 호출 없음 (남은 메서드: ${coinCallsLeft.join(',') || '없음'})`);
+  const sb = new Sandbox({ seed: 81, autoRespawn: false });
+  run(sb, 0.3); sb.drainEvents();
+  const dm = sb.dummies[0];
+  const coins0 = sb.save.coins;
+  hitPart(sb, dm, 'body', 20, { impulse: 3 });
+  run(sb, 0.1);
+  const evHit = sb.drainEvents();
+  const coinsHit = evHit.filter((e) => e.type === 'coins').reduce((s, e) => s + e.amount, 0);
+  check(sb.save.coins > coins0 && coinsHit > 0 && evHit.every((e) => !/coin(Burst|Drop|Popup|Fx)/i.test(e.type)),
+    `타격: 내부 코인 +${sb.save.coins - coins0} 조용히 적립 (coins 이벤트 ${evHit.filter((e) => e.type === 'coins').length}건) · 3D 코인/팝업 연출 이벤트 없음`);
+  const coins1 = sb.save.coins;
+  for (let i = 0; i < 20 && dm.alive; i++) hitPart(sb, dm, 'body', 30, { impulse: 6, source: 'hammer' });
+  run(sb, 0.2);
+  const evKo = sb.drainEvents();
+  const koEv = evKo.find((e) => e.type === 'ko');
+  check(!dm.alive && !!koEv && sb.save.coins > coins1 && evKo.every((e) => !/coin(Burst|Drop|Popup|Fx)/i.test(e.type)),
+    `KO: 내부 코인 +${sb.save.coins - coins1} 적립 유지 · ko 이벤트 reward ${koEv?.reward} · 코인 드롭/버스트 연출 없음`);
+  const sv = defaultSave(); sv.coins = 1000;
+  const rb = buyWeapon(sv, 'crossbow');
+  check(rb.ok && sv.coins === 1000 - WEAPON_BY_ID.crossbow.price, `코인 경제 유지: 상점에서 석궁 구매 성공 (1000 → ${sv.coins})`);
+}
+
+// ── 46. 🛡️ v17 히어로 변신도 무기를 든 것과 동일 ─────────────
+section('46. 🦸 v17 히어로 변신 위협 판정 — 일반 맵 더미 도망(flee) · 중세시대 마을 기사 추격(knightChase) · 해제 시 배회');
+{
+  // (1) 일반 맵(공원): 히어로 변신 → 주변 더미 도망
+  const sb = new Sandbox({ seed: 71, autoRespawn: false });
+  sb.wanted.enabled = false;
+  run(sb, 0.3); sb.drainEvents();
+  const dm = sb.dummies[0];
+  dm.ai.state = 'idle'; dm.ai.waitT = 30; dm.ai.fleeT = 0; dm.grace = 99; dm.ai.x = 30; dm.ai.z = 0;
+  const pl = sb.player; pl.x = 30; pl.z = 10;
+  sb.setPlayerTool('hero_pill');
+  run(sb, 0.25);
+  check(dm.ai.state !== 'flee', `미변신 히어로 알약만 들고 있음 → 도망 아님 (상태 ${dm.ai.state})`);
+  sb.setHero(true);
+  run(sb, 0.25);
+  check(dm.ai.state === 'flee' && dm.ai.threatKind === 'gunFear', `🦸 히어로 변신 → 공원 더미 도망(flee, kind=${dm.ai.threatKind}) · _fearCheck=${JSON.stringify(sb._fearCheck(dm)?.kind || null)}`);
+  const z0 = dm.ai.z;
+  run(sb, 0.8);
+  check(dm.ai.z < z0 - 1.0, `🏃 히어로의 반대 방향(북쪽)으로 도망 (z ${z0.toFixed(1)} → ${dm.ai.z.toFixed(1)})`);
+  sb.setHero(false);
+  run(sb, 3.5);
+  check(dm.ai.state !== 'flee', `🧪 히어로 해제 → 평소처럼 배회 복귀 (상태 ${dm.ai.state})`);
+  // 무기를 들면 여전히 도망 (기존 동작 유지)
+  const dm2 = sb.dummies[1];
+  dm2.ai.state = 'idle'; dm2.ai.waitT = 30; dm2.ai.fleeT = 0; dm2.grace = 99; dm2.ai.x = pl.x + 4; dm2.ai.z = pl.z - 4;
+  sb.setPlayerTool('gun');
+  run(sb, 0.25);
+  check(dm2.ai.state === 'flee' && dm2.ai.threatKind === 'gunFear', '기존 총기 위협 도망 동작 유지');
+  sb.setPlayerTool(null);
+
+  // (2) 중세시대 마을: 히어로 변신 → 기사가 도망 없이 추격·칼 공격
+  const sbM = new Sandbox({ seed: 72, stage: 'medieval_village', mountRng: () => 0.9 });
+  sbM.dummies.forEach((x, i) => { if (i > 0) { x.ai.x = 92 * Math.cos(i); x.ai.z = 92 * Math.sin(i); x.ai.waitT = 999; } });
+  const dK = sbM.dummies[0], plM = sbM.player; plM.x = 0; plM.z = 0; plM.hp = 100;
+  dK.ai.x = 12; dK.ai.z = 10; dK.rd.reset(12, 10, 0, false); dK.rd.setKinematic(); dK.ai.state = 'idle'; dK.ai.waitT = 999;
+  sbM.setPlayerTool('hero_pill');
+  run(sbM, 1.0);
+  check(dK.ai.state !== 'knightChase' && dK.ai.state !== 'flee', `중세: 미변신 히어로 알약만 들고 있음 → 추격 안 함 (상태 ${dK.ai.state})`);
+  sbM.setHero(true);
+  sbM.drainEvents();
+  let chaseEv = 0, fleeEv = 0, swings = 0, minD = 99, first = '';
+  for (let i = 0; i < 60 * 8; i++) {
+    sbM.step(1 / 60);
+    for (const e of sbM.drainEvents()) { if (e.type === 'knightChase') chaseEv++; if (e.type === 'flee' && e.id === dK.id) fleeEv++; if (e.type === 'knightSwing') swings++; }
+    if (!first) first = dK.ai.state;
+    minD = Math.min(minD, Math.hypot(dK.ai.x - plM.x, dK.ai.z - plM.z));
+  }
+  check(first === 'knightChase' && chaseEv >= 1 && fleeEv === 0 && minD <= MEDIEVAL.sword.range + 0.1 && swings >= 1,
+    `🛡️ 히어로 변신 → 중세 기사 knightChase 돌격 (flee ${fleeEv}회 · 최단거리 ${minD.toFixed(2)}m ≤ 사거리 ${MEDIEVAL.sword.range} · 칼 휘두름 ${swings}회)`);
+  sbM.setHero(false);
+  let swingsAfter = 0;
+  for (let i = 0; i < 60 * 2.2; i++) { sbM.step(1 / 60); for (const e of sbM.drainEvents()) if (e.type === 'knightSwing') swingsAfter++; }
+  check(dK.ai.state !== 'knightChase' && swingsAfter === 0, `🧪 히어로 해제 → 기사 추격 중단·배회 복귀 (상태 ${dK.ai.state} · 추가 휘두름 ${swingsAfter})`);
+  // (3) 중세 기마병도 히어로를 추격 (mounted 포함)
+  const sbH = new Sandbox({ seed: 73, stage: 'medieval_village', mountRng: () => 0.05 });
+  sbH.dummies.forEach((x, i) => { if (i > 0) { x.ai.x = 92 * Math.cos(i); x.ai.z = 92 * Math.sin(i); x.ai.waitT = 999; } });
+  const dH = sbH.dummies[0], plH = sbH.player; plH.x = 0; plH.z = 0;
+  dH.ai.x = 14; dH.ai.z = 10; dH.rd.reset(14, 10, 0, false); dH.rd.setKinematic(); dH.ai.state = 'idle'; dH.ai.waitT = 999;
+  const mountedOk = dH.mounted === true;
+  sbH.setPlayerTool('hero_pill'); sbH.setHero(true);
+  run(sbH, 0.5);
+  check(mountedOk && dH.ai.state === 'knightChase' && sbH._medHostile(dH) === true, `🐎 기마병도 히어로 변신 플레이어를 추격 (mounted ${dH.mounted} · 상태 ${dH.ai.state})`);
 }
 
 console.log(`\n결과: ${pass} 통과 / ${fail} 실패`);

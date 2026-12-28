@@ -8,10 +8,10 @@ import {
   MEDIEVAL, MEDIEVAL_ARMOR, HORSE_COLORS,
   isScaryWeapon, isGunWeapon, isDroppableWeapon, isMeleeWeapon,
   coinGain, koReward, comboMult, defaultSave, sanitizeSave, wantedStarForScore, unitCountForStar,
-} from './config.js?v=16';
-import { Ragdoll, STEP_DT, clamp, mulberry32, lerp } from './physics.js?v=16';
-import { getLayout, resolveCircle, isCityZone } from './layout.js?v=16';
-import { writeHumanPose, writeCrawlPose, writeKneelPose, writeFlailPose, writeRidePose, lerpAngle } from './humanoid.js?v=16';
+} from './config.js?v=17';
+import { Ragdoll, STEP_DT, clamp, mulberry32, lerp } from './physics.js?v=17';
+import { getLayout, resolveCircle, isCityZone } from './layout.js?v=17';
+import { writeHumanPose, writeCrawlPose, writeKneelPose, writeFlailPose, writeRidePose, lerpAngle } from './humanoid.js?v=17';
 
 export const RESPAWN_DELAY = 2.6;  // KO 후 같은 자리에 새 더미가 나타나기까지(초)
 // v15: 멀티 동기화 — NPC(지명수배 병력·보안요원·의사) 종류 코드와 지명수배 범인 종류 코드 (스냅샷 인덱스)
@@ -574,9 +574,9 @@ export class Sandbox {
   }
 
   // ── v16: ⚔️🏰 중세시대 마을 기사 AI ───────────────────────────
-  //   플레이어가 무기(버리고 들 수 있는 무기류)를 들었으면 → 도망가지 않고 추격·칼 공격
-  //   빈손·구급상자·히어로 알약처럼 비전투 상태면 → 평소처럼 배회 (맞으면 aggroTime 동안 반격)
-  _medArmed() { return !!(this.stage && this.stage.medieval && isDroppableWeapon(this.playerTool)); }
+  //   플레이어가 무기(버리고 들 수 있는 무기류) 또는 v17 히어로 변신 상태면 → 도망가지 않고 추격·칼 공격
+  //   빈손·구급상자·히어로 알약(미변신)처럼 비전투 상태면 → 평소처럼 배회 (맞으면 aggroTime 동안 반격)
+  _medArmed() { return !!(this.stage && this.stage.medieval && (isDroppableWeapon(this.playerTool) || (this.hero && this.hero.on))); }
   _medHostile(dm) { return !!(dm && dm.medieval && (this._medArmed() || (dm.knightAggroT || 0) > 0)); }
   _knightProvoke(dm, tx, tz, opts = {}) {
     if (!dm.medieval || dm.isGiant || !dm.alive || dm.frozen) return false;
@@ -861,10 +861,11 @@ export class Sandbox {
     if (dm.isGiant) return null;
     const pl = this.player, ai = dm.ai;
     const wt = this.playerTool;
+    const heroOn = !!(this.hero && this.hero.on); // v17: 히어로 변신 상태도 무기를 든 것과 똑같이 위협으로 취급
     const pd = Math.hypot(ai.x - pl.x, ai.z - pl.z);
     // v16: 중세 기사는 플레이어의 무기를 무서워하지 않는다 (대신 플레이어가 무기를 들면 되려 달려든다)
-    if (isScaryWeapon(wt) && !dm.medieval) {
-      const isGun = isGunWeapon(wt);
+    if ((isScaryWeapon(wt) || heroOn) && !dm.medieval) {
+      const isGun = isGunWeapon(wt) || heroOn;
       const lim = isGun ? FEAR_DIST_GUN : FEAR_DIST_MELEE;
       if (pd < lim) return { kind: isGun ? 'gunFear' : 'knifeFear', tx: pl.x, tz: pl.z, dist: pd, hold: true };
     }

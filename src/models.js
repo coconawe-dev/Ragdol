@@ -1,6 +1,6 @@
 // models.js — 3D 휴먼 모델(스킨·히어로·표정·재질 틴트) + 손에 든 무기 모델(3인칭) + 1인칭 뷰모델
 import * as THREE from '../vendor/three.module.js';
-import { SKINS, SKIN_LOOKS, sanitizePlayerSkin, PET_DEFS } from './config.js?v=16';
+import { SKINS, SKIN_LOOKS, sanitizePlayerSkin, PET_DEFS } from './config.js?v=17';
 
 const Y_AXIS = new THREE.Vector3(0, 1, 0), X_AXIS = new THREE.Vector3(1, 0, 0);
 const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _v4 = new THREE.Vector3();
@@ -1372,6 +1372,7 @@ export class ViewModel {
     if (!m) return;
     const base = this.basePos;
     const ad = Math.max(0, Math.min(1, ads || 0));
+    const adsE = ad * ad * (3 - 2 * ad); // v17: smoothstep — 조준 진입/복귀 시 자세가 매끈하게
     const bobX = Math.sin(this.time * 1.7) * 0.008 * (1 - ad * 0.6);
     const bobY = Math.sin(this.time * 2.3) * 0.01 * (1 - ad * 0.6);
     const breathe = firing ? 0.004 : 0;
@@ -1384,6 +1385,10 @@ export class ViewModel {
     const pos = [0, 0, 0];
     let scale = 1;
     const baseRot = this._baseRot;
+    if (this.tool === 'crossbow' && adsE > 0) {
+      // v17: 석궁 ADS 정렬 — 기본 사선 그립(회전)을 시선 축(-Z)에 나란히 맞춰 볼트·활채가 화면 중앙 조준선 앞으로 곧게 향하게
+      rot[0] *= (1 - adsE); rot[1] *= (1 - adsE); rot[2] *= (1 - adsE);
+    }
     if (this.anim) {
       const A = this.anim;
       A.t += dt;
@@ -1438,6 +1443,10 @@ export class ViewModel {
         if (m.userData.butterfly) { m.userData.butterfly.handleL.rotation.y = e * 2.3; m.userData.butterfly.handleR.rotation.y = -e * 2.3; m.userData.butterfly.blade.rotation.y = e * 0.9; }
         rot[0] = baseRot[0] - e * 0.34; rot[2] = baseRot[2] + e * 0.25;
       }
+    }
+    if (this.tool === 'crossbow' && adsE > 0) {
+      // v17: 석궁 ADS — 모델을 화면 중앙으로 끌어올려 볼트 끝이 크로스헤어(가늠자) 바로 아래에 오도록 정렬
+      pos[0] += -0.012 * adsE; pos[1] += 0.135 * adsE;
     }
     if (this.tool === 'blackhole' && m.userData.spin) {
       m.userData.spin[0].rotation.z += dt * 6; m.userData.spin[1].rotation.z -= dt * 4;
